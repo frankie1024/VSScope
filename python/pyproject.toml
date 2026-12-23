@@ -25,5 +25,8 @@ Homepage = "https://github.com/frankie1024/VSScope"
 Repository = "https://github.com/frankie1024/VSScope"
 Issues = "https://github.com/frankie1024/VSScope/issues"
 
+[project.optional-dependencies]
+jet = ["vsjetpack"]
+
 [project.scripts]
 vsscope = "vsscope._cli:main"

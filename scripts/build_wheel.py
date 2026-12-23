@@ -117,6 +117,8 @@ def build_metadata(version: str) -> bytes:
         "Classifier: Programming Language :: Rust",
         "Classifier: Topic :: Multimedia :: Video",
         "Requires-Python: >=3.10",
+        "Provides-Extra: jet",
+        "Requires-Dist: vsjetpack; extra == \"jet\"",
         "Description-Content-Type: text/markdown",
         "",
         readme,

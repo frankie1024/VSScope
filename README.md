@@ -11,6 +11,12 @@ High-performance standalone **VapourSynth** script editor, strict WYSIWYG frame-
 
 > Pick one installation method to avoid `PATH` shadowing on Windows.
 
+### VapourSynth & Optional Plugins
+
+- **Required runtime**: [VapourSynth](https://www.vapoursynth.com/) R65+ (**R82** recommended for `VSVulkan4`). Core `pip install vsscope` intentionally keeps zero heavy Python dependencies so it never conflicts with your existing R82 setup.
+- **Optional JET Python filters**: `pip install vsscope[jet]` (installs `vsjetpack`).
+- **Native C/C++ plugins** (not on PyPI): install common source/filter plugins via `vsrepo`, e.g. `vsrepo install bs lsmas neo_f3kdb`.
+
 ## Highlights
 
 - **Dual-Process Zero-Copy Engine**: Native Avalonia UI (.NET 10 + `FluentAvaloniaUI` + `AvaloniaEdit`) paired with an isolated Rust worker hosting a warm `VSCore` (`VSScript4` / `VSAPI 4.3` / `VSVulkan4`). Plugin crashes never freeze the UI or lose unsaved edits.
