@@ -99,6 +99,8 @@ public sealed partial class MainWindow : Window
     private double _wipeSplitRatio = 0.5;
     private bool _draggingWipe;
     private bool _blinkShowB;
+    private float _compareShiftX;
+    private float _compareShiftY;
 
     public MainWindow() : this(null) { }
 
@@ -359,6 +361,11 @@ public sealed partial class MainWindow : Window
         _activeDoc.CurrentFrame = _currentFrame;
         _activeDoc = doc;
         _currentFrame = doc.CurrentFrame;
+        _compareShiftX = 0;
+        _compareShiftY = 0;
+        CompareResetShiftButton.IsVisible = false;
+        WorstFramesListPanel.Children.Clear();
+        WorstFramesScroll.IsVisible = false;
         LoadActiveDocumentIntoEditors();
     }
 
@@ -1458,6 +1465,80 @@ public sealed partial class MainWindow : Window
         BasketStatusText.Text = "Basket cleared.";
     }
 
+    private void OnClearWorstFramesClicked(object? sender, RoutedEventArgs e)
+    {
+        WorstFramesListPanel.Children.Clear();
+        WorstFramesScroll.IsVisible = false;
+    }
+
+    private async void OnScanWorstFramesClicked(object? sender, RoutedEventArgs e)
+    {
+        if (!_worker.IsRunning || _outputs.Count < 2)
+        {
+            BasketStatusText.Text = "Need at least 2 outputs to scan worst frames (A vs B).";
+            return;
+        }
+        var outAIdx = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag is int ia ? ia : _outputs[0].Index;
+        var outBIdx = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : _outputs[1].Index;
+        if (outAIdx == outBIdx)
+        {
+            outAIdx = _outputs[0].Index;
+            outBIdx = _outputs[1].Index;
+        }
+        var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
+
+        ScanWorstButton.IsEnabled = false;
+        try
+        {
+            BasketStatusText.Text = $"Scanning [{outAIdx}] vs [{outBIdx}]...";
+            var res = await _worker.ScanWorstFramesAsync(outAIdx, outBIdx, offsetB, sampleCount: 60, topK: 10);
+            if (_isClosing) return;
+
+            WorstFramesListPanel.Children.Clear();
+            foreach (var entry in res.Worst)
+            {
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 4 };
+                var jumpBtn = new Button
+                {
+                    Content = $"#{entry.FrameA} · {entry.PsnrDb:F2}dB · MAE {entry.Mae:F2}",
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+                    Padding = new Thickness(6, 2),
+                    FontFamily = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default,
+                    FontSize = 11
+                };
+                var frameNum = entry.FrameA;
+                jumpBtn.Click += (_, _) => SeekToFrame(frameNum);
+                var addBtn = new Button { Content = "+", Padding = new Thickness(6, 2) };
+                ToolTip.SetTip(addBtn, "Add frame to Basket");
+                addBtn.Click += (_, _) =>
+                {
+                    var fpsNum = _activeOutput?.FpsNum ?? 24000;
+                    var fpsDen = _activeOutput?.FpsDen ?? 1001;
+                    if (_basket.Add(frameNum, VideoMetrics.FormatTimecode(frameNum, fpsNum, fpsDen)))
+                    {
+                        RebuildBasketList();
+                    }
+                };
+                Grid.SetColumn(addBtn, 1);
+                row.Children.Add(jumpBtn);
+                row.Children.Add(addBtn);
+                WorstFramesListPanel.Children.Add(row);
+            }
+            WorstFramesScroll.IsVisible = res.Worst.Count > 0;
+            BasketStatusText.Text = $"Scanned {res.SampledFrames} frames in {res.ElapsedMs:F1} ms · Avg {res.AvgPsnrDb:F2} dB";
+            StatusText.Text = BasketStatusText.Text;
+        }
+        catch (Exception ex)
+        {
+            ReportError("Worst-frame scan failed", ex.Message);
+        }
+        finally
+        {
+            ScanWorstButton.IsEnabled = true;
+        }
+    }
+
     private void RebuildBasketList()
     {
         BasketListPanel.Children.Clear();
@@ -1775,6 +1856,62 @@ public sealed partial class MainWindow : Window
         ScheduleActiveFrameRender();
     }
 
+    private async void OnCompareAlignClicked(object? sender, RoutedEventArgs e)
+    {
+        if (!_worker.IsRunning || _outputs.Count < 2)
+        {
+            StatusText.Text = "Need 2 live outputs (A and B) to run spatiotemporal alignment.";
+            return;
+        }
+        if ((CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag is not int outAIdx
+            || (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is not int outBIdx)
+        {
+            StatusText.Text = "Select two live outputs (not pinned snapshot) to align.";
+            return;
+        }
+
+        CompareAlignButton.IsEnabled = false;
+        try
+        {
+            StatusText.Text = "Estimating temporal offset and subpixel shift...";
+            var res = await _worker.AlignClipsAsync(outAIdx, outBIdx, _currentFrame, maxTemporalOffset: 12, maxSpatialShift: 8);
+            if (_isClosing) return;
+
+            _suppressUiEvents = true;
+            try
+            {
+                CompareOffsetBBox.Value = res.FrameOffsetB;
+            }
+            finally
+            {
+                _suppressUiEvents = false;
+            }
+            _compareShiftX = res.ShiftX;
+            _compareShiftY = res.ShiftY;
+            var hasShift = Math.Abs(_compareShiftX) > 0.01f || Math.Abs(_compareShiftY) > 0.01f;
+            CompareResetShiftButton.IsVisible = hasShift;
+            CompareResetShiftButton.Content = $"Shift ({_compareShiftX:+0.##;-0.##;0},{_compareShiftY:+0.##;-0.##;0}) ×";
+            StatusText.Text = $"Aligned in {res.ElapsedMs:F1} ms · ΔB={res.FrameOffsetB}, shift=({_compareShiftX:F2}, {_compareShiftY:F2}) · MAE {res.MaeBefore:F2} → {res.MaeAfter:F2}";
+            ScheduleActiveFrameRender();
+        }
+        catch (Exception ex)
+        {
+            ReportError("Clip alignment failed", ex.Message);
+        }
+        finally
+        {
+            CompareAlignButton.IsEnabled = true;
+        }
+    }
+
+    private void OnCompareResetShiftClicked(object? sender, RoutedEventArgs e)
+    {
+        _compareShiftX = 0;
+        _compareShiftY = 0;
+        CompareResetShiftButton.IsVisible = false;
+        ScheduleActiveFrameRender();
+    }
+
     private void OnSwapCompareClicked(object? sender, RoutedEventArgs e)
     {
         var tagA = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag;
@@ -1900,6 +2037,9 @@ public sealed partial class MainWindow : Window
 
         var slotAHdr = (CompareSlotAHdrComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "inherit";
         var viewA = slotAHdr == "inherit" ? baseView : baseView with { ToneMapMode = slotAHdr };
+        var viewB = Math.Abs(_compareShiftX) > 0.001f || Math.Abs(_compareShiftY) > 0.001f
+            ? baseView with { SubpixelOffsetX = _compareShiftX, SubpixelOffsetY = _compareShiftY }
+            : baseView;
 
         var diffStyle = (DiffStyleComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "absolute";
         var diffGain = float.TryParse((DiffGainComboBox.SelectedItem as ComboBoxItem)?.Tag as string, System.Globalization.CultureInfo.InvariantCulture, out var g) ? g : 4.0f;
@@ -1923,11 +2063,11 @@ public sealed partial class MainWindow : Window
         _renderScheduler.Schedule(new FrameRenderRequest(
             outB,
             frameB,
-            baseView,
+            viewB,
             IncludeAllProps: false,
             Compare: new CompareRenderSpec(
                 slotAPinned, outA.Index, frameA, viewA,
-                outB, frameB, baseView, cmpParams,
+                outB, frameB, viewB, cmpParams,
                 expectedW, expectedH, labelA, labelB)));
     }
 
@@ -2160,6 +2300,11 @@ public sealed partial class MainWindow : Window
         PipetteHudBorder.IsVisible = false;
         _activeOutput = null;
         _hasPinnedSnapshot = false;
+        _compareShiftX = 0;
+        _compareShiftY = 0;
+        CompareResetShiftButton.IsVisible = false;
+        WorstFramesListPanel.Children.Clear();
+        WorstFramesScroll.IsVisible = false;
         PreviewHost.ResetSurface();
         StatusText.Text = "Restarting isolated vsscope-worker...";
         await EnsureWorkerStartedAsync();

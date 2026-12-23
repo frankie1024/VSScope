@@ -209,6 +209,24 @@ public sealed partial class WorkerIpcTests
         var detected = await client.AutoCropAsync(0, sampleCount: 6);
         Assert.Equal(new CropRect(20, 20, 16, 24), detected.Crop);
         Assert.True(detected.SampledFrames >= 1);
+
+        const string analysisScript = """
+            import vapoursynth as vs
+            core = vs.core
+            a = core.std.BlankClip(width=160, height=90, format=vs.YUV420P8, length=10, color=[100, 128, 128])
+            bad = core.std.BlankClip(width=160, height=90, format=vs.YUV420P8, length=1, color=[220, 128, 128])
+            b = a[:5] + bad + a[6:]
+            a.set_output(0)
+            b.set_output(1)
+            """;
+        await client.EvalScriptAsync(analysisScript, "worst.vpy");
+        var worst = await client.ScanWorstFramesAsync(0, 1, offsetB: 0, sampleCount: 10, topK: 3);
+        Assert.Equal(10u, worst.SampledFrames);
+        Assert.Equal(5u, worst.Worst[0].FrameA);
+        Assert.True(worst.Worst[0].Mae > 100.0);
+
+        var align = await client.AlignClipsAsync(0, 1, frameA: 2, maxTemporalOffset: 2, maxSpatialShift: 2);
+        Assert.Equal(0, align.FrameOffsetB);
     }
 
     [LibraryImport("kernel32.dll", SetLastError = true)]

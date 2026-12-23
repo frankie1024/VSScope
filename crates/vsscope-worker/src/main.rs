@@ -1,3 +1,4 @@
+mod analysis;
 mod autocrop;
 mod bench_m0;
 mod export;
@@ -565,6 +566,68 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     })?,
                 }
             }
+            WorkerRequest::ScanWorstFrames {
+                request_id,
+                output_a,
+                output_b,
+                offset_b,
+                sample_count,
+                top_k,
+            } => {
+                let t0 = Instant::now();
+                match analysis::scan_worst_frames(
+                    &session,
+                    output_a,
+                    output_b,
+                    offset_b,
+                    sample_count,
+                    top_k,
+                ) {
+                    Ok(res) => emit(&WorkerResponse::WorstFramesScanned {
+                        request_id,
+                        sampled_frames: res.sampled_frames,
+                        avg_psnr_db: res.avg_psnr_db,
+                        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                        worst: res.worst,
+                    })?,
+                    Err(e) => emit(&WorkerResponse::Error {
+                        request_id,
+                        message: e.to_string(),
+                    })?,
+                }
+            }
+            WorkerRequest::AlignClips {
+                request_id,
+                output_a,
+                output_b,
+                frame_a,
+                max_temporal_offset,
+                max_spatial_shift,
+            } => {
+                let t0 = Instant::now();
+                match analysis::align_clips(
+                    &session,
+                    output_a,
+                    output_b,
+                    frame_a,
+                    max_temporal_offset,
+                    max_spatial_shift,
+                ) {
+                    Ok(res) => emit(&WorkerResponse::ClipsAligned {
+                        request_id,
+                        frame_offset_b: res.frame_offset_b,
+                        shift_x: res.shift_x,
+                        shift_y: res.shift_y,
+                        mae_before: res.mae_before,
+                        mae_after: res.mae_after,
+                        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                    })?,
+                    Err(e) => emit(&WorkerResponse::Error {
+                        request_id,
+                        message: e.to_string(),
+                    })?,
+                }
+            }
             WorkerRequest::IntrospectPlugins { request_id } => {
                 let t0 = Instant::now();
                 let mut plugins: Vec<PluginDescriptor> = session
@@ -823,5 +886,45 @@ clip.set_output(0)
 
         let rgba = gpu.output_rgba_slice(320, 180);
         assert_eq!(&rgba[0..4], &[42, 128, 210, 255]);
+    }
+
+    #[test]
+    fn analysis_scan_worst_frames_and_align_clips() {
+        let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+base = core.std.BlankClip(width=160, height=90, format=vs.YUV420P8, length=12, color=[100, 128, 128])
+bad = core.std.BlankClip(width=160, height=90, format=vs.YUV420P8, length=1, color=[220, 128, 128])
+cmp_b = base[:7] + bad + base[8:]
+base.set_output(0)
+cmp_b.set_output(1)
+
+# Temporal + spatial alignment synthetic clip: distinct per-frame pattern + shifted copy
+frames = [core.std.BlankClip(width=160, height=90, format=vs.GRAY8, length=1, color=[30 + i * 15]) for i in range(10)]
+seq = core.std.Splice(frames)
+# Add a bright horizontal/vertical cross so spatial shift is uniquely identifiable
+bar_h = core.std.BlankClip(width=160, height=10, format=vs.GRAY8, length=10, color=[220])
+bar_v = core.std.BlankClip(width=10, height=90, format=vs.GRAY8, length=10, color=[220])
+a_pat = core.std.StackHorizontal([seq.std.Crop(right=100), bar_v, seq.std.Crop(left=70)])
+a_pat = core.std.StackVertical([a_pat.std.Crop(bottom=50), bar_h, a_pat.std.Crop(top=60)])
+# Shift B temporally by +2 (so B[f+2] == A[f]) and spatially right by +3, down by +2
+b_shifted = core.std.BlankClip(a_pat, length=2) + a_pat
+b_shifted = b_shifted.std.Crop(right=3, bottom=2).std.AddBorders(left=3, top=2, color=[0])
+a_pat.set_output(2)
+b_shifted.set_output(3)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "analysis.vpy", None, false)
+            .expect("eval");
+        let worst = analysis::scan_worst_frames(&sess, 0, 1, 0, 12, 3).expect("scan worst");
+        assert_eq!(worst.sampled_frames, 12);
+        assert_eq!(worst.worst[0].frame_a, 7);
+        assert!(worst.worst[0].mae > 100.0);
+
+        let aligned = analysis::align_clips(&sess, 2, 3, 4, 5, 6).expect("align");
+        assert_eq!(aligned.frame_offset_b, 2);
+        assert!((aligned.shift_x - 3.0).abs() <= 0.25, "shift_x={}", aligned.shift_x);
+        assert!((aligned.shift_y - 2.0).abs() <= 0.25, "shift_y={}", aligned.shift_y);
+        assert!(aligned.mae_after < aligned.mae_before);
     }
 }

@@ -75,6 +75,27 @@ public sealed record PngExportResult(string Path, uint Width, uint Height, doubl
 
 public sealed record AutoCropResult(CropRect Crop, uint SampledFrames, double ElapsedMs);
 
+public sealed record WorstFrameEntry(
+    [property: JsonPropertyName("frame_a")] uint FrameA,
+    [property: JsonPropertyName("frame_b")] uint FrameB,
+    [property: JsonPropertyName("psnr_db")] double PsnrDb,
+    [property: JsonPropertyName("mae")] double Mae,
+    [property: JsonPropertyName("max_diff")] double MaxDiff);
+
+public sealed record WorstFramesResult(
+    uint SampledFrames,
+    double AvgPsnrDb,
+    double ElapsedMs,
+    IReadOnlyList<WorstFrameEntry> Worst);
+
+public sealed record AlignClipsResult(
+    int FrameOffsetB,
+    float ShiftX,
+    float ShiftY,
+    double MaeBefore,
+    double MaeAfter,
+    double ElapsedMs);
+
 public sealed record PluginFunctionDescriptor(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("arguments")] string Arguments,
@@ -202,6 +223,24 @@ internal sealed record WorkerAutoCropRequest(
     [property: JsonPropertyName("output_index")] int OutputIndex,
     [property: JsonPropertyName("sample_count")] uint SampleCount);
 
+internal sealed record WorkerScanWorstFramesRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("output_a")] int OutputA,
+    [property: JsonPropertyName("output_b")] int OutputB,
+    [property: JsonPropertyName("offset_b")] int OffsetB,
+    [property: JsonPropertyName("sample_count")] uint SampleCount,
+    [property: JsonPropertyName("top_k")] uint TopK);
+
+internal sealed record WorkerAlignClipsRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("output_a")] int OutputA,
+    [property: JsonPropertyName("output_b")] int OutputB,
+    [property: JsonPropertyName("frame_a")] uint FrameA,
+    [property: JsonPropertyName("max_temporal_offset")] int MaxTemporalOffset,
+    [property: JsonPropertyName("max_spatial_shift")] int MaxSpatialShift);
+
 internal sealed record WorkerIntrospectPluginsRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
     [property: JsonPropertyName("request_id")] long RequestId);
@@ -216,6 +255,8 @@ internal sealed record WorkerIntrospectPluginsRequest(
 [JsonSerializable(typeof(WorkerSamplePatchRequest))]
 [JsonSerializable(typeof(WorkerExportPngRequest))]
 [JsonSerializable(typeof(WorkerAutoCropRequest))]
+[JsonSerializable(typeof(WorkerScanWorstFramesRequest))]
+[JsonSerializable(typeof(WorkerAlignClipsRequest))]
 [JsonSerializable(typeof(WorkerIntrospectPluginsRequest))]
 [JsonSerializable(typeof(CropRect))]
 [JsonSerializable(typeof(OutputDescriptor[]))]
@@ -224,4 +265,5 @@ internal sealed record WorkerIntrospectPluginsRequest(
 [JsonSerializable(typeof(FramePropertyEntry[]))]
 [JsonSerializable(typeof(PixelSample))]
 [JsonSerializable(typeof(PluginDescriptor[]))]
+[JsonSerializable(typeof(WorstFrameEntry[]))]
 internal sealed partial class WorkerJsonContext : JsonSerializerContext;

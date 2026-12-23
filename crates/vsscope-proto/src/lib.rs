@@ -256,6 +256,15 @@ pub struct CropRect {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorstFrameEntry {
+    pub frame_a: u32,
+    pub frame_b: u32,
+    pub psnr_db: f64,
+    pub mae: f64,
+    pub max_diff: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SharedSurfaceInfo {
     pub surface_id: u64,
     pub handle: u64,
@@ -335,6 +344,22 @@ pub enum WorkerRequest {
         output_index: i32,
         sample_count: u32,
     },
+    ScanWorstFrames {
+        request_id: u64,
+        output_a: i32,
+        output_b: i32,
+        offset_b: i32,
+        sample_count: u32,
+        top_k: u32,
+    },
+    AlignClips {
+        request_id: u64,
+        output_a: i32,
+        output_b: i32,
+        frame_a: u32,
+        max_temporal_offset: i32,
+        max_spatial_shift: i32,
+    },
     IntrospectPlugins {
         request_id: u64,
     },
@@ -398,6 +423,22 @@ pub enum WorkerResponse {
         request_id: u64,
         crop: CropRect,
         sampled_frames: u32,
+        elapsed_ms: f64,
+    },
+    WorstFramesScanned {
+        request_id: u64,
+        sampled_frames: u32,
+        avg_psnr_db: f64,
+        elapsed_ms: f64,
+        worst: Vec<WorstFrameEntry>,
+    },
+    ClipsAligned {
+        request_id: u64,
+        frame_offset_b: i32,
+        shift_x: f32,
+        shift_y: f32,
+        mae_before: f64,
+        mae_after: f64,
         elapsed_ms: f64,
     },
     PluginsIntrospected {

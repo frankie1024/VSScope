@@ -292,6 +292,55 @@ public sealed class WorkerClient : IAsyncDisposable
             root.GetProperty("elapsed_ms").GetDouble());
     }
 
+    public async Task<WorstFramesResult> ScanWorstFramesAsync(
+        int outputA,
+        int outputB,
+        int offsetB = 0,
+        uint sampleCount = 60,
+        uint topK = 10,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerScanWorstFramesRequest("scan_worst_frames", reqId, outputA, outputB, offsetB, sampleCount, topK),
+            WorkerJsonContext.Default.WorkerScanWorstFramesRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "worst_frames_scanned");
+        var worst = JsonSerializer.Deserialize(
+            root.GetProperty("worst").GetRawText(),
+            WorkerJsonContext.Default.WorstFrameEntryArray) ?? [];
+        return new WorstFramesResult(
+            root.GetProperty("sampled_frames").GetUInt32(),
+            root.GetProperty("avg_psnr_db").GetDouble(),
+            root.GetProperty("elapsed_ms").GetDouble(),
+            worst);
+    }
+
+    public async Task<AlignClipsResult> AlignClipsAsync(
+        int outputA,
+        int outputB,
+        uint frameA,
+        int maxTemporalOffset = 12,
+        int maxSpatialShift = 8,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerAlignClipsRequest("align_clips", reqId, outputA, outputB, frameA, maxTemporalOffset, maxSpatialShift),
+            WorkerJsonContext.Default.WorkerAlignClipsRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "clips_aligned");
+        return new AlignClipsResult(
+            root.GetProperty("frame_offset_b").GetInt32(),
+            (float)root.GetProperty("shift_x").GetDouble(),
+            (float)root.GetProperty("shift_y").GetDouble(),
+            root.GetProperty("mae_before").GetDouble(),
+            root.GetProperty("mae_after").GetDouble(),
+            root.GetProperty("elapsed_ms").GetDouble());
+    }
+
     public async Task<PluginsIntrospectedResult> IntrospectPluginsAsync(CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);

@@ -371,17 +371,24 @@
                          FontSize="11.5" />
               </Grid>
 
-              <!-- Comparison Basket Panel -->
-              <Grid x:Name="InspectorBasketPanel" Grid.Row="1" RowDefinitions="Auto,*,Auto,Auto" Margin="8" RowSpacing="6" IsVisible="False">
+              <!-- Comparison Basket & Worst-Frame Scan Panel -->
+              <Grid x:Name="InspectorBasketPanel" Grid.Row="1" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" Margin="8" RowSpacing="6" IsVisible="False">
                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="4">
                   <Button Content="+ Bookmark (B)" HorizontalAlignment="Stretch" Click="OnBasketAddClicked" />
                   <Button Grid.Column="1" Content="Clear" Click="OnBasketClearClicked" />
                 </Grid>
-                <ScrollViewer Grid.Row="1">
+                <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                  <Button x:Name="ScanWorstButton" Content="Scan Worst (A vs B)" HorizontalAlignment="Stretch" Click="OnScanWorstFramesClicked" ToolTip.Tip="Sample frames between Slot A and Slot B to locate lowest-PSNR frames" />
+                  <Button Grid.Column="1" Content="×" Padding="6,4" Click="OnClearWorstFramesClicked" ToolTip.Tip="Clear worst-frame scan list" />
+                </Grid>
+                <ScrollViewer x:Name="WorstFramesScroll" Grid.Row="2" MaxHeight="150" IsVisible="False">
+                  <StackPanel x:Name="WorstFramesListPanel" Spacing="3" />
+                </ScrollViewer>
+                <ScrollViewer Grid.Row="3">
                   <StackPanel x:Name="BasketListPanel" Spacing="4" />
                 </ScrollViewer>
-                <Button Grid.Row="2" Classes="accent" Content="Export Basket PNGs..." HorizontalAlignment="Stretch" Click="OnExportBasketClicked" />
-                <TextBlock x:Name="BasketStatusText" Grid.Row="3" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
+                <Button Grid.Row="4" Classes="accent" Content="Export Basket PNGs..." HorizontalAlignment="Stretch" Click="OnExportBasketClicked" />
+                <TextBlock x:Name="BasketStatusText" Grid.Row="5" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
               </Grid>
 
               <!-- Scening / Ranges Panel (FE replace_ranges / Zones) -->
@@ -480,6 +487,8 @@
               <ComboBox x:Name="CompareOutputBComboBox" Width="156" SelectionChanged="OnCompareOptionChanged" />
               <TextBlock Text="ΔB" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" ToolTip.Tip="Frame offset for Slot B" />
               <NumericUpDown x:Name="CompareOffsetBBox" Width="82" Minimum="-10000" Maximum="10000" Value="0" Increment="1" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCompareOffsetChanged" />
+              <Button x:Name="CompareAlignButton" Content="Align" Padding="8,4" Click="OnCompareAlignClicked" ToolTip.Tip="Auto-detect temporal ΔB and subpixel spatial shift between Slot A and Slot B" />
+              <Button x:Name="CompareResetShiftButton" Content="Shift 0" Padding="6,4" IsVisible="False" Click="OnCompareResetShiftClicked" ToolTip.Tip="Reset spatial alignment shift on Slot B" />
             </StackPanel>
 
             <StackPanel x:Name="WipeControlsPanel" Orientation="Horizontal" Spacing="6" Margin="0,0,8,2" VerticalAlignment="Center" IsVisible="False">

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use libloading::Library;
 use thiserror::Error;
@@ -47,8 +47,26 @@ pub struct VsRuntime {
 unsafe impl Send for VsRuntime {}
 unsafe impl Sync for VsRuntime {}
 
+// Process-singleton cache: vsscript.dll hosts embedded CPython which must not be unloaded and re-initialized.
+static CACHED_DEFAULT_RUNTIME: Mutex<Option<Arc<VsRuntime>>> = Mutex::new(None);
+
 impl VsRuntime {
     pub fn load(explicit_path: Option<&Path>) -> Result<Arc<Self>, VsError> {
+        if explicit_path.is_none() {
+            let mut guard = CACHED_DEFAULT_RUNTIME
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(rt) = guard.as_ref() {
+                return Ok(Arc::clone(rt));
+            }
+            let rt = Self::load_uncached(None)?;
+            *guard = Some(Arc::clone(&rt));
+            return Ok(rt);
+        }
+        Self::load_uncached(explicit_path)
+    }
+
+    fn load_uncached(explicit_path: Option<&Path>) -> Result<Arc<Self>, VsError> {
         let candidates = discover_vsscript_paths(explicit_path);
         let mut last_err = None;
         let mut loaded = None;
