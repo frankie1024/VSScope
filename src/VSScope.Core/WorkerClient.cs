@@ -359,6 +359,26 @@ public sealed class WorkerClient : IAsyncDisposable
             plugins);
     }
 
+    public async Task<ScriptDiagnosticsResult> DiagnoseScriptAsync(
+        string content,
+        string? filename = null,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerDiagnoseScriptRequest("diagnose_script", reqId, content, filename),
+            WorkerJsonContext.Default.WorkerDiagnoseScriptRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "script_diagnosed");
+        var diags = JsonSerializer.Deserialize(
+            root.GetProperty("diagnostics").GetRawText(),
+            WorkerJsonContext.Default.ScriptDiagnosticArray) ?? [];
+        return new ScriptDiagnosticsResult(
+            root.GetProperty("elapsed_ms").GetDouble(),
+            diags);
+    }
+
     private static JsonElement EnsureOkEvent(JsonElement root, string expectedEvent)
     {
         var ev = root.GetProperty("event").GetString();

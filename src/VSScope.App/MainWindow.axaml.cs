@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using AvaloniaEdit.CodeCompletion;
 using VSScope.App.Resources;
 using VSScope.Core;
 
@@ -66,6 +67,8 @@ public sealed partial class MainWindow : Window
     private readonly LatestWinsScheduler<FrameRenderRequest> _renderScheduler;
     private readonly LatestWinsScheduler<PipetteRequest> _pipetteScheduler;
     private readonly LatestWinsScheduler<LoupeRequest> _loupeScheduler;
+    private readonly LatestWinsScheduler<(string Content, string Filename)> _diagScheduler;
+    private readonly DispatcherTimer _diagDebounceTimer = new() { Interval = TimeSpan.FromMilliseconds(220) };
     private readonly DispatcherTimer _playbackTimer = new();
     private readonly DispatcherTimer _blinkTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly List<ScriptDocument> _documents = [];
@@ -76,6 +79,9 @@ public sealed partial class MainWindow : Window
     private readonly InstanceBridgeServer _instanceBridge = new();
     private readonly CliRequest? _initialRequest;
     private readonly List<PluginFunctionItem> _allPluginFunctions = [];
+    private IReadOnlyList<PluginDescriptor> _pluginCatalog = [];
+    private IReadOnlyList<ScriptDiagnostic> _latestDiagnostics = [];
+    private CompletionWindow? _completionWindow;
     private uint? _pendingSceneIn;
     private string? _fePipeName;
 
@@ -121,6 +127,14 @@ public sealed partial class MainWindow : Window
         _loupeScheduler = new LatestWinsScheduler<LoupeRequest>(
             ExecuteLoupeRequestAsync,
             _ => { });
+        _diagScheduler = new LatestWinsScheduler<(string Content, string Filename)>(
+            ExecuteDiagnoseRequestAsync,
+            _ => { });
+        _diagDebounceTimer.Tick += (_, _) =>
+        {
+            _diagDebounceTimer.Stop();
+            ScheduleDiagnostics();
+        };
 
         ScriptEditor.SyntaxHighlighting = PythonHighlighting.Definition;
         SecondaryEditor.SyntaxHighlighting = PythonHighlighting.Definition;
@@ -131,6 +145,14 @@ public sealed partial class MainWindow : Window
 
         ScriptEditor.TextChanged += OnEditorTextChanged;
         ScriptEditor.TextArea.Caret.PositionChanged += (_, _) => UpdateCursorIndicator();
+        ScriptEditor.TextArea.TextEntered += (_, ev) =>
+        {
+            if (ev.Text == ".") TriggerCompletion(ScriptEditor.TextArea);
+        };
+        SecondaryEditor.TextArea.TextEntered += (_, ev) =>
+        {
+            if (ev.Text == ".") TriggerCompletion(SecondaryEditor.TextArea);
+        };
         PreviewHost.ZoomChanged += OnViewportZoomChanged;
         PreviewHost.PixelHovered += OnViewportPixelHovered;
         PreviewHost.DisplayRectChanged += rect =>
@@ -163,11 +185,14 @@ public sealed partial class MainWindow : Window
         Closed += async (_, _) =>
         {
             _isClosing = true;
+            _completionWindow?.Close();
             _playbackTimer.Stop();
             _blinkTimer.Stop();
+            _diagDebounceTimer.Stop();
             _renderScheduler.Dispose();
             _pipetteScheduler.Dispose();
             _loupeScheduler.Dispose();
+            _diagScheduler.Dispose();
             LoupeView.Dispose();
             PreviewHost.Dispose();
             _shm.Dispose();
@@ -237,6 +262,7 @@ public sealed partial class MainWindow : Window
         RebuildTabStrip();
         RebuildPipelineNodes(force: true);
         UpdateCursorIndicator();
+        ScheduleDiagnostics();
     }
 
     private void OnEditorTextChanged(object? sender, EventArgs e)
@@ -251,6 +277,8 @@ public sealed partial class MainWindow : Window
             RebuildTabStrip();
         }
         RebuildPipelineNodes(force: false);
+        _diagDebounceTimer.Stop();
+        _diagDebounceTimer.Start();
     }
 
     private void UpdateCursorIndicator()
@@ -358,6 +386,7 @@ public sealed partial class MainWindow : Window
     private void SwitchDocument(ScriptDocument doc)
     {
         if (ReferenceEquals(doc, _activeDoc)) return;
+        _completionWindow?.Close();
         _activeDoc.CurrentFrame = _currentFrame;
         _activeDoc = doc;
         _currentFrame = doc.CurrentFrame;
@@ -566,6 +595,12 @@ public sealed partial class MainWindow : Window
         {
             e.Handled = true;
             OnNewTabClicked(null, new RoutedEventArgs());
+            return;
+        }
+        if (ctrl && e.Key == Key.Space && (ScriptEditor.TextArea.IsFocused || SecondaryEditor.TextArea.IsFocused))
+        {
+            e.Handled = true;
+            TriggerCompletion(SecondaryEditor.TextArea.IsFocused ? SecondaryEditor.TextArea : ScriptEditor.TextArea);
             return;
         }
         if (ctrl && e.Key == Key.OemBackslash)
@@ -1284,6 +1319,7 @@ public sealed partial class MainWindow : Window
         {
             var res = await _worker.IntrospectPluginsAsync();
             if (_isClosing) return;
+            _pluginCatalog = res.Plugins;
             _allPluginFunctions.Clear();
             foreach (var p in res.Plugins)
             {
@@ -1294,6 +1330,7 @@ public sealed partial class MainWindow : Window
             }
             PluginSummaryText.Text = $"{res.PluginCount} plugins · {_allPluginFunctions.Count} funcs ({res.ElapsedMs:F2} ms)";
             RefreshPluginFilter();
+            ScheduleDiagnostics();
         }
         catch (Exception ex)
         {
@@ -1333,6 +1370,87 @@ public sealed partial class MainWindow : Window
             ? $"{clipVar} = core.{item.Namespace}.{item.Name}({clipVar})"
             : $"clip = core.{item.Namespace}.{item.Name}()";
         InsertSnippetIntoEditor(call);
+    }
+
+    private void TriggerCompletion(AvaloniaEdit.Editing.TextArea textArea)
+    {
+        if (_pluginCatalog.Count == 0) return;
+        var query = CompletionHelper.Query(textArea.Document.Text, textArea.Caret.Offset, _pluginCatalog);
+        if (query.Items.Count == 0) return;
+
+        _completionWindow?.Close();
+        var window = new CompletionWindow(textArea);
+        window.StartOffset = query.ReplaceStartOffset;
+        foreach (var item in query.Items)
+        {
+            window.CompletionList.CompletionData.Add(new VsCompletionData(item, query.ReplaceStartOffset));
+        }
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_completionWindow, window)) _completionWindow = null;
+        };
+        _completionWindow = window;
+        window.Show();
+    }
+
+    private void ScheduleDiagnostics()
+    {
+        if (!_worker.IsRunning || _isClosing) return;
+        _diagScheduler.Schedule((_activeDoc.Content, _activeDoc.FilePath ?? _activeDoc.Title));
+    }
+
+    private async Task ExecuteDiagnoseRequestAsync((string Content, string Filename) req, CancellationToken ct)
+    {
+        if (!_worker.IsRunning) return;
+        var res = await _worker.DiagnoseScriptAsync(req.Content, req.Filename, ct).ConfigureAwait(false);
+        if (_isClosing) return;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            _latestDiagnostics = res.Diagnostics;
+            var errs = res.Diagnostics.Count(d => d.Severity == "error");
+            var warns = res.Diagnostics.Count(d => d.Severity == "warning");
+            if (errs > 0)
+            {
+                DiagnosticsBadgeButton.Content = $"✕ {errs} err ({res.ElapsedMs:F1} ms)";
+                DiagnosticsBadgeButton.Foreground = this.FindResource("AppErrorBrush") as IBrush ?? Brushes.Red;
+                ToolTip.SetTip(DiagnosticsBadgeButton, $"L{res.Diagnostics[0].Line}: {res.Diagnostics[0].Message}");
+            }
+            else if (warns > 0)
+            {
+                DiagnosticsBadgeButton.Content = $"⚠ {warns} warn ({res.ElapsedMs:F1} ms)";
+                DiagnosticsBadgeButton.Foreground = this.FindResource("AppWarningBrush") as IBrush ?? Brushes.Orange;
+                ToolTip.SetTip(DiagnosticsBadgeButton, $"L{res.Diagnostics[0].Line}: {res.Diagnostics[0].Message}");
+            }
+            else
+            {
+                DiagnosticsBadgeButton.Content = $"✓ OK ({res.ElapsedMs:F1} ms)";
+                DiagnosticsBadgeButton.Foreground = this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray;
+                ToolTip.SetTip(DiagnosticsBadgeButton, "No syntax or VapourSynth plugin warnings");
+            }
+        });
+    }
+
+    private void OnDiagnosticsBadgeClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_latestDiagnostics.Count == 0)
+        {
+            StatusText.Text = "No syntax or VapourSynth plugin diagnostics.";
+            return;
+        }
+
+        foreach (var d in _latestDiagnostics)
+        {
+            AppendLog($"[{d.Severity.ToUpperInvariant()}] line {d.Line}, col {d.Column}: {d.Message}");
+        }
+        LogExpander.IsExpanded = true;
+
+        var first = _latestDiagnostics[0];
+        var line = Math.Clamp((int)first.Line, 1, ScriptEditor.Document.LineCount);
+        ScriptEditor.TextArea.Caret.Line = line;
+        ScriptEditor.TextArea.Caret.Column = Math.Max(1, (int)first.Column);
+        ScriptEditor.ScrollToLine(line);
+        ScriptEditor.Focus();
     }
 
     private async void OnSendToFeClicked(object? sender, RoutedEventArgs e) => await SendOrExportCleanScriptAsync();

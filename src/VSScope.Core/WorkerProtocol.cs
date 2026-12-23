@@ -96,6 +96,17 @@ public sealed record AlignClipsResult(
     double MaeAfter,
     double ElapsedMs);
 
+public sealed record ScriptDiagnostic(
+    [property: JsonPropertyName("line")] uint Line,
+    [property: JsonPropertyName("column")] uint Column,
+    [property: JsonPropertyName("end_column")] uint EndColumn,
+    [property: JsonPropertyName("severity")] string Severity,
+    [property: JsonPropertyName("message")] string Message);
+
+public sealed record ScriptDiagnosticsResult(
+    double ElapsedMs,
+    IReadOnlyList<ScriptDiagnostic> Diagnostics);
+
 public sealed record PluginFunctionDescriptor(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("arguments")] string Arguments,
@@ -245,6 +256,12 @@ internal sealed record WorkerIntrospectPluginsRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
     [property: JsonPropertyName("request_id")] long RequestId);
 
+internal sealed record WorkerDiagnoseScriptRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("content")] string Content,
+    [property: JsonPropertyName("filename")] string? Filename);
+
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(WorkerInitRequest))]
 [JsonSerializable(typeof(WorkerEvalScriptRequest))]
@@ -258,6 +275,7 @@ internal sealed record WorkerIntrospectPluginsRequest(
 [JsonSerializable(typeof(WorkerScanWorstFramesRequest))]
 [JsonSerializable(typeof(WorkerAlignClipsRequest))]
 [JsonSerializable(typeof(WorkerIntrospectPluginsRequest))]
+[JsonSerializable(typeof(WorkerDiagnoseScriptRequest))]
 [JsonSerializable(typeof(CropRect))]
 [JsonSerializable(typeof(OutputDescriptor[]))]
 [JsonSerializable(typeof(SharedSurfaceInfo))]
@@ -266,4 +284,5 @@ internal sealed record WorkerIntrospectPluginsRequest(
 [JsonSerializable(typeof(PixelSample))]
 [JsonSerializable(typeof(PluginDescriptor[]))]
 [JsonSerializable(typeof(WorstFrameEntry[]))]
+[JsonSerializable(typeof(ScriptDiagnostic[]))]
 internal sealed partial class WorkerJsonContext : JsonSerializerContext;

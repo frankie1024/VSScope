@@ -1,6 +1,7 @@
 mod analysis;
 mod autocrop;
 mod bench_m0;
+mod diagnostics;
 mod export;
 mod shm;
 
@@ -114,6 +115,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = VsRuntime::load(None)?;
     let mut gpu: Option<VulkanVideoPipeline> = None;
     let mut session = VsScriptSession::new(Arc::clone(&runtime))?;
+    let mut cached_plugins: Vec<vsscope_vs_sys::PluginInfo> = Vec::new();
     let mut generation: u64 = 0;
     let mut cache = FrameLruCache::new(1024);
     let mut shm = shm::ShmTransport::new();
@@ -630,20 +632,20 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
             }
             WorkerRequest::IntrospectPlugins { request_id } => {
                 let t0 = Instant::now();
-                let mut plugins: Vec<PluginDescriptor> = session
-                    .introspect_plugins()
-                    .into_iter()
+                cached_plugins = session.introspect_plugins();
+                let mut plugins: Vec<PluginDescriptor> = cached_plugins
+                    .iter()
                     .map(|p| PluginDescriptor {
-                        namespace: p.namespace,
-                        identifier: p.identifier,
-                        name: p.name,
+                        namespace: p.namespace.clone(),
+                        identifier: p.identifier.clone(),
+                        name: p.name.clone(),
                         functions: p
                             .functions
-                            .into_iter()
+                            .iter()
                             .map(|f| PluginFunctionDescriptor {
-                                name: f.name,
-                                arguments: f.arguments,
-                                return_type: f.return_type,
+                                name: f.name.clone(),
+                                arguments: f.arguments.clone(),
+                                return_type: f.return_type.clone(),
                             })
                             .collect(),
                     })
@@ -654,6 +656,26 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     plugin_count: plugins.len(),
                     elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
                     plugins,
+                })?;
+            }
+            WorkerRequest::DiagnoseScript {
+                request_id,
+                content,
+                filename,
+            } => {
+                let t0 = Instant::now();
+                if cached_plugins.is_empty() {
+                    cached_plugins = session.introspect_plugins();
+                }
+                let diags = diagnostics::diagnose_script(
+                    &content,
+                    filename.as_deref().unwrap_or("<script.vpy>"),
+                    &cached_plugins,
+                );
+                emit(&WorkerResponse::ScriptDiagnosed {
+                    request_id,
+                    elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                    diagnostics: diags,
                 })?;
             }
             WorkerRequest::Shutdown => break,
@@ -926,5 +948,27 @@ b_shifted.set_output(3)
         assert!((aligned.shift_x - 3.0).abs() <= 0.25, "shift_x={}", aligned.shift_x);
         assert!((aligned.shift_y - 2.0).abs() <= 0.25, "shift_y={}", aligned.shift_y);
         assert!(aligned.mae_after < aligned.mae_before);
+    }
+
+    #[test]
+    fn diagnostics_catches_syntax_and_unknown_vs_plugin() {
+        let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
+        let sess = VsScriptSession::new(Arc::clone(&runtime)).expect("session");
+        let plugins = sess.introspect_plugins();
+
+        let bad_syntax = "import vapoursynth as vs\nif True\n    pass\n";
+        let d_syn = diagnostics::diagnose_script(bad_syntax, "syn.vpy", &plugins);
+        assert_eq!(d_syn.len(), 1);
+        assert_eq!(d_syn[0].severity, "error");
+        assert_eq!(d_syn[0].line, 2);
+
+        let bad_vs = "import vapoursynth as vs\ncore = vs.core\nc = core.std.NoSuchFunc()\nc2 = core.no_such_ns.Foo()\nc.set_output(0)\n";
+        let d_vs = diagnostics::diagnose_script(bad_vs, "vs.vpy", &plugins);
+        assert_eq!(d_vs.len(), 2);
+        assert!(d_vs[0].message.contains("core.std.NoSuchFunc"));
+        assert!(d_vs[1].message.contains("core.no_such_ns"));
+
+        let ok = "import vapoursynth as vs\ncore = vs.core\nc = core.std.BlankClip()\nc.set_output(0)\n";
+        assert!(diagnostics::diagnose_script(ok, "ok.vpy", &plugins).is_empty());
     }
 }

@@ -227,6 +227,12 @@ public sealed partial class WorkerIpcTests
 
         var align = await client.AlignClipsAsync(0, 1, frameA: 2, maxTemporalOffset: 2, maxSpatialShift: 2);
         Assert.Equal(0, align.FrameOffsetB);
+
+        var diagBad = await client.DiagnoseScriptAsync("import vapoursynth as vs\ncore = vs.core\nc = core.std.NoSuchFunc()\nc.set_output(0)\n", "diag.vpy");
+        Assert.Contains(diagBad.Diagnostics, d => d.Severity == "warning" && d.Message.Contains("NoSuchFunc"));
+
+        var diagSyn = await client.DiagnoseScriptAsync("def broken(\n", "syn.vpy");
+        Assert.Contains(diagSyn.Diagnostics, d => d.Severity == "error");
     }
 
     [LibraryImport("kernel32.dll", SetLastError = true)]

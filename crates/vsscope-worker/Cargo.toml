@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 png = "0.17"
+rustpython-parser = "0.4"
 serde_json.workspace = true
 vsscope-proto = { path = "../vsscope-proto" }
 vsscope-vs-sys = { path = "../vsscope-vs-sys" }

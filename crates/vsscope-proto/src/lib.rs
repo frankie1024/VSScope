@@ -265,6 +265,15 @@ pub struct WorstFrameEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScriptDiagnostic {
+    pub line: u32,
+    pub column: u32,
+    pub end_column: u32,
+    pub severity: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SharedSurfaceInfo {
     pub surface_id: u64,
     pub handle: u64,
@@ -363,6 +372,11 @@ pub enum WorkerRequest {
     IntrospectPlugins {
         request_id: u64,
     },
+    DiagnoseScript {
+        request_id: u64,
+        content: String,
+        filename: Option<String>,
+    },
     Shutdown,
 }
 
@@ -446,6 +460,11 @@ pub enum WorkerResponse {
         plugin_count: usize,
         elapsed_ms: f64,
         plugins: Vec<PluginDescriptor>,
+    },
+    ScriptDiagnosed {
+        request_id: u64,
+        elapsed_ms: f64,
+        diagnostics: Vec<ScriptDiagnostic>,
     },
     Error {
         request_id: u64,

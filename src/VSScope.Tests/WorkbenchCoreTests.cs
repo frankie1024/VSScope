@@ -304,4 +304,37 @@ public sealed class WorkbenchCoreTests
             timeoutMs: 120);
         Assert.False(feSent);
     }
+
+    [Fact]
+    public void CompletionHelper_SuggestsNamespacesFunctionsAndClipMethods()
+    {
+        PluginDescriptor[] plugins =
+        [
+            new("std", "com.vapoursynth.std", "Standard", [
+                new("BlankClip", "clip:vnode:opt;width:int:opt", "clip:vnode"),
+                new("Crop", "clip:vnode;left:int:opt;right:int:opt", "clip:vnode")
+            ]),
+            new("resize", "com.vapoursynth.resize", "Resize", [
+                new("Bicubic", "clip:vnode;width:int:opt;height:int:opt", "clip:vnode")
+            ])
+        ];
+
+        const string s1 = "core.";
+        var q1 = CompletionHelper.Query(s1, s1.Length, plugins);
+        Assert.Equal(2, q1.Items.Count);
+        Assert.Contains(q1.Items, i => i.Label == "std");
+        Assert.Contains(q1.Items, i => i.Label == "resize");
+
+        const string s2 = "clip = core.std.Cr";
+        var q2 = CompletionHelper.Query(s2, s2.Length, plugins);
+        Assert.Single(q2.Items);
+        Assert.Equal("Crop", q2.Items[0].Label);
+        Assert.Equal("Crop()", q2.Items[0].InsertText);
+        Assert.Equal(s2.Length - 2, q2.ReplaceStartOffset);
+
+        const string s3 = "src = core.std.BlankClip()\nsrc.";
+        var q3 = CompletionHelper.Query(s3, s3.Length, plugins);
+        Assert.Contains(q3.Items, i => i.Label == "set_output");
+        Assert.Contains(q3.Items, i => i.Label == "std");
+    }
 }
