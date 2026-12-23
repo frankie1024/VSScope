@@ -9,10 +9,12 @@ public static class FramePropsHelper
         string? searchQuery)
     {
         var lines = new List<string>();
-        if (onlyDiffs && propsA is { Count: > 0 })
+        if (onlyDiffs && propsA is not null)
         {
-            var mapA = propsA.ToDictionary(static p => p.Key, static p => p.Value, StringComparer.Ordinal);
-            var mapB = propsB.ToDictionary(static p => p.Key, static p => p.Value, StringComparer.Ordinal);
+            var mapA = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var p in propsA) mapA[p.Key] = p.Value;
+            var mapB = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var p in propsB) mapB[p.Key] = p.Value;
             var allKeys = mapA.Keys.Union(mapB.Keys, StringComparer.Ordinal).OrderBy(static k => k, StringComparer.Ordinal);
             foreach (var key in allKeys)
             {

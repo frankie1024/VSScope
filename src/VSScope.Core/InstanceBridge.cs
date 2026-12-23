@@ -16,13 +16,19 @@ public static class InstanceBridge
     {
         try
         {
-            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using var ioCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            ioCts.CancelAfter(Math.Max(timeoutMs * 4, 1500));
+            using var client = new NamedPipeClientStream(
+                ".",
+                pipeName,
+                PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             await client.ConnectAsync(timeoutMs, ct).ConfigureAwait(false);
             var payload = JsonSerializer.Serialize(request, BridgeJsonContext.Default.CliRequest);
             using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
             using var reader = new StreamReader(client, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
-            await writer.WriteLineAsync(payload.AsMemory(), ct).ConfigureAwait(false);
-            var ack = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+            await writer.WriteLineAsync(payload.AsMemory(), ioCts.Token).ConfigureAwait(false);
+            var ack = await reader.ReadLineAsync(ioCts.Token).ConfigureAwait(false);
             return string.Equals(ack, "ok", StringComparison.Ordinal);
         }
         catch
@@ -37,6 +43,7 @@ public sealed class InstanceBridgeServer : IAsyncDisposable
     private readonly string _pipeName;
     private readonly CancellationTokenSource _cts = new();
     private Task? _loop;
+    private int _disposed;
 
     public event Action<CliRequest>? RequestReceived;
 
@@ -47,51 +54,77 @@ public sealed class InstanceBridgeServer : IAsyncDisposable
 
     public void Start()
     {
-        if (_loop is not null) return;
+        if (_loop is not null || Volatile.Read(ref _disposed) != 0) return;
         _loop = Task.Run(() => AcceptLoopAsync(_cts.Token));
     }
 
     private async Task AcceptLoopAsync(CancellationToken ct)
     {
+        var consecutiveErrors = 0;
         while (!ct.IsCancellationRequested)
         {
+            NamedPipeServerStream? server = null;
             try
             {
-                using var server = new NamedPipeServerStream(
+                server = new NamedPipeServerStream(
                     _pipeName,
                     PipeDirection.InOut,
                     maxNumberOfServerInstances: 4,
                     PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous);
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                consecutiveErrors = 0;
 
+                var connected = server;
+                server = null;
+                _ = HandleClientAsync(connected, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                server?.Dispose();
+                break;
+            }
+            catch
+            {
+                server?.Dispose();
+                if (++consecutiveErrors >= 5)
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    private async Task HandleClientAsync(NamedPipeServerStream server, CancellationToken ct)
+    {
+        using (server)
+        using (var ioCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            ioCts.CancelAfter(TimeSpan.FromSeconds(5));
+            try
+            {
                 using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
                 using var writer = new StreamWriter(server, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
-                var line = await reader.ReadLineAsync(ct).ConfigureAwait(false);
+                var line = await reader.ReadLineAsync(ioCts.Token).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(line))
                 {
                     var req = JsonSerializer.Deserialize(line, BridgeJsonContext.Default.CliRequest);
                     if (req is not null)
                     {
-                        RequestReceived?.Invoke(req);
+                        try { RequestReceived?.Invoke(req); } catch { }
                     }
                 }
-                await writer.WriteLineAsync("ok".AsMemory(), ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
+                await writer.WriteLineAsync("ok".AsMemory(), ioCts.Token).ConfigureAwait(false);
             }
             catch
             {
-                // Transient pipe error; wait briefly before accepting again unless cancelled.
-                try { await Task.Delay(100, ct).ConfigureAwait(false); } catch { break; }
             }
         }
     }
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _cts.Cancel();
         if (_loop is not null)
         {

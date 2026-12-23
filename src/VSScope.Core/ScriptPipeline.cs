@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -12,7 +13,7 @@ public static partial class ScriptPipeline
         "core", "vs", "vapoursynth", "os", "sys", "path", "Path"
     };
 
-    [GeneratedRegex(@"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")]
+    [GeneratedRegex(@"^([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.+)$")]
     private static partial Regex TopLevelAssignRegex();
 
     [GeneratedRegex(@"\bline\s+(\d+)\b", RegexOptions.IgnoreCase)]
@@ -131,14 +132,14 @@ public static partial class ScriptPipeline
 
     public static string BuildDraftForMediaFile(string filePath)
     {
-        var escaped = filePath.Replace("\\", "\\\\").Replace("\"", "\\\"");
-        var name = Path.GetFileName(filePath);
+        var escapedPath = EscapePythonString(filePath);
+        var escapedName = EscapePythonString(Path.GetFileName(filePath));
         return $$"""
             import vapoursynth as vs
             from vsview import set_output
 
             core = vs.core
-            src_path = r"{{escaped}}"
+            src_path = "{{escapedPath}}"
             if hasattr(core, "bs"):
                 src = core.bs.VideoSource(src_path)
             elif hasattr(core, "ffms2"):
@@ -148,9 +149,12 @@ public static partial class ScriptPipeline
             else:
                 raise RuntimeError("No source plugin found (install bestsource, ffms2, or lsmas).")
 
-            set_output(src, "{{name}}")
+            set_output(src, "{{escapedName}}")
             """;
     }
+
+    private static string EscapePythonString(string value) =>
+        value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
 
     public static string BuildCompareDraft(string pathA, string pathB) =>
         BuildMultiSourceDraft([pathA, pathB]);
@@ -203,18 +207,35 @@ public static partial class ScriptPipeline
 
     private static bool LooksLikeClipExpression(string rhs)
     {
-        if (rhs.StartsWith('"') || rhs.StartsWith('\'') || rhs.StartsWith("r\"", StringComparison.Ordinal) || rhs.StartsWith("r'", StringComparison.Ordinal))
+        // Strip trailing inline comments outside string literals before classifying.
+        var trimmed = StripInlineComment(rhs).Trim();
+        if (trimmed.StartsWith('"') || trimmed.StartsWith('\'') || trimmed.StartsWith("r\"", StringComparison.Ordinal) || trimmed.StartsWith("r'", StringComparison.Ordinal))
         {
             return false;
         }
-        if (rhs.StartsWith('[') || rhs.StartsWith('{') || rhs.StartsWith("True", StringComparison.Ordinal) || rhs.StartsWith("False", StringComparison.Ordinal))
+        if (trimmed.StartsWith('[') || trimmed.StartsWith('{') || trimmed.StartsWith("True", StringComparison.Ordinal) || trimmed.StartsWith("False", StringComparison.Ordinal))
         {
             return false;
         }
-        if (double.TryParse(rhs, out _))
+        if (double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
         {
             return false;
         }
-        return rhs.Contains('(') || rhs.Contains('.') || rhs.Contains('[');
+        return trimmed.Contains('(') || trimmed.Contains('.') || trimmed.Contains('[');
+    }
+
+    private static string StripInlineComment(string s)
+    {
+        var inSingle = false;
+        var inDouble = false;
+        for (var i = 0; i < s.Length; i++)
+        {
+            var ch = s[i];
+            if (ch == '\\' && (inSingle || inDouble)) { i++; continue; }
+            if (ch == '\'' && !inDouble) inSingle = !inSingle;
+            else if (ch == '"' && !inSingle) inDouble = !inDouble;
+            else if (ch == '#' && !inSingle && !inDouble) return s[..i];
+        }
+        return s;
     }
 }

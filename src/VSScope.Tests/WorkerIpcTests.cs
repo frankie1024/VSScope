@@ -5,6 +5,7 @@ using Xunit;
 
 namespace VSScope.Tests;
 
+[Trait("Category", "Integration")]
 public sealed partial class WorkerIpcTests
 {
     private static string LocateWorker()
@@ -258,6 +259,62 @@ public sealed partial class WorkerIpcTests
 
         var diagSyn = await client.DiagnoseScriptAsync("def broken(\n", "syn.vpy");
         Assert.Contains(diagSyn.Diagnostics, d => d.Severity == "error");
+    }
+
+    [Fact]
+    public async Task Worker_SurvivesStdoutPrint_Gray8PngExport_And_ResetExternalSurface()
+    {
+        var workerPath = LocateWorker();
+        await using var client = new WorkerClient();
+        using var shm = new SharedFrameBuffer();
+
+        var ready = await client.StartAsync(workerPath, uiPid: (uint)Environment.ProcessId);
+
+        const string script = """
+            import vapoursynth as vs
+            print("STDOUT NOISE FROM USER SCRIPT — MUST NOT CORRUPT IPC!")
+            core = vs.core
+            clip = core.std.BlankClip(width=160, height=90, format=vs.GRAY8, length=4, color=[128])
+            clip.set_output(0)
+            """;
+
+        var eval = await client.EvalScriptAsync(script, "gray_stdout.vpy");
+        Assert.Single(eval.Outputs);
+        Assert.Equal("Gray8", eval.Outputs[0].FormatName);
+
+        // 1. SHM render works even after script printed to stdout
+        shm.EnsureCapacity(160 * 90 * 4);
+        var rendered = await client.RenderFrameAsync(0, 0, new RenderViewParams(), useExternalSurface: false, shm: shm);
+        Assert.Equal(160 * 90 * 4, rendered.ShmBytesWritten);
+
+        // 2. GRAY8 PNG export succeeds (no matrix_in/chromaloc_in error in zimg)
+        var tmpPng = Path.Combine(Path.GetTempPath(), $"vsscope_gray_{Guid.NewGuid():N}.png");
+        try
+        {
+            var exported = await client.ExportPngAsync(0, 0, tmpPng);
+            Assert.Equal(160u, exported.Width);
+            Assert.Equal(90u, exported.Height);
+            Assert.True(File.Exists(tmpPng));
+        }
+        finally
+        {
+            if (File.Exists(tmpPng)) File.Delete(tmpPng);
+        }
+
+        // 3. Zero-copy reopen via reset_external_surface allocates a fresh surface_id & valid handle
+        if (OperatingSystem.IsWindows() && ready.ExternalMemorySupported)
+        {
+            var ext1 = await client.RenderFrameAsync(0, 0, new RenderViewParams(), useExternalSurface: true, resetExternalSurface: false);
+            Assert.NotNull(ext1.ExternalSurface);
+            var id1 = ext1.ExternalSurface!.SurfaceId;
+            CloseHandle((IntPtr)ext1.ExternalSurface.Handle);
+
+            var ext2 = await client.RenderFrameAsync(0, 1, new RenderViewParams(), useExternalSurface: true, resetExternalSurface: true);
+            Assert.NotNull(ext2.ExternalSurface);
+            Assert.NotEqual(id1, ext2.ExternalSurface!.SurfaceId);
+            Assert.NotEqual(0UL, ext2.ExternalSurface.Handle);
+            CloseHandle((IntPtr)ext2.ExternalSurface.Handle);
+        }
     }
 
     [LibraryImport("kernel32.dll", SetLastError = true)]

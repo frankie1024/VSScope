@@ -44,7 +44,18 @@ public sealed class LoupeOverlay : Control, IDisposable
 
         using (var fb = _bitmap.Lock())
         {
-            Marshal.Copy(rgba, 0, fb.Address, width * height * 4);
+            var srcRowBytes = width * 4;
+            if (fb.RowBytes == srcRowBytes)
+            {
+                Marshal.Copy(rgba, 0, fb.Address, srcRowBytes * height);
+            }
+            else
+            {
+                for (var y = 0; y < height; y++)
+                {
+                    Marshal.Copy(rgba, y * srcRowBytes, IntPtr.Add(fb.Address, y * fb.RowBytes), srcRowBytes);
+                }
+            }
         }
         InvalidateVisual();
     }

@@ -2,9 +2,11 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="VSScope.App.ComparisonExportWindow"
         Icon="avares://VSScope/Assets/AppIcon.png"
-        Width="580"
-        Height="530"
-        CanResize="False"
+        Width="600"
+        Height="540"
+        MinWidth="520"
+        MinHeight="440"
+        CanResize="True"
         WindowStartupLocation="CenterOwner"
         TransparencyLevelHint="Mica,AcrylicBlur,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
@@ -21,15 +23,15 @@
           <!-- Naming Rules -->
           <StackPanel Spacing="6">
             <TextBlock x:Name="SecNamingText" FontWeight="SemiBold" FontSize="13.5" />
-            <Grid ColumnDefinitions="96,*">
+            <Grid ColumnDefinitions="112,*">
               <TextBlock x:Name="LblTemplate" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="TemplateBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" TextChanged="OnNamingInputChanged" />
             </Grid>
-            <Grid ColumnDefinitions="96,*">
+            <Grid ColumnDefinitions="112,*">
               <TextBlock x:Name="LblPattern" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="PatternBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" TextChanged="OnNamingInputChanged" />
             </Grid>
-            <Grid ColumnDefinitions="96,*">
+            <Grid ColumnDefinitions="112,*">
               <TextBlock x:Name="LblParams" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="ParamsBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" TextChanged="OnNamingInputChanged" />
             </Grid>
@@ -41,7 +43,7 @@
           <!-- Offline HTML Options -->
           <StackPanel Spacing="6">
             <TextBlock x:Name="SecHtmlText" FontWeight="SemiBold" FontSize="13.5" />
-            <Grid ColumnDefinitions="96,*">
+            <Grid ColumnDefinitions="112,*">
               <TextBlock x:Name="LblHtmlMode" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <ComboBox x:Name="HtmlModeBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0">
                 <ComboBoxItem x:Name="HtmlAutoItem" Tag="auto" />
@@ -56,15 +58,15 @@
           <!-- slow.pics Options -->
           <StackPanel Spacing="6">
             <TextBlock x:Name="SecSlowPicsText" FontWeight="SemiBold" FontSize="13.5" />
-            <Grid ColumnDefinitions="96,*">
+            <Grid ColumnDefinitions="112,*">
               <TextBlock x:Name="LblCollection" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="CollectionNameBox" Grid.Column="1" />
             </Grid>
-            <StackPanel Orientation="Horizontal" Spacing="16" Margin="96,0,0,0">
+            <StackPanel Orientation="Horizontal" Spacing="16" Margin="112,0,0,0">
               <CheckBox x:Name="SlowPicsPublicCheck" />
               <CheckBox x:Name="SlowPicsNsfwCheck" Content="NSFW" />
             </StackPanel>
-            <Grid ColumnDefinitions="96,*,8,*">
+            <Grid ColumnDefinitions="112,*,8,*">
               <TextBlock x:Name="LblAccount" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="SlowPicsUserBox" Grid.Column="1" />
               <TextBox x:Name="SlowPicsPassBox" Grid.Column="3" PasswordChar="•" />
@@ -73,11 +75,12 @@
         </StackPanel>
       </ScrollViewer>
 
-      <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+      <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
         <Button x:Name="ResetNamingBtn" Classes="subtle" Click="OnResetNamingClicked" />
-        <Button x:Name="ExportPngBtn" Grid.Column="2" Click="OnExportPngClicked" />
-        <Button x:Name="ExportHtmlBtn" Grid.Column="3" Click="OnExportHtmlClicked" />
-        <Button x:Name="UploadSlowPicsBtn" Grid.Column="4" Classes="accent" Click="OnUploadSlowPicsClicked" />
+        <Button x:Name="CancelBtn" Grid.Column="2" IsCancel="True" Click="OnCancelClicked" />
+        <Button x:Name="ExportPngBtn" Grid.Column="3" Click="OnExportPngClicked" />
+        <Button x:Name="ExportHtmlBtn" Grid.Column="4" Click="OnExportHtmlClicked" />
+        <Button x:Name="UploadSlowPicsBtn" Grid.Column="5" Classes="accent" Click="OnUploadSlowPicsClicked" />
       </Grid>
     </Grid>
   </Border>

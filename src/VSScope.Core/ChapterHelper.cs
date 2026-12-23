@@ -11,7 +11,7 @@ public static partial class ChapterHelper
     [GeneratedRegex(@"^CHAPTER(\d+)(NAME)?=(.*)$", RegexOptions.IgnoreCase)]
     private static partial Regex OgmLineRegex();
 
-    [GeneratedRegex(@"^(\d{1,3}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?$")]
+    [GeneratedRegex(@"^(\d{1,3}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?$")]
     private static partial Regex TimecodeRegex();
 
     public static IReadOnlyList<ChapterEntry> ParseOgmChapters(
@@ -72,7 +72,8 @@ public static partial class ChapterHelper
         {
             var num = (i + 1).ToString("00", CultureInfo.InvariantCulture);
             var tc = VideoMetrics.FormatTimecode(sorted[i].FrameNumber, fpsNum, fpsDen);
-            var name = string.IsNullOrWhiteSpace(sorted[i].Name) ? $"Chapter {num}" : sorted[i].Name.Trim();
+            var rawName = sorted[i].Name?.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            var name = string.IsNullOrWhiteSpace(rawName) ? $"Chapter {num}" : rawName;
             sb.Append("CHAPTER").Append(num).Append('=').AppendLine(tc);
             sb.Append("CHAPTER").Append(num).Append("NAME=").AppendLine(name);
         }
@@ -91,10 +92,20 @@ public static partial class ChapterHelper
             return;
         }
         var resolvedName = !string.IsNullOrWhiteSpace(name)
-            ? name.Trim()
-            : $"Chapter {chapters.Count + 1:00}";
+            ? name.Replace('\r', ' ').Replace('\n', ' ').Trim()
+            : NextUniqueChapterName(chapters);
         chapters.Add(new ChapterEntry(frameNumber, resolvedName));
         chapters.Sort((a, b) => a.FrameNumber.CompareTo(b.FrameNumber));
+    }
+
+    private static string NextUniqueChapterName(List<ChapterEntry> chapters)
+    {
+        var used = new HashSet<string>(chapters.Select(static c => c.Name), StringComparer.OrdinalIgnoreCase);
+        for (var n = chapters.Count + 1; ; n++)
+        {
+            var candidate = $"Chapter {n:00}";
+            if (!used.Contains(candidate)) return candidate;
+        }
     }
 
     public static ChapterEntry? FindPrevious(IReadOnlyList<ChapterEntry> chapters, uint currentFrame)

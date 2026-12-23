@@ -71,6 +71,19 @@ impl FrameColorProps {
             _ => is_rgb,
         }
     }
+
+    pub fn effective_primaries(&self, width: u32, height: u32) -> i32 {
+        if let Some(p) = self.primaries
+            && p != 2
+        {
+            return p;
+        }
+        if self.is_hdr() || width > 1920 || height > 1080 {
+            9
+        } else {
+            1
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -349,6 +362,8 @@ pub enum WorkerRequest {
         view: RenderViewParams,
         #[serde(default)]
         use_external_surface: bool,
+        #[serde(default)]
+        reset_external_surface: bool,
         shm_name: Option<String>,
         shm_capacity: Option<usize>,
         include_all_props: bool,
@@ -371,6 +386,8 @@ pub enum WorkerRequest {
         compare: CompareParams,
         #[serde(default)]
         use_external_surface: bool,
+        #[serde(default)]
+        reset_external_surface: bool,
         shm_name: Option<String>,
         shm_capacity: Option<usize>,
         #[serde(default)]

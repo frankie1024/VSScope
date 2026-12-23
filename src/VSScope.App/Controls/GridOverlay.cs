@@ -49,11 +49,13 @@ public sealed class GridOverlay : Control
             return;
         }
 
+        var scale = TopLevel.GetTopLevel(this)?.RenderScaling is > 0 and var s ? s : 1.0;
+        var halfPx = 0.5 / scale;
         var majorEvery = _gridSize <= 16 ? 4 : 2;
         var col = 1;
         for (var px = _gridSize; px < _frameW; px += _gridSize, col++)
         {
-            var x = Math.Round(_displayRect.X + px * sx) + 0.5;
+            var x = Math.Round((_displayRect.X + px * sx) * scale) / scale + halfPx;
             var pen = (col % majorEvery == 0) ? MajorPen : MinorPen;
             context.DrawLine(pen, new Point(x, _displayRect.Y), new Point(x, _displayRect.Bottom));
         }
@@ -61,7 +63,7 @@ public sealed class GridOverlay : Control
         var row = 1;
         for (var py = _gridSize; py < _frameH; py += _gridSize, row++)
         {
-            var y = Math.Round(_displayRect.Y + py * sy) + 0.5;
+            var y = Math.Round((_displayRect.Y + py * sy) * scale) / scale + halfPx;
             var pen = (row % majorEvery == 0) ? MajorPen : MinorPen;
             context.DrawLine(pen, new Point(_displayRect.X, y), new Point(_displayRect.Right, y));
         }

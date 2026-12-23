@@ -13,7 +13,7 @@ pub fn write_rgb24_png(
     let full_w = frame.width(0);
     let full_h = frame.height(0);
     let c = crop.unwrap_or_default();
-    if c.left + c.right >= full_w || c.top + c.bottom >= full_h {
+    if c.left.saturating_add(c.right) >= full_w || c.top.saturating_add(c.bottom) >= full_h {
         return Err(format!("Crop {:?} exceeds frame dimensions {}x{}", c, full_w, full_h).into());
     }
 
@@ -22,18 +22,22 @@ pub fn write_rgb24_png(
     let r_plane = frame.plane_bytes(0).ok_or("Missing R plane")?;
     let g_plane = frame.plane_bytes(1).ok_or("Missing G plane")?;
     let b_plane = frame.plane_bytes(2).ok_or("Missing B plane")?;
-    let stride = frame.stride(0);
+    let r_stride = frame.stride(0);
+    let g_stride = frame.stride(1);
+    let b_stride = frame.stride(2);
 
     let mut rgb = vec![0u8; (out_w as usize) * (out_h as usize) * 3];
     for y in 0..out_h as usize {
-        let src_row = (y + c.top as usize) * stride + c.left as usize;
+        let sy = y + c.top as usize;
+        let r_row = sy * r_stride + c.left as usize;
+        let g_row = sy * g_stride + c.left as usize;
+        let b_row = sy * b_stride + c.left as usize;
         let dst_row = y * (out_w as usize) * 3;
         for x in 0..out_w as usize {
-            let si = src_row + x;
             let di = dst_row + x * 3;
-            rgb[di] = r_plane[si];
-            rgb[di + 1] = g_plane[si];
-            rgb[di + 2] = b_plane[si];
+            rgb[di] = r_plane[r_row + x];
+            rgb[di + 1] = g_plane[g_row + x];
+            rgb[di + 2] = b_plane[b_row + x];
         }
     }
 
@@ -52,6 +56,7 @@ pub fn write_rgb24_png(
     encoder.set_filter(png::FilterType::Sub);
     let mut png_writer = encoder.write_header()?;
     png_writer.write_image_data(&rgb)?;
+    png_writer.finish()?;
     Ok((out_w, out_h))
 }
 

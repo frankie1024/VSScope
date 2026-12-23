@@ -46,7 +46,7 @@ pub fn diagnose_script(
         })
         .collect();
 
-    // Collect namespaces explicitly guarded by hasattr(core, "ns") so fallback branches do not false-warn.
+    // Collect namespaces explicitly guarded by hasattr(core, "ns") or hasattr(vs.core, "ns").
     let mut guarded_ns: HashSet<&str> = HashSet::new();
     for w in tokens.windows(6) {
         if let (
@@ -63,6 +63,25 @@ pub fn diagnose_script(
             guarded_ns.insert(ns.as_str());
         }
     }
+    for w in tokens.windows(8) {
+        if let (
+            Tok::Name { name: fn_name },
+            Tok::Lpar,
+            Tok::Name { .. },
+            Tok::Dot,
+            Tok::Name { name: obj },
+            Tok::Comma,
+            Tok::String { value: ns, .. },
+            Tok::Rpar,
+        ) = (
+            &w[0].0, &w[1].0, &w[2].0, &w[3].0, &w[4].0, &w[5].0, &w[6].0, &w[7].0,
+        )
+            && fn_name == "hasattr"
+            && obj == "core"
+        {
+            guarded_ns.insert(ns.as_str());
+        }
+    }
 
     let mut has_set_output = false;
     let mut i = 0;
@@ -71,7 +90,13 @@ pub fn diagnose_script(
             if name == "set_output" {
                 has_set_output = true;
             }
+            // Match `core.<ns>[.<func>]` or `vs.core.<ns>[.<func>]`, but skip unrelated `obj.core.<attr>`.
+            let preceded_by_dot = i > 0 && matches!(tokens[i - 1].0, Tok::Dot);
+            let is_vs_core = preceded_by_dot
+                && i >= 2
+                && matches!(&tokens[i - 2].0, Tok::Name { name: n } if n == "vs" || n == "vapoursynth");
             if name == "core"
+                && (!preceded_by_dot || is_vs_core)
                 && !plugin_map.is_empty()
                 && i + 2 < tokens.len()
                 && matches!(tokens[i + 1].0, Tok::Dot)
@@ -126,6 +151,26 @@ pub fn diagnose_script(
                         });
                     }
                 }
+            } else if preceded_by_dot
+                && !plugin_map.is_empty()
+                && let Some(funcs) = plugin_map.get(name.as_str())
+                && !(i >= 2 && matches!(&tokens[i - 2].0, Tok::Name { name: prev } if prev == "core"))
+                && i + 2 < tokens.len()
+                && matches!(tokens[i + 1].0, Tok::Dot)
+                && let Tok::Name { name: func_name } = &tokens[i + 2].0
+                && i + 3 < tokens.len()
+                && matches!(tokens[i + 3].0, Tok::Lpar)
+                && !funcs.contains(func_name.as_str())
+            {
+                let (line, col) = offset_to_line_col(content, &line_starts, tokens[i + 2].1);
+                let (_, end_col) = offset_to_line_col(content, &line_starts, tokens[i + 2].2);
+                diagnostics.push(ScriptDiagnostic {
+                    line,
+                    column: col,
+                    end_column: end_col.max(col + 1),
+                    severity: "warning".into(),
+                    message: format!("Unknown VapourSynth function '{name}.{func_name}'"),
+                });
             }
         }
         i += 1;

@@ -48,7 +48,22 @@ public sealed partial class SmartSampleWindow : Window
     private void OnConfirmClicked(object? sender, RoutedEventArgs e)
     {
         var start = (uint)Math.Max(0, (long)(StartFrameBox.Value ?? 0));
-        var end = (uint)Math.Max(start, (long)(EndFrameBox.Value ?? start));
+        var rawEnd = (uint)Math.Max(0, (long)(EndFrameBox.Value ?? start));
+        if (rawEnd < start)
+        {
+            (start, rawEnd) = (rawEnd, start);
+        }
+        var normal = (uint)Math.Max(0, (long)(NormalCountBox.Value ?? 0));
+        var dark = (uint)Math.Max(0, (long)(DarkCountBox.Value ?? 0));
+        var light = (uint)Math.Max(0, (long)(LightCountBox.Value ?? 0));
+        if (normal + dark + light == 0)
+        {
+            ValidationText.Text = L.T("请至少设置一个抽帧数量（正常/暗场/亮场）。", "Set at least one sample count (Normal, Dark, or Light).");
+            ValidationText.IsVisible = true;
+            return;
+        }
+        ValidationText.IsVisible = false;
+
         var types = new List<string>(3);
         if (PictICheck.IsChecked == true) types.Add("I");
         if (PictPCheck.IsChecked == true) types.Add("P");
@@ -56,10 +71,10 @@ public sealed partial class SmartSampleWindow : Window
 
         Result = new SmartSampleOptions(
             start,
-            end,
-            (uint)Math.Max(0, (long)(NormalCountBox.Value ?? 0)),
-            (uint)Math.Max(0, (long)(DarkCountBox.Value ?? 0)),
-            (uint)Math.Max(0, (long)(LightCountBox.Value ?? 0)),
+            rawEnd,
+            normal,
+            dark,
+            light,
             types,
             RequireSamePictCheck.IsChecked == true,
             SkipCombedCheck.IsChecked == true);

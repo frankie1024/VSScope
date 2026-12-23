@@ -15,6 +15,8 @@ public sealed class CropOverlay : Control
     private static readonly IPen FramePen = new Pen(new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)), 1.5);
     private static readonly IPen ActiveEdgePen = new Pen(new SolidColorBrush(Color.FromRgb(0xFF, 0xCA, 0x28)), 2.5);
     private static readonly IBrush HandleBrush = new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7));
+    private static readonly Cursor HorizontalCursor = new(StandardCursorType.SizeWestEast);
+    private static readonly Cursor VerticalCursor = new(StandardCursorType.SizeNorthSouth);
 
     private Rect _displayRect;
     private uint _frameW;
@@ -32,6 +34,16 @@ public sealed class CropOverlay : Control
         PointerPressed += OnPointerPressed;
         PointerMoved += OnPointerMoved;
         PointerReleased += OnPointerReleased;
+        PointerCaptureLost += (_, _) =>
+        {
+            if (_draggingEdge != DragEdge.None)
+            {
+                _draggingEdge = DragEdge.None;
+                _hoverEdge = DragEdge.None;
+                Cursor = Cursor.Default;
+                InvalidateVisual();
+            }
+        };
         PointerExited += (_, _) =>
         {
             if (_draggingEdge == DragEdge.None && _hoverEdge != DragEdge.None)
@@ -112,8 +124,8 @@ public sealed class CropOverlay : Control
                 _hoverEdge = edge;
                 Cursor = edge switch
                 {
-                    DragEdge.Left or DragEdge.Right => new Cursor(StandardCursorType.SizeWestEast),
-                    DragEdge.Top or DragEdge.Bottom => new Cursor(StandardCursorType.SizeNorthSouth),
+                    DragEdge.Left or DragEdge.Right => HorizontalCursor,
+                    DragEdge.Top or DragEdge.Bottom => VerticalCursor,
                     _ => Cursor.Default
                 };
                 InvalidateVisual();

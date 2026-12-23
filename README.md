@@ -6,7 +6,7 @@ High-performance standalone **VapourSynth** script editor, strict WYSIWYG frame-
 
 | Track | Best For | How to Install / Use |
 | --- | --- | --- |
-| **Desktop Package** *(GitHub Releases)* | Windows desktop users, double-click `.vpy` workflow, FlowEncode integration | Download & extract release zip → run `VSScope.exe` (enable `.vpy` file association in **Settings** for one-click Explorer open, no admin required). |
+| **Desktop Package** *(GitHub Releases)* | Windows / Linux desktop users, double-click `.vpy` workflow, FlowEncode integration | Download & extract release archive (`.zip` on Windows / `.tar.gz` on Linux) → run `VSScope.exe` or `./VSScope` (enable `.vpy` file association in **Settings** on Windows for one-click Explorer open, no admin required). |
 | **PyPI Package** *(Self-Contained Wheel)* | Linux users & Python `venv` / `uv` encoding workflows | `pip install vsscope` (or `uv tool install vsscope`) → run `vsscope` directly from terminal (bundles runtime, zero .NET install needed, auto-inherits active `venv`). |
 
 > Pick one installation method to avoid `PATH` shadowing on Windows.
@@ -44,8 +44,8 @@ cargo build --release --workspace
 dotnet build src/VSScope.slnx -c Release
 dotnet run --project src/VSScope.App -c Release
 
-# Build self-contained platform wheel (Route A)
-python scripts/build_wheel.py --out-dir dist
+# Build self-contained platform wheel & Desktop archive (Route A)
+python scripts/build_wheel.py --out-dir dist --archive-dir dist-desktop
 ```
 
 ## Verify

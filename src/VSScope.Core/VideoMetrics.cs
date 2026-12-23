@@ -36,17 +36,22 @@ public static class VideoMetrics
 
     public static string FormatColorSummary(FrameColorProps color, uint width, uint height, bool isRgb)
     {
+        var isHdr = color.Transfer is 16 or 18;
         var matrix = isRgb
             ? "RGB"
             : color.Matrix switch
             {
                 0 => "RGB",
                 1 => "BT.709",
+                4 => "FCC",
                 5 => "BT.470bg",
                 6 => "BT.601",
                 7 => "SMPTE240M",
+                8 => "YCgCo",
                 9 => "BT.2020ncl",
-                _ => width > 1920 || height > 1080 ? "BT.2020*" : (width >= 1280 || height >= 720 ? "BT.709*" : "BT.601*")
+                10 => "BT.2020cl",
+                14 => "ICtCp",
+                _ => width > 1920 || height > 1080 || isHdr ? "BT.2020*" : (width >= 1280 || height >= 720 ? "BT.709*" : "BT.601*")
             };
 
         var range = color.ColorRange switch
@@ -87,5 +92,5 @@ public static class VideoMetrics
     }
 
     public static bool IsDolbyVisionProfile5Likely(FrameColorProps color) =>
-        color.HasDolbyVisionRpu && color.Transfer != 16 && color.Transfer != 18;
+        color.Matrix == 14 || (color.HasDolbyVisionRpu && color.Transfer != 16 && color.Transfer != 18);
 }

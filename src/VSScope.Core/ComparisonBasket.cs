@@ -15,7 +15,15 @@ public sealed class ComparisonBasket
 
     public bool Add(uint frameNumber, string timecode, string? tag = null)
     {
-        if (_items.Any(i => i.FrameNumber == frameNumber)) return false;
+        var idx = _items.FindIndex(i => i.FrameNumber == frameNumber);
+        if (idx >= 0)
+        {
+            if (!string.IsNullOrWhiteSpace(tag) && !string.Equals(_items[idx].Tag, tag, StringComparison.Ordinal))
+            {
+                _items[idx] = _items[idx] with { Tag = tag };
+            }
+            return false;
+        }
         _items.Add(new BasketItem(frameNumber, timecode, tag));
         _items.Sort((a, b) => a.FrameNumber.CompareTo(b.FrameNumber));
         return true;

@@ -63,10 +63,10 @@ public sealed partial class SlowPicsUploader
 
     private readonly Func<CookieContainer, HttpMessageHandler> _handlerFactory;
 
-    [GeneratedRegex(@"<input[^>]*\bname=""_csrf""[^>]*\bvalue=""(?<token>[^""]+)""", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"<input[^>]*\bname=[""']_csrf[""'][^>]*\bvalue=[""'](?<token>[^""']+)[""']", RegexOptions.IgnoreCase)]
     private static partial Regex CsrfNameFirstRegex();
 
-    [GeneratedRegex(@"<input[^>]*\bvalue=""(?<token>[^""]+)""[^>]*\bname=""_csrf""", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"<input[^>]*\bvalue=[""'](?<token>[^""']+)[""'][^>]*\bname=[""']_csrf[""']", RegexOptions.IgnoreCase)]
     private static partial Regex CsrfValueFirstRegex();
 
     public SlowPicsUploader()
@@ -98,9 +98,10 @@ public sealed partial class SlowPicsUploader
         using var client = new HttpClient(handler, disposeHandler: false)
         {
             BaseAddress = BaseUri,
-            Timeout = TimeSpan.FromSeconds(60)
+            Timeout = TimeSpan.FromMinutes(5)
         };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("VSScope/1.0");
+        var appVer = typeof(SlowPicsUploader).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"VSScope/{appVer}");
 
         progress?.Report(new SlowPicsUploadProgress("Preparing session...", 0, totalImages));
         using (var initResp = await client.GetAsync("/comparison", ct).ConfigureAwait(false))
@@ -180,14 +181,20 @@ public sealed partial class SlowPicsUploader
         if (pending.Count > 0)
         {
             using var sem = new SemaphoreSlim(MaxConcurrentUploads, MaxConcurrentUploads);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var tasks = pending.Select(async item =>
             {
-                await sem.WaitAsync(ct).ConfigureAwait(false);
+                await sem.WaitAsync(linkedCts.Token).ConfigureAwait(false);
                 try
                 {
-                    await UploadImageAsync(client, created.CollectionUuid, item.Uuid, item.FilePath, browserId, ct).ConfigureAwait(false);
+                    await UploadImageAsync(client, created.CollectionUuid, item.Uuid, item.FilePath, browserId, linkedCts.Token).ConfigureAwait(false);
                     var now = Interlocked.Increment(ref done);
                     progress?.Report(new SlowPicsUploadProgress("Uploading images...", now, totalImages, url));
+                }
+                catch
+                {
+                    linkedCts.Cancel();
+                    throw;
                 }
                 finally
                 {
@@ -275,8 +282,9 @@ public sealed partial class SlowPicsUploader
         if (!resp.IsSuccessStatusCode) return false;
         var postHtml = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         ApplyXsrf(client, cookies);
+        var finalPath = resp.RequestMessage?.RequestUri?.AbsolutePath ?? string.Empty;
         return postHtml.Contains("id=\"logoutBtn\"", StringComparison.Ordinal)
-            || resp.RequestMessage?.RequestUri?.AbsolutePath.StartsWith("/login", StringComparison.OrdinalIgnoreCase) == false;
+            || postHtml.Contains("logout", StringComparison.OrdinalIgnoreCase) && !finalPath.StartsWith("/login", StringComparison.OrdinalIgnoreCase) && !finalPath.StartsWith("/error", StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<Dictionary<string, string>> ComputeHashesAsync(SlowPicsUploadRequest request, CancellationToken ct)
@@ -300,24 +308,46 @@ public sealed partial class SlowPicsUploader
 
     private static async Task UploadImageAsync(HttpClient client, string collectionUuid, string imageUuid, string filePath, string browserId, CancellationToken ct)
     {
-        using var mp = new MultipartFormDataContent();
-        mp.Add(new StringContent(collectionUuid), "collectionUuid");
-        mp.Add(new StringContent(imageUuid), "imageUuid");
-        mp.Add(new StringContent(browserId), "browserId");
-
-        await using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        var content = new StreamContent(fs, 65536);
-        content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
-        mp.Add(content, "file", Path.GetFileName(filePath));
-
-        using var resp = await client.PostAsync($"/upload/image/{imageUuid}", mp, ct).ConfigureAwait(false);
-        if (resp.StatusCode == HttpStatusCode.BadRequest
-            && resp.Headers.TryGetValues("X-Error-Message", out var vals)
-            && vals.FirstOrDefault() == "IMAGE_IS_COMPLETE")
+        const int maxAttempts = 3;
+        var escapedUuid = Uri.EscapeDataString(imageUuid);
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            return;
+            using var mp = new MultipartFormDataContent();
+            mp.Add(new StringContent(collectionUuid), "collectionUuid");
+            mp.Add(new StringContent(imageUuid), "imageUuid");
+            mp.Add(new StringContent(browserId), "browserId");
+
+            await using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var content = new StreamContent(fs, 65536);
+            content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            mp.Add(content, "file", Path.GetFileName(filePath));
+
+            using var resp = await client.PostAsync($"/upload/image/{escapedUuid}", mp, ct).ConfigureAwait(false);
+            if (resp.StatusCode == HttpStatusCode.BadRequest
+                && resp.Headers.TryGetValues("X-Error-Message", out var vals)
+                && vals.FirstOrDefault() == "IMAGE_IS_COMPLETE")
+            {
+                return;
+            }
+            if (resp.IsSuccessStatusCode)
+            {
+                return;
+            }
+
+            var transient = resp.StatusCode is HttpStatusCode.TooManyRequests
+                or HttpStatusCode.BadGateway
+                or HttpStatusCode.ServiceUnavailable
+                or HttpStatusCode.GatewayTimeout;
+            if (transient && attempt < maxAttempts)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(500 * attempt), ct).ConfigureAwait(false);
+                continue;
+            }
+
+            var errMsg = resp.Headers.TryGetValues("X-Error-Message", out var ev) ? ev.FirstOrDefault() : null;
+            var body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            throw new HttpRequestException($"slow.pics image upload failed ({(int)resp.StatusCode}): {errMsg ?? body}");
         }
-        resp.EnsureSuccessStatusCode();
     }
 
     private static void ValidateRequest(SlowPicsUploadRequest request)

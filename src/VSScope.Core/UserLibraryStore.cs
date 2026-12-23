@@ -49,7 +49,7 @@ public static class UserLibraryStore
         new("builtin-deband", "Deband (neo_f3kdb)", "{target} = core.neo_f3kdb.Deband({var}, range=15, y=48, cb=32, cr=32, grainy=24, grainc=0, keep_tv_range=True)", "deband", null, false, "Denoise & Deband"),
         new("builtin-deband-placebo", "Deband (placebo.Deband)", "{target} = core.placebo.Deband({var}, iterations=2, threshold=4.0, radius=16.0, grain=6.0)", "deband", null, false, "Denoise & Deband"),
         new("builtin-denoise-bm3d", "Denoise (vsdenoise BM3D)", "{target} = BM3D.denoise({var}, sigma=1.2, tr=2)", "denoised", "from vsdenoise import BM3D", false, "Denoise & Deband"),
-        new("builtin-denoise-dft", "Denoise (DFTTest2)", "{target} = core.dfttest.DFTTest({var}, sigma=2.0, tbsize=3)", "denoised", null, false, "Denoise & Deband"),
+        new("builtin-denoise-dft", "Denoise (DFTTest)", "{target} = core.dfttest.DFTTest({var}, sigma=2.0, tbsize=3)", "denoised", null, false, "Denoise & Deband"),
         new("builtin-denoise-mv", "Denoise (vsdenoise MVTools)", "{target} = MVTools.denoise({var}, thSAD=120, tr=2)", "denoised", "from vsdenoise import MVTools", false, "Denoise & Deband"),
 
         // AA, Mask, Deinterlace & IVTC
@@ -69,15 +69,9 @@ public static class UserLibraryStore
         new("builtin-masked-merge", "MaskedMerge (Clip + Mask)", "{target} = core.std.MaskedMerge({var}, flt, mask)", "merged", null, false, "Color & Utility")
     ];
 
-    public static string GetDefaultPath()
-    {
-        var baseDir = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        if (string.IsNullOrWhiteSpace(baseDir))
-        {
-            baseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
-        }
-        return Path.Combine(baseDir, "VSScope", "user_library.json");
-    }
+    private static readonly Lock SaveSync = new();
+
+    public static string GetDefaultPath() => Path.Combine(AppSettingsStore.GetConfigDirectory(), "user_library.json");
 
     public static UserLibraryDocument Load(string? filePath = null)
     {
@@ -124,14 +118,12 @@ public static class UserLibraryStore
     public static void Save(UserLibraryDocument document, string? filePath = null)
     {
         var path = filePath ?? GetDefaultPath();
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
-
         var normalized = new UserLibraryDocument(SortSnippets(document.Snippets), SortTemplates(document.ScriptTemplates));
         var json = JsonSerializer.Serialize(normalized, UserLibraryJsonContext.Default.UserLibraryDocument);
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, json);
-        File.Move(tmp, path, overwrite: true);
+        lock (SaveSync)
+        {
+            AppSettingsStore.WriteAllTextAtomic(path, json);
+        }
     }
 
     public static UserLibraryDocument AddOrUpdateSnippet(
@@ -159,7 +151,8 @@ public static class UserLibraryStore
             code.ReplaceLineEndings("\n").Trim('\n'),
             SmartScriptEditor.IsValidIdentifier(outputVariable) ? outputVariable!.Trim() : null,
             string.IsNullOrWhiteSpace(importLine) ? null : importLine.Trim(),
-            idx >= 0 && list[idx].IsPinned);
+            idx >= 0 && list[idx].IsPinned,
+            idx >= 0 ? list[idx].Category : null);
 
         if (idx >= 0) list[idx] = entry;
         else list.Add(entry);

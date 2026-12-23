@@ -23,9 +23,11 @@ internal static class PythonHighlighting
               <Word>for</Word><Word>while</Word><Word>break</Word><Word>continue</Word>
               <Word>return</Word><Word>yield</Word><Word>try</Word><Word>except</Word>
               <Word>finally</Word><Word>raise</Word><Word>with</Word><Word>pass</Word>
+              <Word>assert</Word><Word>async</Word><Word>await</Word>
             </Keywords>
             <Keywords color="Keyword">
               <Word>def</Word><Word>class</Word><Word>lambda</Word><Word>del</Word>
+              <Word>global</Word><Word>nonlocal</Word>
               <Word>and</Word><Word>or</Word><Word>not</Word><Word>in</Word><Word>is</Word>
               <Word>True</Word><Word>False</Word><Word>None</Word>
             </Keywords>

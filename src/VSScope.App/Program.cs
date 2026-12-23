@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Avalonia;
 using VSScope.Core;
@@ -6,16 +7,29 @@ namespace VSScope.App;
 
 internal static partial class Program
 {
-    private const string VersionString = "0.1.0";
+    private static readonly string VersionString = ResolveVersion();
     private const uint AttachParentProcess = 0xFFFFFFFF;
 
-    private const string HelpText = $"""
+    private static string ResolveVersion()
+    {
+        var info = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(info))
+        {
+            var plus = info.IndexOf('+');
+            return plus > 0 ? info[..plus] : info;
+        }
+        return typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+    }
+
+    private static string BuildHelpText() => $"""
         VSScope {VersionString} — VapourSynth Editor & WYSIWYG Previewer
 
         Usage:
           vsscope                          Launch VSScope
           vsscope <file> [-f N]            Open script / video / image (optional seek)
           vsscope <a...> <b...> [-f N]     Compare 2+ videos or images (Wipe)
+          vsscope preview <file> [-f N]    Open & immediately preview script / media
+          vsscope compare <a> <b> [-f N]   Compare 2+ videos or images (Wipe)
           vsscope goto <N>                 Seek running preview window to frame N
           vsscope focus                    Bring running window to front
 
@@ -55,7 +69,7 @@ internal static partial class Program
         var attached = OperatingSystem.IsWindows() && !Console.IsOutputRedirected && AttachConsole(AttachParentProcess);
         try
         {
-            Console.WriteLine(wantHelp ? HelpText : $"vsscope {VersionString}");
+            Console.WriteLine(wantHelp ? BuildHelpText() : $"vsscope {VersionString}");
         }
         catch { }
         finally

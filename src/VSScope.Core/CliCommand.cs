@@ -37,26 +37,36 @@ public static class CliParser
         uint? frame = null;
         string? theme = null;
         string? fePipe = null;
+        var afterDoubleDash = false;
 
         for (var i = 0; i < args.Length; i++)
         {
             var arg = args[i];
-            if ((arg.Equals("-f", StringComparison.OrdinalIgnoreCase) || arg.Equals("--frame", StringComparison.OrdinalIgnoreCase))
-                && i + 1 < args.Length)
+            if (!afterDoubleDash && arg == "--")
             {
-                if (uint.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedFrame))
+                afterDoubleDash = true;
+                continue;
+            }
+            if (afterDoubleDash)
+            {
+                positional.Add(arg);
+                continue;
+            }
+
+            if (TryReadOption(args, ref i, "-f", "--frame", out var frameVal))
+            {
+                if (uint.TryParse(frameVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedFrame))
                 {
                     frame = parsedFrame;
                 }
             }
-            else if ((arg.Equals("-t", StringComparison.OrdinalIgnoreCase) || arg.Equals("--theme", StringComparison.OrdinalIgnoreCase))
-                && i + 1 < args.Length)
+            else if (TryReadOption(args, ref i, "-t", "--theme", out var themeVal))
             {
-                theme = args[++i].Trim().ToLowerInvariant();
+                theme = themeVal.Trim().ToLowerInvariant();
             }
-            else if (arg.Equals("--fe-pipe", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            else if (TryReadOption(args, ref i, null, "--fe-pipe", out var pipeVal))
             {
-                fePipe = args[++i].Trim();
+                fePipe = pipeVal.Trim();
             }
             else if (!arg.StartsWith('-'))
             {
@@ -70,30 +80,42 @@ public static class CliParser
         }
 
         var cmd = positional[0].ToLowerInvariant();
-        if (cmd == "goto" && positional.Count >= 2 && uint.TryParse(positional[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var directFrame))
+        if (cmd == "goto")
         {
-            return new CliRequest("goto", Frame: directFrame, Theme: theme, FePipeName: fePipe);
+            if (positional.Count >= 2 && uint.TryParse(positional[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var directFrame))
+            {
+                return new CliRequest("goto", Frame: directFrame, Theme: theme, FePipeName: fePipe);
+            }
+            return new CliRequest("focus", Frame: frame, Theme: theme, FePipeName: fePipe);
         }
-        if (cmd == "focus" && positional.Count == 1)
+        if (cmd == "focus")
         {
             return new CliRequest("focus", Frame: frame, Theme: theme, FePipeName: fePipe);
         }
-        if (cmd == "preview" && positional.Count >= 2)
+        if (cmd == "open")
         {
-            return new CliRequest("preview", Path: SafeFullPath(positional[1]), Frame: frame, Theme: theme, FePipeName: fePipe);
+            return new CliRequest("open", Path: positional.Count >= 2 ? SafeFullPath(positional[1]) : null, Frame: frame, Theme: theme, FePipeName: fePipe);
         }
-        if (cmd == "compare" && positional.Count >= 3)
+        if (cmd == "preview")
         {
-            var cmpPaths = positional.Skip(1).Select(SafeFullPath).ToArray();
-            return new CliRequest("compare", Path: cmpPaths[0], PathB: cmpPaths[1], Frame: frame, Theme: theme, FePipeName: fePipe, Paths: cmpPaths);
+            return new CliRequest("preview", Path: positional.Count >= 2 ? SafeFullPath(positional[1]) : null, Frame: frame, Theme: theme, FePipeName: fePipe);
         }
-        if (cmd == "ctl" && positional.Count >= 3 && positional[1].Equals("goto", StringComparison.OrdinalIgnoreCase)
-            && uint.TryParse(positional[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var ctlFrame))
+        if (cmd == "compare")
         {
-            return new CliRequest("goto", Frame: ctlFrame, Theme: theme, FePipeName: fePipe);
+            if (positional.Count >= 3)
+            {
+                var cmpPaths = positional.Skip(1).Select(SafeFullPath).ToArray();
+                return new CliRequest("compare", Path: cmpPaths[0], PathB: cmpPaths[1], Frame: frame, Theme: theme, FePipeName: fePipe, Paths: cmpPaths);
+            }
+            return new CliRequest("open", Path: positional.Count >= 2 ? SafeFullPath(positional[1]) : null, Frame: frame, Theme: theme, FePipeName: fePipe);
         }
-        if (cmd == "ctl" && positional.Count >= 2 && positional[1].Equals("focus", StringComparison.OrdinalIgnoreCase))
+        if (cmd == "ctl")
         {
+            if (positional.Count >= 3 && positional[1].Equals("goto", StringComparison.OrdinalIgnoreCase)
+                && uint.TryParse(positional[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var ctlFrame))
+            {
+                return new CliRequest("goto", Frame: ctlFrame, Theme: theme, FePipeName: fePipe);
+            }
             return new CliRequest("focus", Frame: frame, Theme: theme, FePipeName: fePipe);
         }
 
@@ -105,6 +127,31 @@ public static class CliParser
         }
 
         return new CliRequest("open", Path: SafeFullPath(positional[0]), Frame: frame, Theme: theme, FePipeName: fePipe);
+    }
+
+    private static bool TryReadOption(string[] args, ref int index, string? shortName, string longName, out string value)
+    {
+        var arg = args[index];
+        var eq = arg.IndexOf('=');
+        if (eq > 0)
+        {
+            var key = arg[..eq];
+            if (key.Equals(longName, StringComparison.OrdinalIgnoreCase)
+                || (shortName is not null && key.Equals(shortName, StringComparison.OrdinalIgnoreCase)))
+            {
+                value = arg[(eq + 1)..];
+                return true;
+            }
+        }
+        if ((arg.Equals(longName, StringComparison.OrdinalIgnoreCase)
+             || (shortName is not null && arg.Equals(shortName, StringComparison.OrdinalIgnoreCase)))
+            && index + 1 < args.Length)
+        {
+            value = args[++index];
+            return true;
+        }
+        value = string.Empty;
+        return false;
     }
 
     private static string SafeFullPath(string raw)

@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+bench-m0 = []
+
 [dependencies]
 png = "0.17"
 rustpython-parser = "0.4"

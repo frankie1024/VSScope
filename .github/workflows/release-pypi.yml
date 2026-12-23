@@ -21,7 +21,7 @@ jobs:
             plat_tag: win_amd64
           - os: ubuntu-22.04
             rid: linux-x64
-            plat_tag: manylinux_2_28_x86_64
+            plat_tag: manylinux_2_35_x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -39,14 +39,20 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build self-contained platform wheel
+      - name: Run Rust clippy and C# unit test gate
+        shell: bash
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          dotnet test src/VSScope.slnx -c Release --filter "Category!=Integration"
+
+      - name: Build self-contained platform wheel and Desktop archive
         shell: bash
         run: |
           VER_ARG=""
           if [[ "${GITHUB_REF_NAME:-}" == v* ]]; then
             VER_ARG="--version ${GITHUB_REF_NAME#v}"
           fi
-          python scripts/build_wheel.py $VER_ARG --rid ${{ matrix.rid }} --plat-tag ${{ matrix.plat_tag }} --out-dir dist
+          python scripts/build_wheel.py $VER_ARG --rid ${{ matrix.rid }} --plat-tag ${{ matrix.plat_tag }} --out-dir dist --archive-dir dist-desktop
 
       - name: Smoke-test wheel installation in isolated venv
         shell: bash
@@ -70,6 +76,12 @@ jobs:
           name: wheel-${{ matrix.rid }}
           path: dist/*.whl
 
+      - name: Upload Desktop release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.rid }}
+          path: dist-desktop/*
+
   publish:
     needs: build-wheel
     runs-on: ubuntu-latest
@@ -78,16 +90,26 @@ jobs:
       - name: Download all wheels
         uses: actions/download-artifact@v4
         with:
-          path: dist
+          pattern: wheel-*
+          path: dist-pypi
+          merge-multiple: true
+
+      - name: Download all Desktop archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: dist-desktop
           merge-multiple: true
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.whl
+          files: |
+            dist-pypi/*.whl
+            dist-desktop/*
           generate_release_notes: true
 
       - name: Publish to PyPI (OIDC Trusted Publishing)
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          packages-dir: dist/
+          packages-dir: dist-pypi/

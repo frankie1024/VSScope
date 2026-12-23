@@ -1,5 +1,6 @@
 mod analysis;
 mod autocrop;
+#[cfg(any(test, feature = "bench-m0"))]
 mod bench_m0;
 mod diagnostics;
 mod export;
@@ -7,8 +8,9 @@ mod repair;
 mod shm;
 
 use std::collections::{HashMap, VecDeque};
+use std::fs::File;
 use std::io::{self, BufRead, Write};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use vsscope_gpu::{CompareSlotInput, VulkanVideoPipeline};
@@ -91,7 +93,77 @@ impl FrameLruCache {
     }
 }
 
+static IPC_OUT: OnceLock<Mutex<File>> = OnceLock::new();
+
+/// Duplicates the process's original stdout pipe into a private IPC handle and redirects
+/// OS fd 1 (and Win32 STD_OUTPUT_HANDLE) to stderr so arbitrary Python `print()` or
+/// third-party VapourSynth plugin `printf()` calls can never corrupt the JSON-lines IPC stream.
+fn isolate_ipc_stdout() {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use std::os::windows::io::FromRawHandle;
+        const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
+        const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
+        const DUPLICATE_SAME_ACCESS: u32 = 2;
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut c_void;
+            fn GetStdHandle(n_std_handle: u32) -> *mut c_void;
+            fn SetStdHandle(n_std_handle: u32, h_handle: *mut c_void) -> i32;
+            fn DuplicateHandle(
+                src_proc: *mut c_void,
+                src_handle: *mut c_void,
+                dst_proc: *mut c_void,
+                dst_handle: *mut *mut c_void,
+                desired_access: u32,
+                inherit_handle: i32,
+                options: u32,
+            ) -> i32;
+        }
+        unsafe extern "C" {
+            fn _dup2(fd1: i32, fd2: i32) -> i32;
+        }
+
+        unsafe {
+            let h_out = GetStdHandle(STD_OUTPUT_HANDLE);
+            let h_err = GetStdHandle(STD_ERROR_HANDLE);
+            if !h_out.is_null() && h_out != (-1isize as *mut c_void) {
+                let proc = GetCurrentProcess();
+                let mut dup_out: *mut c_void = std::ptr::null_mut();
+                if DuplicateHandle(proc, h_out, proc, &mut dup_out, 0, 0, DUPLICATE_SAME_ACCESS) != 0
+                    && !dup_out.is_null()
+                {
+                    let _ = _dup2(2, 1);
+                    if !h_err.is_null() && h_err != (-1isize as *mut c_void) {
+                        let _ = SetStdHandle(STD_OUTPUT_HANDLE, h_err);
+                    }
+                    let _ = IPC_OUT.set(Mutex::new(File::from_raw_handle(dup_out)));
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::FromRawFd;
+        unsafe extern "C" {
+            fn dup(oldfd: i32) -> i32;
+            fn dup2(oldfd: i32, newfd: i32) -> i32;
+        }
+        unsafe {
+            let saved = dup(1);
+            if saved >= 0 {
+                let _ = dup2(2, 1);
+                let _ = IPC_OUT.set(Mutex::new(File::from_raw_fd(saved)));
+            }
+        }
+    }
+}
+
 fn main() {
+    #[cfg(feature = "bench-m0")]
     if std::env::args().any(|a| a == "--bench-m0" || a == "--bench-gpu") {
         if let Err(e) = bench_m0::run() {
             eprintln!("GPU verification failed: {e}");
@@ -100,6 +172,8 @@ fn main() {
         return;
     }
 
+    isolate_ipc_stdout();
+
     if let Err(e) = run_ipc_loop() {
         eprintln!("vsscope-worker fatal error: {e}");
         std::process::exit(1);
@@ -107,10 +181,41 @@ fn main() {
 }
 
 fn emit(resp: &WorkerResponse) -> io::Result<()> {
+    if let Some(m) = IPC_OUT.get() {
+        let mut out = m.lock().unwrap_or_else(|e| e.into_inner());
+        serde_json::to_writer(&mut *out, resp)?;
+        out.write_all(b"\n")?;
+        return out.flush();
+    }
     let mut out = io::stdout().lock();
     serde_json::to_writer(&mut out, resp)?;
     out.write_all(b"\n")?;
     out.flush()
+}
+
+fn pack_rgb24_to_rgba8(frame: &VsFrameRef) -> Option<Vec<u8>> {
+    let w = frame.width(0) as usize;
+    let h = frame.height(0) as usize;
+    let r = frame.plane_bytes(0)?;
+    let g = frame.plane_bytes(1)?;
+    let b = frame.plane_bytes(2)?;
+    let rs = frame.stride(0);
+    let gs = frame.stride(1);
+    let bs = frame.stride(2);
+    let mut out = vec![255u8; w * h * 4];
+    for y in 0..h {
+        let dst = y * w * 4;
+        let rr = y * rs;
+        let gr = y * gs;
+        let br = y * bs;
+        for x in 0..w {
+            let di = dst + x * 4;
+            out[di] = r[rr + x];
+            out[di + 1] = g[gr + x];
+            out[di + 2] = b[br + x];
+        }
+    }
+    Some(out)
 }
 
 fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
@@ -183,6 +288,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 let t0 = Instant::now();
                 let filename = script_path.as_deref().unwrap_or("<vsscope.vpy>");
                 cache.clear();
+                cached_plugins.clear();
                 match session.reload(&content, filename, working_dir.as_deref(), false) {
                     Ok(outputs) => {
                         generation += 1;
@@ -206,6 +312,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 frame_number,
                 view,
                 use_external_surface,
+                reset_external_surface,
                 shm_name,
                 shm_capacity,
                 include_all_props,
@@ -239,12 +346,62 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 };
 
                 let Some(pipe) = gpu.as_mut() else {
-                    emit(&WorkerResponse::Error {
-                        request_id,
-                        message: "GPU pipeline not initialized".into(),
-                    })?;
+                    // Functional CPU fallback via deterministic zimg RGB24 -> RGBA8 over SHM when Vulkan is unavailable.
+                    match session.get_reference_rgb24_frame(output_index, frame_number) {
+                        Ok(rgb24) => {
+                            let width = rgb24.width(0);
+                            let height = rgb24.height(0);
+                            let Some(rgba) = pack_rgb24_to_rgba8(&rgb24) else {
+                                emit(&WorkerResponse::Error {
+                                    request_id,
+                                    message: "CPU fallback failed to read RGB24 planes".into(),
+                                })?;
+                                continue;
+                            };
+                            let shm_bytes_written = if let (Some(name), Some(cap)) = (shm_name, shm_capacity) {
+                                match shm.write(&name, cap, &rgba) {
+                                    Ok(n) => Some(n),
+                                    Err(e) => {
+                                        emit(&WorkerResponse::Error {
+                                            request_id,
+                                            message: format!("Shared memory write failed: {e}"),
+                                        })?;
+                                        continue;
+                                    }
+                                }
+                            } else {
+                                None
+                            };
+                            emit(&WorkerResponse::FrameRendered {
+                                request_id,
+                                output_index,
+                                frame_number,
+                                width,
+                                height,
+                                cache_hit,
+                                vs_decode_ms,
+                                gpu_render_ms: 0.0,
+                                total_ms: t_all.elapsed().as_secs_f64() * 1000.0,
+                                external_surface: None,
+                                shm_bytes_written,
+                                color,
+                                properties,
+                                properties_a: Vec::new(),
+                            })?;
+                        }
+                        Err(e) => {
+                            emit(&WorkerResponse::Error {
+                                request_id,
+                                message: format!("CPU fallback failed: {e}"),
+                            })?;
+                        }
+                    }
                     continue;
                 };
+
+                if reset_external_surface {
+                    pipe.reset_external_surface();
+                }
 
                 let want_alpha = view.plane_mode == PlaneViewMode::Alpha || view.alpha_mode != AlphaMode::None;
                 let alpha_frame = if want_alpha {
@@ -252,15 +409,20 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     None
                 };
-                let (target_frame, overlay_alpha, effective_view) = if view.plane_mode == PlaneViewMode::Alpha {
-                    if let Some(af) = alpha_frame.as_ref() {
-                        (af, None, view.clone())
+                if view.plane_mode == PlaneViewMode::Alpha && alpha_frame.is_none() {
+                    emit(&WorkerResponse::Error {
+                        request_id,
+                        message: "Current clip has no alpha plane".into(),
+                    })?;
+                    continue;
+                }
+                let (target_frame, overlay_alpha, effective_color, effective_view) =
+                    if view.plane_mode == PlaneViewMode::Alpha {
+                        let af = alpha_frame.as_ref().expect("checked alpha_frame");
+                        (af, None, af.color_props(), view.clone())
                     } else {
-                        (&frame, None, view.clone())
-                    }
-                } else {
-                    (&frame, alpha_frame.as_ref(), view.clone())
-                };
+                        (&frame, alpha_frame.as_ref(), color.clone(), view.clone())
+                    };
                 let width = target_frame.width(0);
                 let height = target_frame.height(0);
 
@@ -271,7 +433,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     target_frame,
                     overlay_alpha,
                     Some((generation, output_index as u32, frame_number)),
-                    &color,
+                    &effective_color,
                     &effective_view,
                     use_ext,
                     need_shm,
@@ -367,6 +529,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 view_b,
                 compare,
                 use_external_surface,
+                reset_external_surface,
                 shm_name,
                 shm_capacity,
                 include_all_props,
@@ -416,10 +579,13 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 let Some(pipe) = gpu.as_mut() else {
                     emit(&WorkerResponse::Error {
                         request_id,
-                        message: "GPU pipeline not initialized".into(),
+                        message: "GPU pipeline not initialized (compare requires Vulkan)".into(),
                     })?;
                     continue;
                 };
+                if reset_external_surface {
+                    pipe.reset_external_surface();
+                }
                 if slot_a_pinned && !pipe.has_pinned_snapshot() {
                     emit(&WorkerResponse::Error {
                         request_id,

@@ -46,10 +46,22 @@ public static class OfflineHtmlExporter
         var prefix = HtmlTemplate[..idx].Replace("__VSSCOPE_TITLE__", HtmlEscape(safeTitle), StringComparison.Ordinal);
         var suffix = HtmlTemplate[(idx + marker.Length)..];
 
-        await using var fs = new FileStream(htmlPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true);
-        await WriteTextAsync(fs, prefix, utf8, ct).ConfigureAwait(false);
-        await WritePayloadJsonAsync(fs, safeTitle, groups, embedImages, utf8, ct).ConfigureAwait(false);
-        await WriteTextAsync(fs, suffix, utf8, ct).ConfigureAwait(false);
+        var tmpPath = $"{htmlPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            {
+                await WriteTextAsync(fs, prefix, utf8, ct).ConfigureAwait(false);
+                await WritePayloadJsonAsync(fs, safeTitle, groups, embedImages, utf8, ct).ConfigureAwait(false);
+                await WriteTextAsync(fs, suffix, utf8, ct).ConfigureAwait(false);
+            }
+            File.Move(tmpPath, htmlPath, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(tmpPath); } catch { }
+            throw;
+        }
     }
 
     private static async Task WritePayloadJsonAsync(
@@ -88,7 +100,7 @@ public static class OfflineHtmlExporter
                     }
                     else
                     {
-                        var href = (img.RelativeHref ?? img.FilePath).Replace('\\', '/');
+                        var href = BuildSafeImageHref(img.RelativeHref, img.FilePath);
                         await WriteTextAsync(output, SafeJson(href), utf8, ct).ConfigureAwait(false);
                     }
 
@@ -148,8 +160,25 @@ public static class OfflineHtmlExporter
     private static Task WriteTextAsync(Stream s, string text, UTF8Encoding utf8, CancellationToken ct) =>
         text.Length == 0 ? Task.CompletedTask : s.WriteAsync(utf8.GetBytes(text), ct).AsTask();
 
+    private static string BuildSafeImageHref(string? relativeHref, string filePath)
+    {
+        if (!string.IsNullOrWhiteSpace(relativeHref))
+        {
+            var segments = relativeHref.Replace('\\', '/').Split('/');
+            return string.Join('/', segments.Select(static s => s is "" or "." or ".." ? s : Uri.EscapeDataString(s)));
+        }
+        try
+        {
+            return new Uri(Path.GetFullPath(filePath)).AbsoluteUri;
+        }
+        catch
+        {
+            return filePath.Replace('\\', '/');
+        }
+    }
+
     private static string SafeJson(string value) =>
-        $"\"{JsonEncodedText.Encode(value, JavaScriptEncoder.Default).ToString().Replace("</", "<\\/", StringComparison.Ordinal)}\"";
+        $"\"{JsonEncodedText.Encode(value, JavaScriptEncoder.Default)}\"";
 
     private static string HtmlEscape(string value) =>
         value.Replace("&", "&amp;", StringComparison.Ordinal)
@@ -234,6 +263,8 @@ document.getElementById("title").textContent = DATA.title;
 function applyXform() {
   wrap.style.transform = `translate(${ox}px,${oy}px) scale(${scale})`;
   if (mode === "wipe" && imgA.naturalWidth) {
+    imgB.style.width = `${imgA.naturalWidth}px`;
+    imgB.style.height = `${imgA.naturalHeight}px`;
     const px = Math.round(imgA.naturalWidth * split);
     wipeBox.style.clipPath = `inset(0 0 0 ${px}px)`;
     wline.style.left = `${ox + px * scale}px`;
@@ -287,7 +318,7 @@ function renderDiff() {
 }
 function loadGroup(resetFit) {
   const grp = DATA.groups[gIdx];
-  if (!grp) return;
+  if (!grp || !grp.images || grp.images.length === 0) return;
   sIdx = Math.min(sIdx, Math.max(0, grp.images.length - 1));
   sourcesEl.innerHTML = "";
   grp.images.forEach((im, i) => {
@@ -309,8 +340,13 @@ function loadGroup(resetFit) {
   badgeR.textContent = `B: ${bSrc.name}`;
   imgA.onload = () => { if (resetFit) fitView(); else applyXform(); if (isDiff) renderDiff(); };
   imgB.onload = () => { if (isDiff) renderDiff(); applyXform(); };
-  imgA.src = mode === "flip" ? cur.src : grp.images[0].src;
+  const targetA = mode === "flip" ? cur.src : grp.images[0].src;
+  imgA.src = targetA;
   imgB.src = bSrc.src;
+  if (imgA.complete && imgA.naturalWidth) {
+    if (resetFit) fitView(); else applyXform();
+    if (isDiff && imgB.complete && imgB.naturalWidth) renderDiff();
+  }
 }
 DATA.groups.forEach((g, i) => {
   const b = document.createElement("button");
@@ -350,6 +386,7 @@ window.addEventListener("pointerup", () => {
   drag = false; stage.classList.remove("dragging");
 });
 window.addEventListener("keydown", e => {
+  if (!DATA.groups || DATA.groups.length === 0) return;
   if (e.key === "ArrowLeft") { gIdx = (gIdx - 1 + DATA.groups.length) % DATA.groups.length; loadGroup(false); }
   else if (e.key === "ArrowRight") { gIdx = (gIdx + 1) % DATA.groups.length; loadGroup(false); }
   else if (e.key >= "1" && e.key <= "9") {

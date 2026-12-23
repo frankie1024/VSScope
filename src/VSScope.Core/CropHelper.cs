@@ -32,7 +32,14 @@ public static class CropHelper
         var modX = 1u << (int)Math.Min(subsamplingW, 3);
         var modY = 1u << (int)Math.Min(subsamplingH, 3);
 
-        if (crop.Left + crop.Right >= frameWidth || crop.Top + crop.Bottom >= frameHeight)
+        if (frameWidth == 0 || frameHeight == 0)
+        {
+            return crop.IsEmpty
+                ? new CropValidationResult(true, true, modX, modY, 0, 0, null)
+                : new CropValidationResult(false, false, modX, modY, 0, 0, "Crop exceeds frame bounds.");
+        }
+
+        if ((ulong)crop.Left + crop.Right >= frameWidth || (ulong)crop.Top + crop.Bottom >= frameHeight)
         {
             return new CropValidationResult(false, false, modX, modY, 0, 0, "Crop exceeds frame bounds.");
         }
@@ -66,8 +73,10 @@ public static class CropHelper
         var top = (crop.Top / modY) * modY;
         var bottom = (crop.Bottom / modY) * modY;
 
-        if (left + right >= frameWidth) right = 0;
-        if (top + bottom >= frameHeight) bottom = 0;
+        if (frameWidth == 0 || left >= frameWidth) left = 0;
+        if (frameWidth == 0 || (ulong)left + right >= frameWidth) right = 0;
+        if (frameHeight == 0 || top >= frameHeight) top = 0;
+        if (frameHeight == 0 || (ulong)top + bottom >= frameHeight) bottom = 0;
         return new CropRect(left, right, top, bottom);
     }
 

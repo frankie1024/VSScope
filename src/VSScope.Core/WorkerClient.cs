@@ -11,6 +11,7 @@ public sealed class WorkerClient : IAsyncDisposable
     private Task<string?>? _pendingDrain;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private long _nextRequestId;
+    private int _disposed;
 
     public bool IsRunning => _process is { HasExited: false };
     public int? ProcessId => _process is { HasExited: false } p ? p.Id : null;
@@ -45,40 +46,49 @@ public sealed class WorkerClient : IAsyncDisposable
             _process = proc;
             _stderrPump = Task.Run(() => PumpStderrAsync(proc.StandardError));
 
-            var luidArray = preferredLuid is { Length: 8 }
-                ? Array.ConvertAll(preferredLuid, static b => (int)b)
-                : null;
-            var initCmd = JsonSerializer.Serialize(
-                new WorkerInitRequest("init", luidArray, uiPid, cacheBudgetMb),
-                WorkerJsonContext.Default.WorkerInitRequest);
-            await proc.StandardInput.WriteLineAsync(initCmd.AsMemory(), ct).ConfigureAwait(false);
-            var line = await proc.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false)
-                       ?? throw new EndOfStreamException("vsscope-worker exited before sending ready event.");
-
-            using var doc = JsonDocument.Parse(line);
-            var root = doc.RootElement;
-            if (!string.Equals(root.GetProperty("event").GetString(), "ready", StringComparison.Ordinal))
+            try
             {
-                throw new InvalidOperationException($"Unexpected worker init reply: {line}");
-            }
+                var luidArray = preferredLuid is { Length: 8 }
+                    ? Array.ConvertAll(preferredLuid, static b => (int)b)
+                    : null;
+                var safeBudget = (uint)Math.Clamp(cacheBudgetMb, 64, 16384);
+                var initCmd = JsonSerializer.Serialize(
+                    new WorkerInitRequest("init", luidArray, uiPid, safeBudget),
+                    WorkerJsonContext.Default.WorkerInitRequest);
+                await proc.StandardInput.WriteLineAsync(initCmd.AsMemory(), ct).ConfigureAwait(false);
+                var line = await proc.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false)
+                           ?? throw new EndOfStreamException("vsscope-worker exited before sending ready event.");
 
-            byte[]? gpuLuid = null;
-            if (root.TryGetProperty("gpu_luid", out var luidEl) && luidEl.ValueKind == JsonValueKind.Array)
-            {
-                gpuLuid = new byte[luidEl.GetArrayLength()];
-                for (var i = 0; i < gpuLuid.Length; i++)
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                if (!string.Equals(root.GetProperty("event").GetString(), "ready", StringComparison.Ordinal))
                 {
-                    gpuLuid[i] = luidEl[i].GetByte();
+                    throw new InvalidOperationException($"Unexpected worker init reply: {line}");
                 }
-            }
 
-            return new WorkerReadyInfo(
-                root.GetProperty("vs_version").GetString() ?? "VapourSynth",
-                root.GetProperty("vs_api_version").GetInt32(),
-                root.GetProperty("vsscript_api_version").GetInt32(),
-                root.TryGetProperty("gpu_name", out var g) ? g.GetString() : null,
-                gpuLuid,
-                root.TryGetProperty("external_memory_supported", out var e) && e.GetBoolean());
+                byte[]? gpuLuid = null;
+                if (root.TryGetProperty("gpu_luid", out var luidEl) && luidEl.ValueKind == JsonValueKind.Array)
+                {
+                    gpuLuid = new byte[luidEl.GetArrayLength()];
+                    for (var i = 0; i < gpuLuid.Length; i++)
+                    {
+                        gpuLuid[i] = luidEl[i].GetByte();
+                    }
+                }
+
+                return new WorkerReadyInfo(
+                    root.GetProperty("vs_version").GetString() ?? "VapourSynth",
+                    root.GetProperty("vs_api_version").GetInt32(),
+                    root.GetProperty("vsscript_api_version").GetInt32(),
+                    root.TryGetProperty("gpu_name", out var g) ? g.GetString() : null,
+                    gpuLuid,
+                    root.TryGetProperty("external_memory_supported", out var e) && e.GetBoolean());
+            }
+            catch
+            {
+                await StopCoreAsync().ConfigureAwait(false);
+                throw;
+            }
         }
         finally
         {
@@ -98,10 +108,8 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerEvalScriptRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "script_evaluated");
-        var outputs = JsonSerializer.Deserialize(
-            root.GetProperty("outputs").GetRawText(),
-            WorkerJsonContext.Default.OutputDescriptorArray) ?? [];
+        var root = EnsureOkEvent(doc.RootElement, "script_evaluated", reqId);
+        var outputs = root.GetProperty("outputs").Deserialize(WorkerJsonContext.Default.OutputDescriptorArray) ?? [];
         return new ScriptEvalResult(root.GetProperty("eval_ms").GetDouble(), outputs);
     }
 
@@ -112,6 +120,7 @@ public sealed class WorkerClient : IAsyncDisposable
         bool useExternalSurface = false,
         SharedFrameBuffer? shm = null,
         bool includeAllProps = false,
+        bool resetExternalSurface = false,
         CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);
@@ -123,13 +132,14 @@ public sealed class WorkerClient : IAsyncDisposable
                 frameNumber,
                 view,
                 useExternalSurface,
+                resetExternalSurface,
                 shm?.Name,
                 shm?.Capacity,
                 includeAllProps),
             WorkerJsonContext.Default.WorkerRenderFrameRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        return ParseFrameRendered(EnsureOkEvent(doc.RootElement, "frame_rendered"));
+        return ParseFrameRendered(EnsureOkEvent(doc.RootElement, "frame_rendered", reqId));
     }
 
     public async Task<SnapshotPinnedResult> PinSnapshotAsync(
@@ -144,7 +154,7 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerPinSnapshotRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "snapshot_pinned");
+        var root = EnsureOkEvent(doc.RootElement, "snapshot_pinned", reqId);
         return new SnapshotPinnedResult(
             root.GetProperty("width").GetUInt32(),
             root.GetProperty("height").GetUInt32());
@@ -162,6 +172,7 @@ public sealed class WorkerClient : IAsyncDisposable
         bool useExternalSurface = false,
         SharedFrameBuffer? shm = null,
         bool includeAllProps = false,
+        bool resetExternalSurface = false,
         CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);
@@ -178,28 +189,26 @@ public sealed class WorkerClient : IAsyncDisposable
                 viewB,
                 compare,
                 useExternalSurface,
+                resetExternalSurface,
                 shm?.Name,
                 shm?.Capacity,
                 includeAllProps),
             WorkerJsonContext.Default.WorkerRenderCompareRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        return ParseFrameRendered(EnsureOkEvent(doc.RootElement, "frame_rendered"));
+        return ParseFrameRendered(EnsureOkEvent(doc.RootElement, "frame_rendered", reqId));
     }
 
     private static FrameRenderResult ParseFrameRendered(JsonElement root)
     {
-        var color = JsonSerializer.Deserialize(
-            root.GetProperty("color").GetRawText(),
-            WorkerJsonContext.Default.FrameColorProps)!;
-        var props = JsonSerializer.Deserialize(
-            root.GetProperty("properties").GetRawText(),
-            WorkerJsonContext.Default.FramePropertyEntryArray) ?? [];
+        var color = root.GetProperty("color").Deserialize(WorkerJsonContext.Default.FrameColorProps)
+                    ?? new FrameColorProps(null, null, null, null, null, null, null, null, null, null, null, null, null, false);
+        var props = root.GetProperty("properties").Deserialize(WorkerJsonContext.Default.FramePropertyEntryArray) ?? [];
         var propsA = root.TryGetProperty("properties_a", out var pa) && pa.ValueKind == JsonValueKind.Array
-            ? JsonSerializer.Deserialize(pa.GetRawText(), WorkerJsonContext.Default.FramePropertyEntryArray) ?? []
+            ? pa.Deserialize(WorkerJsonContext.Default.FramePropertyEntryArray) ?? []
             : [];
         SharedSurfaceInfo? extSurface = root.TryGetProperty("external_surface", out var es) && es.ValueKind == JsonValueKind.Object
-            ? JsonSerializer.Deserialize(es.GetRawText(), WorkerJsonContext.Default.SharedSurfaceInfo)
+            ? es.Deserialize(WorkerJsonContext.Default.SharedSurfaceInfo)
             : null;
         int? shmWritten = root.TryGetProperty("shm_bytes_written", out var sw) && sw.ValueKind == JsonValueKind.Number
             ? sw.GetInt32()
@@ -234,10 +243,9 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerSamplePixelRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "pixel_sampled");
-        return JsonSerializer.Deserialize(
-            root.GetProperty("sample").GetRawText(),
-            WorkerJsonContext.Default.PixelSample)!;
+        var root = EnsureOkEvent(doc.RootElement, "pixel_sampled", reqId);
+        return root.GetProperty("sample").Deserialize(WorkerJsonContext.Default.PixelSample)
+               ?? throw new InvalidOperationException("Worker returned null pixel sample.");
     }
 
     public async Task<PatchSampleResult> SamplePatchAsync(
@@ -252,7 +260,7 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerSamplePatchRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "patch_sampled");
+        var root = EnsureOkEvent(doc.RootElement, "patch_sampled", reqId);
         var b64 = root.GetProperty("rgba_base64").GetString() ?? string.Empty;
         return new PatchSampleResult(
             root.GetProperty("width").GetUInt32(),
@@ -273,7 +281,7 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerExportPngRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "png_exported");
+        var root = EnsureOkEvent(doc.RootElement, "png_exported", reqId);
         return new PngExportResult(
             root.GetProperty("path").GetString() ?? path,
             root.GetProperty("width").GetUInt32(),
@@ -292,10 +300,8 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerAutoCropRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "auto_crop_detected");
-        var crop = JsonSerializer.Deserialize(
-            root.GetProperty("crop").GetRawText(),
-            WorkerJsonContext.Default.CropRect) ?? new CropRect(0, 0, 0, 0);
+        var root = EnsureOkEvent(doc.RootElement, "auto_crop_detected", reqId);
+        var crop = root.GetProperty("crop").Deserialize(WorkerJsonContext.Default.CropRect) ?? new CropRect(0, 0, 0, 0);
         return new AutoCropResult(
             crop,
             root.GetProperty("sampled_frames").GetUInt32(),
@@ -316,10 +322,8 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerScanWorstFramesRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "worst_frames_scanned");
-        var worst = JsonSerializer.Deserialize(
-            root.GetProperty("worst").GetRawText(),
-            WorkerJsonContext.Default.WorstFrameEntryArray) ?? [];
+        var root = EnsureOkEvent(doc.RootElement, "worst_frames_scanned", reqId);
+        var worst = root.GetProperty("worst").Deserialize(WorkerJsonContext.Default.WorstFrameEntryArray) ?? [];
         return new WorstFramesResult(
             root.GetProperty("sampled_frames").GetUInt32(),
             root.GetProperty("avg_psnr_db").GetDouble(),
@@ -341,7 +345,7 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerAlignClipsRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "clips_aligned");
+        var root = EnsureOkEvent(doc.RootElement, "clips_aligned", reqId);
         return new AlignClipsResult(
             root.GetProperty("frame_offset_b").GetInt32(),
             (float)root.GetProperty("shift_x").GetDouble(),
@@ -382,10 +386,8 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerSampleComparisonFramesRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "comparison_frames_sampled");
-        var frames = JsonSerializer.Deserialize(
-            root.GetProperty("frames").GetRawText(),
-            WorkerJsonContext.Default.SampledComparisonFrameArray) ?? [];
+        var root = EnsureOkEvent(doc.RootElement, "comparison_frames_sampled", reqId);
+        var frames = root.GetProperty("frames").Deserialize(WorkerJsonContext.Default.SampledComparisonFrameArray) ?? [];
         return new ComparisonFramesSampledResult(
             root.GetProperty("probed_count").GetUInt32(),
             root.GetProperty("elapsed_ms").GetDouble(),
@@ -404,10 +406,9 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerScanDirtyEdgesRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "dirty_edges_scanned");
-        var report = JsonSerializer.Deserialize(
-            root.GetProperty("report").GetRawText(),
-            WorkerJsonContext.Default.DirtyEdgeReport)!;
+        var root = EnsureOkEvent(doc.RootElement, "dirty_edges_scanned", reqId);
+        var report = root.GetProperty("report").Deserialize(WorkerJsonContext.Default.DirtyEdgeReport)
+                     ?? throw new InvalidOperationException("Worker returned null dirty-edge report.");
         return new DirtyEdgesScannedResult(root.GetProperty("elapsed_ms").GetDouble(), report);
     }
 
@@ -425,7 +426,7 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerFindNextMarkerRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "marker_found");
+        var root = EnsureOkEvent(doc.RootElement, "marker_found", reqId);
         uint? frame = root.TryGetProperty("frame_number", out var fn) && fn.ValueKind == JsonValueKind.Number
             ? fn.GetUInt32()
             : null;
@@ -447,10 +448,8 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerIntrospectPluginsRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "plugins_introspected");
-        var plugins = JsonSerializer.Deserialize(
-            root.GetProperty("plugins").GetRawText(),
-            WorkerJsonContext.Default.PluginDescriptorArray) ?? [];
+        var root = EnsureOkEvent(doc.RootElement, "plugins_introspected", reqId);
+        var plugins = root.GetProperty("plugins").Deserialize(WorkerJsonContext.Default.PluginDescriptorArray) ?? [];
         return new PluginsIntrospectedResult(
             root.GetProperty("plugin_count").GetInt32(),
             root.GetProperty("elapsed_ms").GetDouble(),
@@ -468,20 +467,27 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerDiagnoseScriptRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "script_diagnosed");
-        var diags = JsonSerializer.Deserialize(
-            root.GetProperty("diagnostics").GetRawText(),
-            WorkerJsonContext.Default.ScriptDiagnosticArray) ?? [];
+        var root = EnsureOkEvent(doc.RootElement, "script_diagnosed", reqId);
+        var diags = root.GetProperty("diagnostics").Deserialize(WorkerJsonContext.Default.ScriptDiagnosticArray) ?? [];
         return new ScriptDiagnosticsResult(
             root.GetProperty("elapsed_ms").GetDouble(),
             diags);
     }
 
-    private static JsonElement EnsureOkEvent(JsonElement root, string expectedEvent)
+    private static JsonElement EnsureOkEvent(JsonElement root, string expectedEvent, long expectedRequestId)
     {
         var ev = root.GetProperty("event").GetString();
         if (string.Equals(ev, expectedEvent, StringComparison.Ordinal))
         {
+            if (root.TryGetProperty("request_id", out var rid)
+                && rid.ValueKind == JsonValueKind.Number
+                && rid.TryGetInt64(out var actualId)
+                && actualId != 0
+                && actualId != expectedRequestId)
+            {
+                throw new InvalidOperationException(
+                    $"Worker IPC out of sync (expected request_id {expectedRequestId}, got {actualId}).");
+            }
             return root;
         }
         var message = root.TryGetProperty("message", out var msg) ? msg.GetString() : $"Unexpected worker event: {ev}";
@@ -545,7 +551,7 @@ public sealed class WorkerClient : IAsyncDisposable
         {
             while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
-                StderrReceived?.Invoke(line);
+                try { StderrReceived?.Invoke(line); } catch { }
             }
         }
         catch
@@ -553,46 +559,89 @@ public sealed class WorkerClient : IAsyncDisposable
         }
     }
 
-    private async Task StopCoreAsync()
+    public void ForceKill()
     {
-        _pendingDrain = null;
-        if (_process is null) return;
-        var proc = _process;
-        _process = null;
+        var proc = Interlocked.Exchange(ref _process, null);
+        if (proc is null) return;
         try
         {
-            if (!proc.HasExited)
-            {
-                await proc.StandardInput.WriteLineAsync("""{"cmd":"shutdown"}""").ConfigureAwait(false);
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-                try { await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false); } catch { }
-            }
             if (!proc.HasExited) proc.Kill(entireProcessTree: true);
         }
         catch { }
         finally
         {
-            proc.Dispose();
+            try { proc.Dispose(); } catch { }
+        }
+    }
+
+    private async Task StopCoreAsync()
+    {
+        var drain = Interlocked.Exchange(ref _pendingDrain, null);
+        if (drain is not null)
+        {
+            _ = drain.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        }
+
+        var proc = Interlocked.Exchange(ref _process, null);
+        if (proc is null) return;
+        try
+        {
+            if (!proc.HasExited)
+            {
+                using var shutdownCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(800));
+                try
+                {
+                    await proc.StandardInput.WriteLineAsync("""{"cmd":"shutdown"}""".AsMemory(), shutdownCts.Token).ConfigureAwait(false);
+                    await proc.WaitForExitAsync(shutdownCts.Token).ConfigureAwait(false);
+                }
+                catch { }
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+            }
+            catch { }
+            try { proc.Dispose(); } catch { }
         }
 
         if (_stderrPump is not null)
         {
-            try { await _stderrPump.ConfigureAwait(false); } catch { }
+            try { await _stderrPump.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); } catch { }
             _stderrPump = null;
         }
     }
 
     public async ValueTask DisposeAsync()
     {
-        await _gate.WaitAsync().ConfigureAwait(false);
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        var acquired = false;
         try
         {
-            await StopCoreAsync().ConfigureAwait(false);
+            acquired = await _gate.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            if (acquired)
+            {
+                await StopCoreAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                // A hung request holds _gate; force-kill worker so teardown never deadlocks.
+                ForceKill();
+            }
+        }
+        catch
+        {
+            ForceKill();
         }
         finally
         {
-            _gate.Release();
-            _gate.Dispose();
+            if (acquired)
+            {
+                _gate.Release();
+                _gate.Dispose();
+            }
         }
     }
 }

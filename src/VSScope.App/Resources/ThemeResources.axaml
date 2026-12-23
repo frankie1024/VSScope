@@ -2,7 +2,6 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <FontFamily x:Key="AppMonoFont">Cascadia Mono, Consolas, JetBrains Mono, monospace</FontFamily>
   <CornerRadius x:Key="AppCardCornerRadius">8</CornerRadius>
-  <CornerRadius x:Key="AppChipCornerRadius">4</CornerRadius>
   <Thickness x:Key="AppCardBorderThickness">1</Thickness>
 
   <ResourceDictionary.ThemeDictionaries>
@@ -16,8 +15,6 @@
       <SolidColorBrush x:Key="AppAccentBrush" Color="{DynamicResource SystemAccentColorDark1}" />
       <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemAccentColorDark1}" Opacity="0.12" />
       <SolidColorBrush x:Key="AppWarningBrush" Color="{DynamicResource SystemFillColorCaution}" />
-      <SolidColorBrush x:Key="AppWarningSoftBrush" Color="{DynamicResource SystemFillColorCautionBackground}" />
-      <SolidColorBrush x:Key="AppSuccessBrush" Color="{DynamicResource SystemFillColorSuccess}" />
       <SolidColorBrush x:Key="AppErrorBrush" Color="{DynamicResource SystemFillColorCritical}" />
       <SolidColorBrush x:Key="CompareSlotABrush" Color="#FF0288D1" />
       <SolidColorBrush x:Key="CompareSlotBBrush" Color="#FFEF6C00" />
@@ -35,13 +32,28 @@
       <SolidColorBrush x:Key="AppAccentBrush" Color="{DynamicResource SystemAccentColorLight2}" />
       <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemAccentColorLight2}" Opacity="0.16" />
       <SolidColorBrush x:Key="AppWarningBrush" Color="{DynamicResource SystemFillColorCaution}" />
-      <SolidColorBrush x:Key="AppWarningSoftBrush" Color="{DynamicResource SystemFillColorCautionBackground}" />
-      <SolidColorBrush x:Key="AppSuccessBrush" Color="{DynamicResource SystemFillColorSuccess}" />
       <SolidColorBrush x:Key="AppErrorBrush" Color="{DynamicResource SystemFillColorCritical}" />
       <SolidColorBrush x:Key="CompareSlotABrush" Color="#FF4FC3F7" />
       <SolidColorBrush x:Key="CompareSlotBBrush" Color="#FFFFB74D" />
       <SolidColorBrush x:Key="ChapterTickBrush" Color="#FFB49A59" />
       <SolidColorBrush x:Key="ChapterTickActiveBrush" Color="#FFE6B578" />
+    </ResourceDictionary>
+
+    <ResourceDictionary x:Key="HighContrast">
+      <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{DynamicResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="CardBrush" Color="{DynamicResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="CardAltBrush" Color="{DynamicResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="EditorSurfaceBrush" Color="{DynamicResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="CardBorderBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="SubtleTextBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="AppAccentBrush" Color="{DynamicResource SystemColorHighlightColor}" />
+      <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemColorHighlightColor}" Opacity="0.22" />
+      <SolidColorBrush x:Key="AppWarningBrush" Color="#FFFFFF00" />
+      <SolidColorBrush x:Key="AppErrorBrush" Color="#FFFF5555" />
+      <SolidColorBrush x:Key="CompareSlotABrush" Color="#FF00FFFF" />
+      <SolidColorBrush x:Key="CompareSlotBBrush" Color="#FFFFFF00" />
+      <SolidColorBrush x:Key="ChapterTickBrush" Color="#FFFFFF00" />
+      <SolidColorBrush x:Key="ChapterTickActiveBrush" Color="#FF00FFFF" />
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
 </ResourceDictionary>

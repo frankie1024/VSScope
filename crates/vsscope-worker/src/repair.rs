@@ -17,7 +17,7 @@ pub fn scan_dirty_edges(
         .iter()
         .find(|o| o.index == output_index)
         .ok_or(VsError::OutputNotFound(output_index))?;
-    if out.num_frames == 0 || out.width < 32 || out.height < 32 {
+    if out.num_frames == 0 {
         return Ok(DirtyEdgeReport {
             crop: CropRect::default(),
             dirty_left: 0,
@@ -31,29 +31,16 @@ pub fn scan_dirty_edges(
     }
 
     let (crop, _) = autocrop::detect_auto_crop(session, output_index, sample_count.clamp(4, 24))?;
-    let active_w = out.width.saturating_sub(crop.left + crop.right) as usize;
-    let active_h = out.height.saturating_sub(crop.top + crop.bottom) as usize;
     let max_lines = max_edge_lines.clamp(1, 6) as usize;
-    if active_w < max_lines * 4 + 16 || active_h < max_lines * 4 + 16 {
-        return Ok(DirtyEdgeReport {
-            crop,
-            dirty_left: 0,
-            dirty_right: 0,
-            dirty_top: 0,
-            dirty_bottom: 0,
-            confidence: 0.0,
-            sampled_frames: 0,
-            summary: format_summary(crop, 0, 0, 0, 0),
-        });
-    }
-
     let count = sample_count.clamp(4, 24).min(out.num_frames);
     let mut votes = [[0u32; 6]; 4];
     let mut eligible = [0u32; 4];
-    let mut chroma_votes = [[0u32; 6]; 4];
-    let mut chroma_eligible = [0u32; 4];
+    // Track U (index 0) and V (index 1) separately so a dirty edge on a single chroma plane isn't diluted.
+    let mut chroma_votes = [[[0u32; 6]; 4]; 2];
+    let mut chroma_eligible = [[0u32; 4]; 2];
     let sub_w = out.subsampling_w.min(2) as usize;
     let sub_h = out.subsampling_h.min(2) as usize;
+    let mut sampled_frames = 0u32;
 
     for i in 0..count {
         let frame_num = if count == 1 {
@@ -62,14 +49,25 @@ pub fn scan_dirty_edges(
             (((out.num_frames - 1) as u64 * i as u64) / (count as u64 - 1)) as u32
         };
         let frame = session.get_frame(output_index, frame_num)?;
+        let fw = frame.width(0);
+        let fh = frame.height(0);
+        if fw < 32 || fh < 32 {
+            continue;
+        }
+        let active_w = fw.saturating_sub(crop.left.saturating_add(crop.right)) as usize;
+        let active_h = fh.saturating_sub(crop.top.saturating_add(crop.bottom)) as usize;
+        if active_w < max_lines * 4 + 16 || active_h < max_lines * 4 + 16 {
+            continue;
+        }
         let Some(plane) = PlaneView::from_frame(&frame, 0) else {
             continue;
         };
+        sampled_frames += 1;
 
         let x0 = crop.left as usize;
-        let x1 = (out.width - crop.right) as usize;
+        let x1 = (fw - crop.right) as usize;
         let y0 = crop.top as usize;
-        let y1 = (out.height - crop.bottom) as usize;
+        let y1 = (fh - crop.bottom) as usize;
 
         // 0=Left, 1=Right, 2=Top, 3=Bottom
         analyze_vertical_side(&plane, x0, y0, y1, 1, max_lines, &mut votes[0], &mut eligible[0]);
@@ -80,23 +78,39 @@ pub fn scan_dirty_edges(
         // Also inspect U/V chroma planes (0 external dependencies) for chroma bleeding/dirty lines.
         let fmt = frame.format();
         if fmt.colorFamily == CF_YUV && fmt.numPlanes >= 3 {
-            let cx0 = x0 >> sub_w;
-            let cx1 = x1 >> sub_w;
-            let cy0 = y0 >> sub_h;
-            let cy1 = y1 >> sub_h;
             let max_cx = (max_lines >> sub_w).clamp(1, 3);
             let max_cy = (max_lines >> sub_h).clamp(1, 3);
-            if cx1 > cx0 + max_cx * 4 + 8 && cy1 > cy0 + max_cy * 4 + 8 {
-                for p in 1..=2 {
-                    if let Some(cp) = PlaneView::from_frame(&frame, p) {
-                        analyze_vertical_side(&cp, cx0, cy0, cy1, 1, max_cx, &mut chroma_votes[0], &mut chroma_eligible[0]);
-                        analyze_vertical_side(&cp, cx1 - 1, cy0, cy1, -1, max_cx, &mut chroma_votes[1], &mut chroma_eligible[1]);
-                        analyze_horizontal_side(&cp, cy0, cx0, cx1, 1, max_cy, &mut chroma_votes[2], &mut chroma_eligible[2]);
-                        analyze_horizontal_side(&cp, cy1 - 1, cx0, cx1, -1, max_cy, &mut chroma_votes[3], &mut chroma_eligible[3]);
-                    }
+            for (ci, p) in (1..=2).enumerate() {
+                let cw = frame.width(p) as usize;
+                let ch = frame.height(p) as usize;
+                let cx0 = (x0 >> sub_w).min(cw);
+                let cx1 = (x1 >> sub_w).min(cw);
+                let cy0 = (y0 >> sub_h).min(ch);
+                let cy1 = (y1 >> sub_h).min(ch);
+                if cx1 > cx0 + max_cx * 4 + 8
+                    && cy1 > cy0 + max_cy * 4 + 8
+                    && let Some(cp) = PlaneView::from_frame(&frame, p)
+                {
+                    analyze_vertical_side(&cp, cx0, cy0, cy1, 1, max_cx, &mut chroma_votes[ci][0], &mut chroma_eligible[ci][0]);
+                    analyze_vertical_side(&cp, cx1 - 1, cy0, cy1, -1, max_cx, &mut chroma_votes[ci][1], &mut chroma_eligible[ci][1]);
+                    analyze_horizontal_side(&cp, cy0, cx0, cx1, 1, max_cy, &mut chroma_votes[ci][2], &mut chroma_eligible[ci][2]);
+                    analyze_horizontal_side(&cp, cy1 - 1, cx0, cx1, -1, max_cy, &mut chroma_votes[ci][3], &mut chroma_eligible[ci][3]);
                 }
             }
         }
+    }
+
+    if sampled_frames == 0 {
+        return Ok(DirtyEdgeReport {
+            crop,
+            dirty_left: 0,
+            dirty_right: 0,
+            dirty_top: 0,
+            dirty_bottom: 0,
+            confidence: 0.0,
+            sampled_frames: 0,
+            summary: format_summary_ex(crop, 0, 0, 0, 0, false),
+        });
     }
 
     let mut dirty = [0u32; 4];
@@ -119,25 +133,37 @@ pub fn scan_dirty_edges(
             }
             dirty[side] = band;
         }
-        let c_denom = chroma_eligible[side];
-        if c_denom > 0 {
-            let shift = if side < 2 { sub_w } else { sub_h };
-            let max_c = (max_lines >> shift).clamp(1, 3);
+        let shift = if side < 2 { sub_w } else { sub_h };
+        let max_c = (max_lines >> shift).clamp(1, 3);
+        let mut best_c_band = 0u32;
+        let mut best_c_ratio = 0.0f64;
+        for ci in 0..2 {
+            let c_denom = chroma_eligible[ci][side];
+            if c_denom == 0 {
+                continue;
+            }
             let mut c_band = 0u32;
-            for (d, &vote_count) in chroma_votes[side].iter().enumerate().take(max_c) {
-                // Either U or V plane consistently dirty counts (>= 0.40 of pooled U+V probes).
+            let mut c_ratio = 0.0f64;
+            for (d, &vote_count) in chroma_votes[ci][side].iter().enumerate().take(max_c) {
                 let ratio = vote_count as f64 / c_denom as f64;
-                if ratio >= 0.40 {
+                if ratio >= 0.65 {
                     c_band = (d + 1) as u32;
+                    c_ratio = ratio;
                 } else {
                     break;
                 }
             }
-            let scaled = c_band << shift;
-            if scaled > dirty[side] {
-                dirty[side] = scaled;
-                has_chroma_dirty = true;
+            if c_band > best_c_band || (c_band == best_c_band && c_ratio > best_c_ratio) {
+                best_c_band = c_band;
+                best_c_ratio = c_ratio;
             }
+        }
+        let scaled = best_c_band << shift;
+        if scaled > dirty[side] {
+            dirty[side] = scaled;
+            has_chroma_dirty = true;
+            conf_sum += best_c_ratio;
+            conf_n += 1;
         }
     }
 
@@ -154,13 +180,9 @@ pub fn scan_dirty_edges(
         dirty_top: dirty[2],
         dirty_bottom: dirty[3],
         confidence,
-        sampled_frames: count,
+        sampled_frames,
         summary: format_summary_ex(crop, dirty[0], dirty[1], dirty[2], dirty[3], has_chroma_dirty),
     })
-}
-
-fn format_summary(crop: CropRect, dl: u32, dr: u32, dt: u32, db: u32) -> String {
-    format_summary_ex(crop, dl, dr, dt, db, false)
 }
 
 fn format_summary_ex(crop: CropRect, dl: u32, dr: u32, dt: u32, db: u32, chroma: bool) -> String {
@@ -326,28 +348,20 @@ impl<'a> PlaneView<'a> {
                 u16::from_le_bytes([self.bytes[off], self.bytes[off + 1]]) as f64
             }
             (ST_FLOAT, 2) if off + 2 <= self.bytes.len() => {
-                f16_to_f64(u16::from_le_bytes([self.bytes[off], self.bytes[off + 1]])).clamp(0.0, 1.0)
+                let v = vsscope_vs_sys::f16_to_f64(u16::from_le_bytes([self.bytes[off], self.bytes[off + 1]]));
+                if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
             }
-            (ST_FLOAT, 4) if off + 4 <= self.bytes.len() => (f32::from_le_bytes([
-                self.bytes[off],
-                self.bytes[off + 1],
-                self.bytes[off + 2],
-                self.bytes[off + 3],
-            ]) as f64)
-                .clamp(0.0, 1.0),
+            (ST_FLOAT, 4) if off + 4 <= self.bytes.len() => {
+                let v = f32::from_le_bytes([
+                    self.bytes[off],
+                    self.bytes[off + 1],
+                    self.bytes[off + 2],
+                    self.bytes[off + 3],
+                ]) as f64;
+                if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+            }
             _ => 0.0,
         };
         raw * self.scale
-    }
-}
-
-fn f16_to_f64(bits: u16) -> f64 {
-    let sign = if (bits & 0x8000) != 0 { -1.0 } else { 1.0 };
-    let exp = ((bits >> 10) & 0x1F) as i32;
-    let frac = (bits & 0x03FF) as f64;
-    match exp {
-        0 => sign * frac * (2.0f64).powi(-24),
-        31 => if frac == 0.0 { sign * f64::INFINITY } else { f64::NAN },
-        _ => sign * (1.0 + frac / 1024.0) * (2.0f64).powi(exp - 15),
     }
 }

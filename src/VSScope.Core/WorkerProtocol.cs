@@ -201,7 +201,7 @@ internal sealed record WorkerInitRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
     [property: JsonPropertyName("preferred_luid")] int[]? PreferredLuid,
     [property: JsonPropertyName("ui_pid")] uint? UiPid,
-    [property: JsonPropertyName("cache_budget_mb")] int CacheBudgetMb);
+    [property: JsonPropertyName("cache_budget_mb")] uint CacheBudgetMb);
 
 internal sealed record WorkerEvalScriptRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
@@ -217,6 +217,7 @@ internal sealed record WorkerRenderFrameRequest(
     [property: JsonPropertyName("frame_number")] uint FrameNumber,
     [property: JsonPropertyName("view")] RenderViewParams View,
     [property: JsonPropertyName("use_external_surface")] bool UseExternalSurface,
+    [property: JsonPropertyName("reset_external_surface")] bool ResetExternalSurface,
     [property: JsonPropertyName("shm_name")] string? ShmName,
     [property: JsonPropertyName("shm_capacity")] int? ShmCapacity,
     [property: JsonPropertyName("include_all_props")] bool IncludeAllProps);
@@ -240,6 +241,7 @@ internal sealed record WorkerRenderCompareRequest(
     [property: JsonPropertyName("view_b")] RenderViewParams ViewB,
     [property: JsonPropertyName("compare")] CompareParams Compare,
     [property: JsonPropertyName("use_external_surface")] bool UseExternalSurface,
+    [property: JsonPropertyName("reset_external_surface")] bool ResetExternalSurface,
     [property: JsonPropertyName("shm_name")] string? ShmName,
     [property: JsonPropertyName("shm_capacity")] int? ShmCapacity,
     [property: JsonPropertyName("include_all_props")] bool IncludeAllProps = false);

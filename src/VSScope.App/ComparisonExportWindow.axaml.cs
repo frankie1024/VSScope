@@ -65,9 +65,10 @@ public sealed partial class ComparisonExportWindow : Window
         SlowPicsUserBox.Watermark = L.T("用户名（留空则匿名）", "Username (optional)");
         SlowPicsPassBox.Watermark = L.T("密码（可选）", "Password (optional)");
         ResetNamingBtn.Content = L.T("重置命名", "Reset Naming");
+        CancelBtn.Content = L.T("取消", "Cancel");
         ExportPngBtn.Content = L.T("导出 PNG", "Export PNGs");
         ExportHtmlBtn.Content = L.T("离线 HTML", "Offline HTML");
-        UploadSlowPicsBtn.Content = L.T("上传 slow.pics", "slow.pics");
+        UploadSlowPicsBtn.Content = L.T("上传 slow.pics", "Upload slow.pics");
 
         TemplateBox.Text = string.IsNullOrWhiteSpace(initialNaming.Template) ? ComparisonNamingRule.DefaultTemplate : initialNaming.Template;
         PatternBox.Text = initialNaming.Pattern;
@@ -104,6 +105,7 @@ public sealed partial class ComparisonExportWindow : Window
         UpdatePreview();
     }
 
+    private void OnCancelClicked(object? sender, RoutedEventArgs e) => Close();
     private void OnExportPngClicked(object? sender, RoutedEventArgs e) => Finish(ComparisonExportAction.ExportPngPack);
     private void OnExportHtmlClicked(object? sender, RoutedEventArgs e) => Finish(ComparisonExportAction.ExportOfflineHtml);
     private void OnUploadSlowPicsClicked(object? sender, RoutedEventArgs e) => Finish(ComparisonExportAction.UploadSlowPics);

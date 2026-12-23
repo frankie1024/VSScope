@@ -36,16 +36,31 @@ pub enum VsError {
 
 pub struct VsRuntime {
     _lib: Library,
-    pub vsscript: &'static VSSCRIPTAPI,
-    pub vsapi: &'static VSAPI,
+    // Raw pointers avoid creating &'static references over version-gated C structs shorter than API 4.3/4.4.
+    vsscript_ptr: *const VSSCRIPTAPI,
+    vsapi_ptr: *const VSAPI,
     pub vsscript_api_version: i32,
     pub vs_api_version: i32,
     pub library_path: PathBuf,
 }
 
-// SAFETY: VSAPI and VSSCRIPTAPI are immutable process-global function tables.
+// SAFETY: VSAPI and VSSCRIPTAPI are immutable process-global function tables kept alive by `_lib`.
 unsafe impl Send for VsRuntime {}
 unsafe impl Sync for VsRuntime {}
+
+// Accessors read individual function pointer fields via raw pointer offset without materializing
+// a reference to trailing fields absent in older VapourSynth/VSScript API versions.
+macro_rules! vsapi_fn {
+    ($rt:expr, $field:ident) => {
+        std::ptr::addr_of!((*$rt.vsapi_ptr).$field).read()
+    };
+}
+
+macro_rules! vsscript_fn {
+    ($rt:expr, $field:ident) => {
+        std::ptr::addr_of!((*$rt.vsscript_ptr).$field).read()
+    };
+}
 
 // Process-singleton cache: vsscript.dll hosts embedded CPython which must not be unloaded and re-initialized.
 static CACHED_DEFAULT_RUNTIME: Mutex<Option<Arc<VsRuntime>>> = Mutex::new(None);
@@ -139,7 +154,7 @@ impl VsRuntime {
             VsError::ApiInitFailed(detail)
         })?;
 
-        let vsscript: &'static VSSCRIPTAPI = unsafe { &*script_api_ptr };
+        let get_vsapi = unsafe { std::ptr::addr_of!((*script_api_ptr).getVSAPI).read() };
 
         let (vs_api_ptr, negotiated_vs_ver) = [
             VAPOURSYNTH_API_43,
@@ -149,17 +164,15 @@ impl VsRuntime {
         ]
         .into_iter()
         .find_map(|ver| {
-            let p = unsafe { (vsscript.getVSAPI)(ver) };
+            let p = unsafe { get_vsapi(ver) };
             (!p.is_null()).then_some((p, ver))
         })
         .ok_or_else(|| VsError::ApiInitFailed("getVSAPI returned NULL".to_string()))?;
 
-        let vsapi: &'static VSAPI = unsafe { &*vs_api_ptr };
-
         Ok(Arc::new(Self {
             _lib: lib,
-            vsscript,
-            vsapi,
+            vsscript_ptr: script_api_ptr,
+            vsapi_ptr: vs_api_ptr,
             vsscript_api_version: negotiated_script_ver,
             vs_api_version: negotiated_vs_ver,
             library_path,
@@ -182,7 +195,7 @@ impl VsRuntime {
             maxFramebufferSize: 0,
             usedFramebufferSize: 0,
         };
-        unsafe { (self.vsapi.getCoreInfo)(core, &mut info) };
+        unsafe { (vsapi_fn!(self, getCoreInfo))(core, &mut info) };
         if info.versionString.is_null() {
             format!("VapourSynth R{}", info.core)
         } else {
@@ -200,27 +213,27 @@ impl VsRuntime {
             return Vec::new();
         }
         let mut plugins = Vec::new();
-        let mut plugin = unsafe { (self.vsapi.getNextPlugin)(ptr::null_mut(), core) };
+        let mut plugin = unsafe { (vsapi_fn!(self, getNextPlugin))(ptr::null_mut(), core) };
         while !plugin.is_null() {
             let mut functions = Vec::new();
-            let mut func = unsafe { (self.vsapi.getNextPluginFunction)(ptr::null_mut(), plugin) };
+            let mut func = unsafe { (vsapi_fn!(self, getNextPluginFunction))(ptr::null_mut(), plugin) };
             while !func.is_null() {
                 functions.push(PluginFunctionInfo {
-                    name: cstr_opt(unsafe { (self.vsapi.getPluginFunctionName)(func) }),
-                    arguments: cstr_opt(unsafe { (self.vsapi.getPluginFunctionArguments)(func) }),
+                    name: cstr_opt(unsafe { (vsapi_fn!(self, getPluginFunctionName))(func) }),
+                    arguments: cstr_opt(unsafe { (vsapi_fn!(self, getPluginFunctionArguments))(func) }),
                     return_type: cstr_opt(unsafe {
-                        (self.vsapi.getPluginFunctionReturnType)(func)
+                        (vsapi_fn!(self, getPluginFunctionReturnType))(func)
                     }),
                 });
-                func = unsafe { (self.vsapi.getNextPluginFunction)(func, plugin) };
+                func = unsafe { (vsapi_fn!(self, getNextPluginFunction))(func, plugin) };
             }
             plugins.push(PluginInfo {
-                namespace: cstr_opt(unsafe { (self.vsapi.getPluginNamespace)(plugin) }),
-                identifier: cstr_opt(unsafe { (self.vsapi.getPluginID)(plugin) }),
-                name: cstr_opt(unsafe { (self.vsapi.getPluginName)(plugin) }),
+                namespace: cstr_opt(unsafe { (vsapi_fn!(self, getPluginNamespace))(plugin) }),
+                identifier: cstr_opt(unsafe { (vsapi_fn!(self, getPluginID))(plugin) }),
+                name: cstr_opt(unsafe { (vsapi_fn!(self, getPluginName))(plugin) }),
                 functions,
             });
-            plugin = unsafe { (self.vsapi.getNextPlugin)(plugin, core) };
+            plugin = unsafe { (vsapi_fn!(self, getNextPlugin))(plugin, core) };
         }
         plugins
     }
@@ -255,7 +268,7 @@ impl VsRuntime {
         if self.vs_api_version < VAPOURSYNTH_API_43 {
             return Vec::new();
         }
-        let vk_api = unsafe { (self.vsapi.getVulkanAPI)() };
+        let vk_api = unsafe { (vsapi_fn!(self, getVulkanAPI))() };
         if vk_api.is_null() {
             return Vec::new();
         }
@@ -297,6 +310,9 @@ impl VsRuntime {
 const PREVIEW_SHIM_PRELUDE: &str = r#"
 def __vsscope_install_shims():
     import sys, types, vapoursynth as _vs
+    # Never allow user script print() statements to corrupt worker stdout IPC.
+    if sys.stdout is not sys.stderr:
+        sys.stdout = sys.stderr
     _captured_names = {}
     def _is_preview():
         return True
@@ -347,6 +363,7 @@ pub struct VsScriptSession {
     runtime: Arc<VsRuntime>,
     handle: *mut VSScript,
     outputs: Vec<OutputSlot>,
+    preferred_vulkan_luid: Option<[u8; 8]>,
 }
 
 struct OutputSlot {
@@ -363,35 +380,48 @@ impl VsScriptSession {
             runtime,
             handle,
             outputs: Vec::new(),
+            preferred_vulkan_luid: None,
         })
     }
 
     pub fn version_summary(&self) -> String {
-        let core = unsafe { (self.runtime.vsscript.getCore)(self.handle) };
+        if self.handle.is_null() {
+            return self.runtime.version_summary_from_core(ptr::null_mut());
+        }
+        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(self.handle) };
         self.runtime.version_summary_from_core(core)
     }
 
     pub fn introspect_plugins(&self) -> Vec<PluginInfo> {
-        let core = unsafe { (self.runtime.vsscript.getCore)(self.handle) };
+        if self.handle.is_null() {
+            return Vec::new();
+        }
+        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(self.handle) };
         self.runtime.introspect_plugins_from_core(core)
     }
 
     /// Aligns VapourSynth R82's internal Vulkan 1.4 device to the same physical GPU LUID
     /// as Avalonia / vsscope-gpu before any GPU filter activates.
-    pub fn align_vulkan_device_to_luid(&self, preferred_luid: Option<[u8; 8]>) -> Option<String> {
-        if self.runtime.vs_api_version < VAPOURSYNTH_API_43 {
+    pub fn align_vulkan_device_to_luid(&mut self, preferred_luid: Option<[u8; 8]>) -> Option<String> {
+        self.preferred_vulkan_luid = preferred_luid;
+        self.apply_vulkan_luid_alignment()
+    }
+
+    fn apply_vulkan_luid_alignment(&self) -> Option<String> {
+        if self.runtime.vs_api_version < VAPOURSYNTH_API_43 || self.handle.is_null() {
             return None;
         }
-        let vk_api = unsafe { (self.runtime.vsapi.getVulkanAPI)() };
+        let vk_api = unsafe { (vsapi_fn!(&self.runtime, getVulkanAPI))() };
         if vk_api.is_null() {
             return None;
         }
-        let core = unsafe { (self.runtime.vsscript.getCore)(self.handle) };
+        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(self.handle) };
         if core.is_null() {
             return None;
         }
         let devices = self.runtime.enumerate_vulkan_devices();
-        let chosen = preferred_luid
+        let chosen = self
+            .preferred_vulkan_luid
             .and_then(|want| {
                 devices
                     .iter()
@@ -404,26 +434,6 @@ impl VsScriptSession {
             ((*vk_api).setVulkanDevice)(core, chosen.index, err.as_mut_ptr(), err.len() as c_int)
         };
         (rc == 0).then(|| chosen.name.clone())
-    }
-
-    pub fn vulkan_core_device_name(&self) -> Option<String> {
-        if self.runtime.vs_api_version < VAPOURSYNTH_API_43 {
-            return None;
-        }
-        let vk_api = unsafe { (self.runtime.vsapi.getVulkanAPI)() };
-        if vk_api.is_null() {
-            return None;
-        }
-        let core = unsafe { (self.runtime.vsscript.getCore)(self.handle) };
-        if core.is_null() {
-            return None;
-        }
-        let mut info: VSVulkanCoreInfo = unsafe { std::mem::zeroed() };
-        let mut err = [0 as c_char; 256];
-        let rc = unsafe {
-            ((*vk_api).getVulkanCoreInfo)(core, &mut info, err.as_mut_ptr(), err.len() as c_int)
-        };
-        (rc == 0).then(|| cstr_opt(info.deviceName.as_ptr()))
     }
 
     pub fn evaluate(
@@ -445,6 +455,10 @@ impl VsScriptSession {
         working_dir: Option<&str>,
         allow_gpu_resident: bool,
     ) -> Result<Vec<OutputDescriptor>, VsError> {
+        if self.handle.is_null() {
+            self.handle = create_script_handle(&self.runtime)?;
+            let _ = self.apply_vulkan_luid_alignment();
+        }
         self.clear_outputs();
 
         let content_json = serde_json::to_string(script_content).expect("str JSON encode");
@@ -452,7 +466,9 @@ impl VsScriptSession {
         let chdir_stmt = match working_dir.filter(|d| !d.trim().is_empty()) {
             Some(dir) => {
                 let dir_json = serde_json::to_string(dir).expect("str JSON encode");
-                format!("import os as __vs_os\nif __vs_os.path.isdir({dir_json}): __vs_os.chdir({dir_json})\n")
+                format!(
+                    "import os as __vs_os, sys as __vs_sys\nif __vs_os.path.isdir({dir_json}):\n    __vs_os.chdir({dir_json})\n    if {dir_json} not in __vs_sys.path: __vs_sys.path.insert(0, {dir_json})\n"
+                )
             }
             None => String::new(),
         };
@@ -471,10 +487,10 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         let c_name = CString::new(script_filename)?;
 
         let rc = unsafe {
-            (self.runtime.vsscript.evaluateBuffer)(self.handle, c_buf.as_ptr(), c_name.as_ptr())
+            (vsscript_fn!(&self.runtime, evaluateBuffer))(self.handle, c_buf.as_ptr(), c_name.as_ptr())
         };
         if rc != 0 {
-            let err_ptr = unsafe { (self.runtime.vsscript.getError)(self.handle) };
+            let err_ptr = unsafe { (vsscript_fn!(&self.runtime, getError))(self.handle) };
             let msg = if err_ptr.is_null() {
                 "Unknown VapourSynth script evaluation error".to_string()
             } else {
@@ -500,29 +516,29 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         let mut outputs = Vec::with_capacity(indices.len());
         for idx in indices {
             let node = if self.runtime.vsscript_api_version >= VSSCRIPT_API_44 {
-                unsafe { (self.runtime.vsscript.getOutputNodeEx)(self.handle, idx, flags) }
+                unsafe { (vsscript_fn!(&self.runtime, getOutputNodeEx))(self.handle, idx, flags) }
             } else {
-                unsafe { (self.runtime.vsscript.getOutputNode)(self.handle, idx) }
+                unsafe { (vsscript_fn!(&self.runtime, getOutputNode))(self.handle, idx) }
             };
             if node.is_null() {
                 continue;
             }
-            if unsafe { (self.runtime.vsapi.getNodeType)(node) } != MT_VIDEO {
-                unsafe { (self.runtime.vsapi.freeNode)(node) };
+            if unsafe { (vsapi_fn!(&self.runtime, getNodeType))(node) } != MT_VIDEO {
+                unsafe { (vsapi_fn!(&self.runtime, freeNode))(node) };
                 continue;
             }
 
             let alpha_ptr = if self.runtime.vsscript_api_version >= VSSCRIPT_API_44 {
-                unsafe { (self.runtime.vsscript.getOutputAlphaNodeEx)(self.handle, idx, flags) }
+                unsafe { (vsscript_fn!(&self.runtime, getOutputAlphaNodeEx))(self.handle, idx, flags) }
             } else {
-                unsafe { (self.runtime.vsscript.getOutputAlphaNode)(self.handle, idx) }
+                unsafe { (vsscript_fn!(&self.runtime, getOutputAlphaNode))(self.handle, idx) }
             };
             let alpha = (!alpha_ptr.is_null()).then_some(alpha_ptr);
 
-            let vi = unsafe { &*(self.runtime.vsapi.getVideoInfo)(node) };
+            let vi = unsafe { &*(vsapi_fn!(&self.runtime, getVideoInfo))(node) };
             let mut fmt_buf = [0 as c_char; 64];
             let fmt_name = if unsafe {
-                (self.runtime.vsapi.getVideoFormatName)(&vi.format, fmt_buf.as_mut_ptr())
+                (vsapi_fn!(&self.runtime, getVideoFormatName))(&vi.format, fmt_buf.as_mut_ptr())
             } != 0
             {
                 unsafe { CStr::from_ptr(fmt_buf.as_ptr()) }.to_string_lossy().into_owned()
@@ -531,18 +547,18 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             };
 
             let is_gpu_resident = self.runtime.vs_api_version >= VAPOURSYNTH_API_43
-                && unsafe { (self.runtime.vsapi.getNodeResidency)(node) == NR_GPU };
+                && unsafe { (vsapi_fn!(&self.runtime, getNodeResidency))(node) == NR_GPU };
 
             let mut initial_color = FrameColorProps::default();
             let mut prop_name = None;
             if vi.numFrames > 0 {
                 let mut err_buf = [0 as c_char; 512];
-                let f0 = unsafe { (self.runtime.vsapi.getFrame)(0, node, err_buf.as_mut_ptr(), 512) };
+                let f0 = unsafe { (vsapi_fn!(&self.runtime, getFrame))(0, node, err_buf.as_mut_ptr(), 512) };
                 if !f0.is_null() {
-                    let props_map = unsafe { (self.runtime.vsapi.getFramePropertiesRO)(f0) };
-                    initial_color = extract_color_props(self.runtime.vsapi, props_map);
-                    prop_name = read_map_string(self.runtime.vsapi, props_map, "Name");
-                    unsafe { (self.runtime.vsapi.freeFrame)(f0) };
+                    let props_map = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(f0) };
+                    initial_color = extract_color_props(&self.runtime, props_map);
+                    prop_name = read_map_string(&self.runtime, props_map, "Name");
+                    unsafe { (vsapi_fn!(&self.runtime, freeFrame))(f0) };
                 }
             }
 
@@ -589,9 +605,9 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
     fn clear_outputs(&mut self) {
         for slot in self.outputs.drain(..) {
             unsafe {
-                (self.runtime.vsapi.freeNode)(slot.node);
+                (vsapi_fn!(&self.runtime, freeNode))(slot.node);
                 if let Some(a) = slot.alpha {
-                    (self.runtime.vsapi.freeNode)(a);
+                    (vsapi_fn!(&self.runtime, freeNode))(a);
                 }
             }
         }
@@ -600,10 +616,11 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
     fn recreate_handle(&mut self) -> Result<(), VsError> {
         self.clear_outputs();
         if !self.handle.is_null() {
-            unsafe { (self.runtime.vsscript.freeScript)(self.handle) };
+            unsafe { (vsscript_fn!(&self.runtime, freeScript))(self.handle) };
             self.handle = ptr::null_mut();
         }
         self.handle = create_script_handle(&self.runtime)?;
+        let _ = self.apply_vulkan_luid_alignment();
         Ok(())
     }
 
@@ -620,7 +637,7 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
 
         let mut err_buf = [0 as c_char; 1024];
         let f = unsafe {
-            (self.runtime.vsapi.getFrame)(
+            (vsapi_fn!(&self.runtime, getFrame))(
                 frame_number as c_int,
                 slot.node,
                 err_buf.as_mut_ptr(),
@@ -657,7 +674,7 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         };
         let mut err_buf = [0 as c_char; 1024];
         let f = unsafe {
-            (self.runtime.vsapi.getFrame)(
+            (vsapi_fn!(&self.runtime, getFrame))(
                 frame_number as c_int,
                 alpha_node,
                 err_buf.as_mut_ptr(),
@@ -689,9 +706,15 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             return Ok(raw);
         }
 
-        let core = unsafe { (self.runtime.vsscript.getCore)(self.handle) };
+        if self.handle.is_null() {
+            return Err(VsError::FrameFailed {
+                frame: frame_number,
+                message: "VapourSynth script session is not initialized".into(),
+            });
+        }
+        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(self.handle) };
         let resize_plugin =
-            unsafe { (self.runtime.vsapi.getPluginByNamespace)(c"resize".as_ptr(), core) };
+            unsafe { (vsapi_fn!(&self.runtime, getPluginByNamespace))(c"resize".as_ptr(), core) };
         if resize_plugin.is_null() {
             return Err(VsError::FrameFailed {
                 frame: frame_number,
@@ -700,43 +723,50 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         }
 
         let rgb24_id = unsafe {
-            (self.runtime.vsapi.queryVideoFormatID)(CF_RGB, ST_INTEGER, 8, 0, 0, core)
+            (vsapi_fn!(&self.runtime, queryVideoFormatID))(CF_RGB, ST_INTEGER, 8, 0, 0, core)
         };
         let color = raw.color_props();
         let w = raw.width(0);
         let h = raw.height(0);
-        let is_rgb = fmt.colorFamily == CF_RGB;
+        let is_yuv = fmt.colorFamily == CF_YUV;
 
-        let args = unsafe { (self.runtime.vsapi.createMap)() };
+        let args = unsafe { (vsapi_fn!(&self.runtime, createMap))() };
         unsafe {
-            (self.runtime.vsapi.mapSetNode)(args, c"clip".as_ptr(), slot.node, 0);
-            (self.runtime.vsapi.mapSetInt)(args, c"format".as_ptr(), rgb24_id as i64, 0);
-            if !is_rgb {
-                (self.runtime.vsapi.mapSetInt)(
+            (vsapi_fn!(&self.runtime, mapSetNode))(args, c"clip".as_ptr(), slot.node, 0);
+            (vsapi_fn!(&self.runtime, mapSetInt))(args, c"format".as_ptr(), rgb24_id as i64, 0);
+            if is_yuv {
+                (vsapi_fn!(&self.runtime, mapSetInt))(
                     args,
                     c"matrix_in".as_ptr(),
                     color.effective_matrix(w, h, false) as i64,
                     0,
                 );
-                (self.runtime.vsapi.mapSetInt)(
+                (vsapi_fn!(&self.runtime, mapSetInt))(
                     args,
                     c"range_in".as_ptr(),
                     i64::from(color.effective_full_range(false)),
                     0,
                 );
                 if fmt.subSamplingW > 0 || fmt.subSamplingH > 0 {
-                    (self.runtime.vsapi.mapSetInt)(
+                    (vsapi_fn!(&self.runtime, mapSetInt))(
                         args,
                         c"chromaloc_in".as_ptr(),
                         color.effective_chroma_location(w, h) as i64,
                         0,
                     );
                 }
+            } else if fmt.colorFamily == CF_GRAY {
+                (vsapi_fn!(&self.runtime, mapSetInt))(
+                    args,
+                    c"range_in".as_ptr(),
+                    i64::from(color.effective_full_range(false)),
+                    0,
+                );
             }
         }
 
-        let ret = unsafe { (self.runtime.vsapi.invoke)(resize_plugin, c"Bicubic".as_ptr(), args) };
-        unsafe { (self.runtime.vsapi.freeMap)(args) };
+        let ret = unsafe { (vsapi_fn!(&self.runtime, invoke))(resize_plugin, c"Bicubic".as_ptr(), args) };
+        unsafe { (vsapi_fn!(&self.runtime, freeMap))(args) };
         if ret.is_null() {
             return Err(VsError::FrameFailed {
                 frame: frame_number,
@@ -744,10 +774,10 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             });
         }
 
-        let err_ptr = unsafe { (self.runtime.vsapi.mapGetError)(ret) };
+        let err_ptr = unsafe { (vsapi_fn!(&self.runtime, mapGetError))(ret) };
         if !err_ptr.is_null() {
             let msg = unsafe { CStr::from_ptr(err_ptr) }.to_string_lossy().into_owned();
-            unsafe { (self.runtime.vsapi.freeMap)(ret) };
+            unsafe { (vsapi_fn!(&self.runtime, freeMap))(ret) };
             return Err(VsError::FrameFailed {
                 frame: frame_number,
                 message: msg,
@@ -755,8 +785,8 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         }
 
         let mut map_err: c_int = 0;
-        let rgb_node = unsafe { (self.runtime.vsapi.mapGetNode)(ret, c"clip".as_ptr(), 0, &mut map_err) };
-        unsafe { (self.runtime.vsapi.freeMap)(ret) };
+        let rgb_node = unsafe { (vsapi_fn!(&self.runtime, mapGetNode))(ret, c"clip".as_ptr(), 0, &mut map_err) };
+        unsafe { (vsapi_fn!(&self.runtime, freeMap))(ret) };
         if rgb_node.is_null() || map_err != PE_SUCCESS {
             return Err(VsError::FrameFailed {
                 frame: frame_number,
@@ -766,14 +796,14 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
 
         let mut err_buf = [0 as c_char; 1024];
         let f = unsafe {
-            (self.runtime.vsapi.getFrame)(
+            (vsapi_fn!(&self.runtime, getFrame))(
                 frame_number as c_int,
                 rgb_node,
                 err_buf.as_mut_ptr(),
                 err_buf.len() as c_int,
             )
         };
-        unsafe { (self.runtime.vsapi.freeNode)(rgb_node) };
+        unsafe { (vsapi_fn!(&self.runtime, freeNode))(rgb_node) };
         if f.is_null() {
             let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }
                 .to_string_lossy()
@@ -795,18 +825,18 @@ impl Drop for VsScriptSession {
         // SAFETY: All VSNodes must be freed before freeScript per VSScript4.h.
         self.clear_outputs();
         if !self.handle.is_null() {
-            unsafe { (self.runtime.vsscript.freeScript)(self.handle) };
+            unsafe { (vsscript_fn!(&self.runtime, freeScript))(self.handle) };
             self.handle = ptr::null_mut();
         }
     }
 }
 
 fn create_script_handle(runtime: &VsRuntime) -> Result<*mut VSScript, VsError> {
-    let core = unsafe { (runtime.vsapi.createCore)(0) };
-    let handle = unsafe { (runtime.vsscript.createScript)(core) };
+    let core = unsafe { (vsapi_fn!(runtime, createCore))(0) };
+    let handle = unsafe { (vsscript_fn!(runtime, createScript))(core) };
     if handle.is_null() {
         if !core.is_null() {
-            unsafe { (runtime.vsapi.freeCore)(core) };
+            unsafe { (vsapi_fn!(runtime, freeCore))(core) };
         }
         return Err(VsError::EvalFailed("createScript returned NULL".to_string()));
     }
@@ -814,14 +844,14 @@ fn create_script_handle(runtime: &VsRuntime) -> Result<*mut VSScript, VsError> {
 }
 
 fn read_script_output_names(runtime: &VsRuntime, handle: *mut VSScript) -> HashMap<i32, String> {
-    let map = unsafe { (runtime.vsapi.createMap)() };
+    let map = unsafe { (vsapi_fn!(runtime, createMap))() };
     if map.is_null() {
         return HashMap::new();
     }
     let var_name = c"__vsscope_output_names_json__";
-    let ok = unsafe { (runtime.vsscript.getVariable)(handle, var_name.as_ptr(), map) == 0 };
+    let ok = unsafe { (vsscript_fn!(runtime, getVariable))(handle, var_name.as_ptr(), map) == 0 };
     let names = if ok
-        && let Some(raw_json) = read_map_string(runtime.vsapi, map, "__vsscope_output_names_json__")
+        && let Some(raw_json) = read_map_string(runtime, map, "__vsscope_output_names_json__")
         && let Ok(parsed) = serde_json::from_str::<HashMap<String, String>>(&raw_json)
     {
         parsed
@@ -831,7 +861,7 @@ fn read_script_output_names(runtime: &VsRuntime, handle: *mut VSScript) -> HashM
     } else {
         HashMap::new()
     };
-    unsafe { (runtime.vsapi.freeMap)(map) };
+    unsafe { (vsapi_fn!(runtime, freeMap))(map) };
     names
 }
 
@@ -846,7 +876,7 @@ unsafe impl Sync for VsFrameRef {}
 
 impl Clone for VsFrameRef {
     fn clone(&self) -> Self {
-        let new_ptr = unsafe { (self.runtime.vsapi.addFrameRef)(self.ptr) };
+        let new_ptr = unsafe { (vsapi_fn!(&self.runtime, addFrameRef))(self.ptr) };
         Self {
             runtime: Arc::clone(&self.runtime),
             ptr: new_ptr,
@@ -857,35 +887,30 @@ impl Clone for VsFrameRef {
 impl Drop for VsFrameRef {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
-            unsafe { (self.runtime.vsapi.freeFrame)(self.ptr) };
+            unsafe { (vsapi_fn!(&self.runtime, freeFrame))(self.ptr) };
         }
     }
 }
 
 impl VsFrameRef {
     pub fn format(&self) -> VSVideoFormat {
-        unsafe { *(self.runtime.vsapi.getVideoFrameFormat)(self.ptr) }
+        unsafe { *(vsapi_fn!(&self.runtime, getVideoFrameFormat))(self.ptr) }
     }
 
     pub fn width(&self, plane: usize) -> u32 {
-        unsafe { (self.runtime.vsapi.getFrameWidth)(self.ptr, plane as c_int).max(0) as u32 }
+        unsafe { (vsapi_fn!(&self.runtime, getFrameWidth))(self.ptr, plane as c_int).max(0) as u32 }
     }
 
     pub fn height(&self, plane: usize) -> u32 {
-        unsafe { (self.runtime.vsapi.getFrameHeight)(self.ptr, plane as c_int).max(0) as u32 }
+        unsafe { (vsapi_fn!(&self.runtime, getFrameHeight))(self.ptr, plane as c_int).max(0) as u32 }
     }
 
     pub fn stride(&self, plane: usize) -> usize {
-        unsafe { (self.runtime.vsapi.getStride)(self.ptr, plane as c_int).max(0) as usize }
-    }
-
-    pub fn is_gpu_resident(&self) -> bool {
-        self.runtime.vs_api_version >= VAPOURSYNTH_API_43
-            && unsafe { (self.runtime.vsapi.getFrameResidency)(self.ptr) == NR_GPU }
+        unsafe { (vsapi_fn!(&self.runtime, getStride))(self.ptr, plane as c_int).max(0) as usize }
     }
 
     pub fn plane_bytes(&self, plane: usize) -> Option<&[u8]> {
-        let p = unsafe { (self.runtime.vsapi.getReadPtr)(self.ptr, plane as c_int) };
+        let p = unsafe { (vsapi_fn!(&self.runtime, getReadPtr))(self.ptr, plane as c_int) };
         if p.is_null() {
             return None;
         }
@@ -902,28 +927,28 @@ impl VsFrameRef {
     }
 
     pub fn color_props(&self) -> FrameColorProps {
-        let map = unsafe { (self.runtime.vsapi.getFramePropertiesRO)(self.ptr) };
-        extract_color_props(self.runtime.vsapi, map)
+        let map = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(self.ptr) };
+        extract_color_props(&self.runtime, map)
     }
 
     pub fn all_props(&self) -> Vec<FramePropertyEntry> {
-        let map = unsafe { (self.runtime.vsapi.getFramePropertiesRO)(self.ptr) };
-        extract_all_props(self.runtime.vsapi, map)
+        let map = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(self.ptr) };
+        extract_all_props(&self.runtime, map)
     }
 
     pub fn is_combed(&self) -> bool {
-        let map = unsafe { (self.runtime.vsapi.getFramePropertiesRO)(self.ptr) };
-        read_map_int(self.runtime.vsapi, map, "_Combed").unwrap_or(0) != 0
+        let map = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(self.ptr) };
+        read_map_int(&self.runtime, map, "_Combed").unwrap_or(0) != 0
     }
 
     pub fn prop_int(&self, key: &str) -> Option<i64> {
-        let map = unsafe { (self.runtime.vsapi.getFramePropertiesRO)(self.ptr) };
-        read_map_int(self.runtime.vsapi, map, key)
+        let map = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(self.ptr) };
+        read_map_int(&self.runtime, map, key)
     }
 
     pub fn prop_string(&self, key: &str) -> Option<String> {
-        let map = unsafe { (self.runtime.vsapi.getFramePropertiesRO)(self.ptr) };
-        read_map_string(self.runtime.vsapi, map, key)
+        let map = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(self.ptr) };
+        read_map_string(&self.runtime, map, key)
     }
 
     pub fn sample_pixel(&self, x: u32, y: u32, alpha: Option<&VsFrameRef>) -> PixelSample {
@@ -1013,7 +1038,7 @@ impl VsFrameRef {
                 bytes[offset + 3],
             ]) as f64,
             (ST_FLOAT, 2) if offset + 2 <= bytes.len() => {
-                f16_bits_to_f64(u16::from_le_bytes([bytes[offset], bytes[offset + 1]]))
+                f16_to_f64(u16::from_le_bytes([bytes[offset], bytes[offset + 1]]))
             }
             (ST_FLOAT, 4) if offset + 4 <= bytes.len() => f32::from_le_bytes([
                 bytes[offset],
@@ -1026,7 +1051,7 @@ impl VsFrameRef {
     }
 }
 
-fn f16_bits_to_f64(h: u16) -> f64 {
+pub fn f16_to_f64(h: u16) -> f64 {
     let sign = if (h & 0x8000) != 0 { -1.0 } else { 1.0 };
     let exp = ((h >> 10) & 0x1F) as i32;
     let frac = (h & 0x03FF) as u32;
@@ -1045,22 +1070,25 @@ fn f16_bits_to_f64(h: u16) -> f64 {
 
 fn enumerate_output_indices(runtime: &VsRuntime, handle: *mut VSScript, flags: c_int) -> Vec<i32> {
     if runtime.vsscript_api_version >= VSSCRIPT_API_44 {
-        let count =
-            unsafe { (runtime.vsscript.getAvailableOutputNodesEx)(handle, 0, ptr::null_mut(), flags) };
+        let count = unsafe {
+            (vsscript_fn!(runtime, getAvailableOutputNodesEx))(handle, 0, ptr::null_mut(), flags)
+        };
         if count > 0 {
             let mut buf = vec![0 as c_int; count as usize];
             unsafe {
-                (runtime.vsscript.getAvailableOutputNodesEx)(handle, count, buf.as_mut_ptr(), flags);
+                (vsscript_fn!(runtime, getAvailableOutputNodesEx))(handle, count, buf.as_mut_ptr(), flags);
             }
             buf.sort_unstable();
             return buf;
         }
     } else if runtime.vsscript_api_version >= VSSCRIPT_API_42 {
-        let count = unsafe { (runtime.vsscript.getAvailableOutputNodes)(handle, 0, ptr::null_mut()) };
+        let count = unsafe {
+            (vsscript_fn!(runtime, getAvailableOutputNodes))(handle, 0, ptr::null_mut())
+        };
         if count > 0 {
             let mut buf = vec![0 as c_int; count as usize];
             unsafe {
-                (runtime.vsscript.getAvailableOutputNodes)(handle, count, buf.as_mut_ptr());
+                (vsscript_fn!(runtime, getAvailableOutputNodes))(handle, count, buf.as_mut_ptr());
             }
             buf.sort_unstable();
             return buf;
@@ -1077,28 +1105,37 @@ fn cstr_opt(ptr: *const c_char) -> String {
     }
 }
 
-fn read_map_int(vsapi: &VSAPI, map: *const VSMap, key: &str) -> Option<i64> {
+fn read_map_int(runtime: &VsRuntime, map: *const VSMap, key: &str) -> Option<i64> {
+    if map.is_null() {
+        return None;
+    }
     let ckey = CString::new(key).ok()?;
     let mut err: c_int = 0;
-    let v = unsafe { (vsapi.mapGetInt)(map, ckey.as_ptr(), 0, &mut err) };
+    let v = unsafe { (vsapi_fn!(runtime, mapGetInt))(map, ckey.as_ptr(), 0, &mut err) };
     (err == PE_SUCCESS).then_some(v)
 }
 
-fn read_map_float(vsapi: &VSAPI, map: *const VSMap, key: &str) -> Option<f64> {
+fn read_map_float(runtime: &VsRuntime, map: *const VSMap, key: &str) -> Option<f64> {
+    if map.is_null() {
+        return None;
+    }
     let ckey = CString::new(key).ok()?;
     let mut err: c_int = 0;
-    let v = unsafe { (vsapi.mapGetFloat)(map, ckey.as_ptr(), 0, &mut err) };
+    let v = unsafe { (vsapi_fn!(runtime, mapGetFloat))(map, ckey.as_ptr(), 0, &mut err) };
     (err == PE_SUCCESS).then_some(v)
 }
 
-fn read_map_string(vsapi: &VSAPI, map: *const VSMap, key: &str) -> Option<String> {
+fn read_map_string(runtime: &VsRuntime, map: *const VSMap, key: &str) -> Option<String> {
+    if map.is_null() {
+        return None;
+    }
     let ckey = CString::new(key).ok()?;
     let mut err: c_int = 0;
-    let data = unsafe { (vsapi.mapGetData)(map, ckey.as_ptr(), 0, &mut err) };
+    let data = unsafe { (vsapi_fn!(runtime, mapGetData))(map, ckey.as_ptr(), 0, &mut err) };
     if err != PE_SUCCESS || data.is_null() {
         return None;
     }
-    let size = unsafe { (vsapi.mapGetDataSize)(map, ckey.as_ptr(), 0, &mut err) };
+    let size = unsafe { (vsapi_fn!(runtime, mapGetDataSize))(map, ckey.as_ptr(), 0, &mut err) };
     if err != PE_SUCCESS || size <= 0 {
         return None;
     }
@@ -1106,74 +1143,107 @@ fn read_map_string(vsapi: &VSAPI, map: *const VSMap, key: &str) -> Option<String
     Some(String::from_utf8_lossy(slice).into_owned())
 }
 
-fn has_map_key(vsapi: &VSAPI, map: *const VSMap, key: &str) -> bool {
+fn has_map_key(runtime: &VsRuntime, map: *const VSMap, key: &str) -> bool {
+    if map.is_null() {
+        return false;
+    }
     CString::new(key)
-        .map(|ckey| unsafe { (vsapi.mapNumElements)(map, ckey.as_ptr()) > 0 })
+        .map(|ckey| unsafe { (vsapi_fn!(runtime, mapNumElements))(map, ckey.as_ptr()) > 0 })
         .unwrap_or(false)
 }
 
-fn extract_color_props(vsapi: &VSAPI, map: *const VSMap) -> FrameColorProps {
+fn extract_color_props(runtime: &VsRuntime, map: *const VSMap) -> FrameColorProps {
     if map.is_null() {
         return FrameColorProps::default();
     }
     // VS API 4.2+ `_Range`: 0=Limited, 1=Full; legacy `_ColorRange` used inverted values.
-    let normalized_range = read_map_int(vsapi, map, "_Range")
+    let normalized_range = read_map_int(runtime, map, "_Range")
         .map(|v| v as i32)
-        .or_else(|| read_map_int(vsapi, map, "_ColorRange").map(|v| if v == 0 { 1 } else { 0 }));
+        .or_else(|| read_map_int(runtime, map, "_ColorRange").map(|v| if v == 0 { 1 } else { 0 }));
     FrameColorProps {
-        matrix: read_map_int(vsapi, map, "_Matrix").map(|v| v as i32),
+        matrix: read_map_int(runtime, map, "_Matrix").map(|v| v as i32),
         color_range: normalized_range,
-        transfer: read_map_int(vsapi, map, "_Transfer").map(|v| v as i32),
-        primaries: read_map_int(vsapi, map, "_Primaries").map(|v| v as i32),
-        chroma_location: read_map_int(vsapi, map, "_ChromaLocation").map(|v| v as i32),
-        field_based: read_map_int(vsapi, map, "_FieldBased").map(|v| v as i32),
-        sar_num: read_map_int(vsapi, map, "_SARNum"),
-        sar_den: read_map_int(vsapi, map, "_SARDen"),
-        pict_type: read_map_string(vsapi, map, "_PictType"),
-        max_cll: read_map_float(vsapi, map, "ContentLightLevelMax")
-            .or_else(|| read_map_int(vsapi, map, "ContentLightLevelMax").map(|v| v as f64))
+        transfer: read_map_int(runtime, map, "_Transfer").map(|v| v as i32),
+        primaries: read_map_int(runtime, map, "_Primaries").map(|v| v as i32),
+        chroma_location: read_map_int(runtime, map, "_ChromaLocation").map(|v| v as i32),
+        field_based: read_map_int(runtime, map, "_FieldBased").map(|v| v as i32),
+        sar_num: read_map_int(runtime, map, "_SARNum"),
+        sar_den: read_map_int(runtime, map, "_SARDen"),
+        pict_type: read_map_string(runtime, map, "_PictType"),
+        max_cll: read_map_float(runtime, map, "ContentLightLevelMax")
+            .or_else(|| read_map_int(runtime, map, "ContentLightLevelMax").map(|v| v as f64))
             .map(|v| v as f32),
-        max_fall: read_map_float(vsapi, map, "ContentLightLevelAverage")
-            .or_else(|| read_map_int(vsapi, map, "ContentLightLevelAverage").map(|v| v as f64))
+        max_fall: read_map_float(runtime, map, "ContentLightLevelAverage")
+            .or_else(|| read_map_int(runtime, map, "ContentLightLevelAverage").map(|v| v as f64))
             .map(|v| v as f32),
-        mastering_max_luminance: read_map_float(vsapi, map, "MasteringDisplayMaxLuminance")
+        mastering_max_luminance: read_map_float(runtime, map, "MasteringDisplayMaxLuminance")
             .map(|v| v as f32),
-        mastering_min_luminance: read_map_float(vsapi, map, "MasteringDisplayMinLuminance")
+        mastering_min_luminance: read_map_float(runtime, map, "MasteringDisplayMinLuminance")
             .map(|v| v as f32),
-        has_dolby_vision_rpu: has_map_key(vsapi, map, "_DolbyVisionRPU")
-            || has_map_key(vsapi, map, "DolbyVisionRPU"),
+        has_dolby_vision_rpu: has_map_key(runtime, map, "_DolbyVisionRPU")
+            || has_map_key(runtime, map, "DolbyVisionRPU"),
     }
 }
 
-fn extract_all_props(vsapi: &VSAPI, map: *const VSMap) -> Vec<FramePropertyEntry> {
+fn extract_all_props(runtime: &VsRuntime, map: *const VSMap) -> Vec<FramePropertyEntry> {
     if map.is_null() {
         return Vec::new();
     }
-    let count = unsafe { (vsapi.mapNumKeys)(map) };
+    let count = unsafe { (vsapi_fn!(runtime, mapNumKeys))(map) };
     let mut entries = Vec::with_capacity(count.max(0) as usize);
     for i in 0..count {
-        let key_ptr = unsafe { (vsapi.mapGetKey)(map, i) };
+        let key_ptr = unsafe { (vsapi_fn!(runtime, mapGetKey))(map, i) };
         if key_ptr.is_null() {
             continue;
         }
         let key = unsafe { CStr::from_ptr(key_ptr) }.to_string_lossy().into_owned();
-        let ty = unsafe { (vsapi.mapGetType)(map, key_ptr) };
+        let ty = unsafe { (vsapi_fn!(runtime, mapGetType))(map, key_ptr) };
+        let num_elems = unsafe { (vsapi_fn!(runtime, mapNumElements))(map, key_ptr) }.max(0);
         let value = match ty {
             PT_INT => {
-                let mut err = 0;
-                unsafe { (vsapi.mapGetInt)(map, key_ptr, 0, &mut err) }.to_string()
+                if num_elems <= 1 {
+                    let mut err = 0;
+                    unsafe { (vsapi_fn!(runtime, mapGetInt))(map, key_ptr, 0, &mut err) }.to_string()
+                } else {
+                    let take = num_elems.min(16);
+                    let mut vals = Vec::with_capacity(take as usize);
+                    for j in 0..take {
+                        let mut err = 0;
+                        vals.push(unsafe { (vsapi_fn!(runtime, mapGetInt))(map, key_ptr, j, &mut err) }.to_string());
+                    }
+                    if num_elems > take {
+                        format!("[{}, ... ({num_elems})]", vals.join(", "))
+                    } else {
+                        format!("[{}]", vals.join(", "))
+                    }
+                }
             }
             PT_FLOAT => {
-                let mut err = 0;
-                format!("{:.6}", unsafe { (vsapi.mapGetFloat)(map, key_ptr, 0, &mut err) })
+                if num_elems <= 1 {
+                    let mut err = 0;
+                    format!("{:.6}", unsafe { (vsapi_fn!(runtime, mapGetFloat))(map, key_ptr, 0, &mut err) })
+                } else {
+                    let take = num_elems.min(16);
+                    let mut vals = Vec::with_capacity(take as usize);
+                    for j in 0..take {
+                        let mut err = 0;
+                        vals.push(format!("{:.6}", unsafe { (vsapi_fn!(runtime, mapGetFloat))(map, key_ptr, j, &mut err) }));
+                    }
+                    if num_elems > take {
+                        format!("[{}, ... ({num_elems})]", vals.join(", "))
+                    } else {
+                        format!("[{}]", vals.join(", "))
+                    }
+                }
             }
             PT_DATA => {
                 let mut err = 0;
-                let size = unsafe { (vsapi.mapGetDataSize)(map, key_ptr, 0, &mut err) };
-                if size > 256 {
+                let size = unsafe { (vsapi_fn!(runtime, mapGetDataSize))(map, key_ptr, 0, &mut err) };
+                let hint = unsafe { (vsapi_fn!(runtime, mapGetDataTypeHint))(map, key_ptr, 0, &mut err) };
+                if hint == 1 || size > 256 {
                     format!("<binary {size} bytes>")
                 } else {
-                    read_map_string(vsapi, map, &key).unwrap_or_else(|| "<data>".to_string())
+                    read_map_string(runtime, map, &key).unwrap_or_else(|| "<data>".to_string())
                 }
             }
             _ => "<object>".to_string(),
@@ -1193,6 +1263,35 @@ fn discover_vsscript_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
         && !env_path.trim().is_empty()
     {
         list.push(PathBuf::from(env_path));
+    }
+    if let Ok(py_exe) = std::env::var("VSSCOPE_PYTHON")
+        && !py_exe.trim().is_empty()
+        && let Some(py_dir) = Path::new(&py_exe).parent()
+    {
+        #[cfg(windows)]
+        {
+            list.push(
+                py_dir
+                    .join("Lib")
+                    .join("site-packages")
+                    .join("vapoursynth")
+                    .join("vsscript.dll"),
+            );
+            if let Some(venv_root) = py_dir.parent() {
+                list.push(
+                    venv_root
+                        .join("Lib")
+                        .join("site-packages")
+                        .join("vapoursynth")
+                        .join("vsscript.dll"),
+                );
+            }
+        }
+        #[cfg(not(windows))]
+        if let Some(prefix) = py_dir.parent() {
+            list.push(prefix.join("lib").join("libvapoursynth-script.so.0"));
+            list.push(prefix.join("lib").join("libvapoursynth-script.so"));
+        }
     }
 
     #[cfg(windows)]
@@ -1231,6 +1330,10 @@ fn discover_vsscript_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
     {
         list.push(PathBuf::from("libvapoursynth-script.so.0"));
         list.push(PathBuf::from("libvapoursynth-script.so"));
+        list.push(PathBuf::from("/usr/lib/x86_64-linux-gnu/libvapoursynth-script.so.0"));
+        list.push(PathBuf::from("/usr/lib/x86_64-linux-gnu/libvapoursynth-script.so"));
+        list.push(PathBuf::from("/usr/lib64/libvapoursynth-script.so.0"));
+        list.push(PathBuf::from("/usr/lib64/libvapoursynth-script.so"));
         list.push(PathBuf::from("/usr/lib/libvapoursynth-script.so"));
         list.push(PathBuf::from("/usr/local/lib/libvapoursynth-script.so"));
     }

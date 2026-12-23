@@ -52,11 +52,12 @@
 
         <CheckBox x:Name="RequireSamePictCheck" IsChecked="True" />
         <CheckBox x:Name="SkipCombedCheck" />
+        <TextBlock x:Name="ValidationText" FontSize="11.5" Foreground="{DynamicResource AppWarningBrush}" IsVisible="False" TextWrapping="Wrap" />
       </StackPanel>
 
       <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-        <Button x:Name="CancelBtn" Grid.Column="1" Width="80" Click="OnCancelClicked" />
-        <Button x:Name="ConfirmBtn" Grid.Column="2" Classes="accent" Width="96" Click="OnConfirmClicked" />
+        <Button x:Name="CancelBtn" Grid.Column="1" Width="80" IsCancel="True" Click="OnCancelClicked" />
+        <Button x:Name="ConfirmBtn" Grid.Column="2" Classes="accent" Width="96" IsDefault="True" Click="OnConfirmClicked" />
       </Grid>
     </Grid>
   </Border>

@@ -56,11 +56,6 @@ public static partial class SmartScriptEditor
     private const string AbCompareMarker = "# [VSScope A/B Compare]";
     private const string AbCompareSavedPrefix = "# [VSScope A/B Saved] ";
 
-    private static readonly HashSet<string> NonClipNames = new(StringComparer.Ordinal)
-    {
-        "core", "vs", "vapoursynth", "os", "sys", "math", "Path", "path"
-    };
-
     private static readonly HashSet<string> PythonKeywords = new(StringComparer.Ordinal)
     {
         "False", "None", "True", "and", "as", "assert", "async", "await",
@@ -99,9 +94,6 @@ public static partial class SmartScriptEditor
 
     [GeneratedRegex(@"\bindex\s*=\s*(?<idx>\d+)\b")]
     private static partial Regex ExplicitIndexRegex();
-
-    [GeneratedRegex(@"^[ \t]*(?:async[ \t]+)?(?:def|class)[ \t]+")]
-    private static partial Regex DefOrClassRegex();
 
     [GeneratedRegex(@"[A-Za-z_][A-Za-z0-9_]*")]
     private static partial Regex IdentifierRegex();
@@ -203,7 +195,7 @@ public static partial class SmartScriptEditor
             if (!m.Success) continue;
 
             var endIdx = FindStatementEndLineIndex(lines, i);
-            var existingStmt = string.Join(" ", lines.Skip(i).Take(endIdx - i + 1));
+            var existingStmt = string.Join(" ", lines.Skip(i).Take(endIdx - i + 1).Select(StripInlineCommentPreserveStrings));
             var inputClip = m.Groups["recv"].Success ? m.Groups["recv"].Value : ExtractFirstClipArg(existingStmt, varName);
             lines[i] = m.Groups["indent"].Value + BuildStmt(varName, inputClip);
             if (endIdx > i) lines.RemoveRange(i + 1, endIdx - i);
@@ -470,6 +462,13 @@ public static partial class SmartScriptEditor
                 var trimmedStart = lines[i].TrimStart();
                 var indent = lines[i][..(lines[i].Length - trimmedStart.Length)];
                 lines[i] = indent + AbCompareSavedPrefix + trimmedStart;
+                if (indent.Length > 0)
+                {
+                    lines.Insert(i + 1, $"{indent}pass  {AbCompareMarker}");
+                    if (i < startIdx) startIdx++;
+                    if (i <= stmtEndIdx) stmtEndIdx++;
+                    i++;
+                }
             }
         }
 
@@ -599,14 +598,14 @@ public static partial class SmartScriptEditor
             }
             if (!inPreviewIf)
             {
-                var mm = MethodSetOutputRegex().Match(raw);
+                var mm = MethodSetOutputRegex().Match(combined);
                 if (mm.Success)
                 {
                     outputs.Add(ParseSetOutputIndex(mm.Groups["args"].Value, 0));
                 }
                 else
                 {
-                    var hm = HelperSetOutputRegex().Match(raw);
+                    var hm = HelperSetOutputRegex().Match(combined);
                     if (hm.Success && TryExtractHelperSetOutputVar(hm.Groups["args"].Value, outputs.Count, out _, out var hIdx))
                     {
                         outputs.Add(hIdx);
@@ -633,7 +632,7 @@ public static partial class SmartScriptEditor
     public static string AutoFixForEncode(string script)
     {
         var current = script ?? string.Empty;
-        if (IsSmartSamplingEnabled(current))
+        for (var guard = 0; guard < 16 && IsSmartSamplingEnabled(current); guard++)
         {
             current = ToggleSmartSampling(current).UpdatedScript;
         }
@@ -641,7 +640,7 @@ public static partial class SmartScriptEditor
         {
             current = ToggleBeforeAfterCompare(current, 1).UpdatedScript;
         }
-        if (IsFrameInfoEnabled(current))
+        for (var guard = 0; guard < 16 && IsFrameInfoEnabled(current); guard++)
         {
             current = ToggleFrameInfo(current).UpdatedScript;
         }
@@ -904,13 +903,67 @@ public static partial class SmartScriptEditor
     {
         var open = statement.IndexOf('(');
         if (open < 0) return fallbackVar;
-        var rest = statement[(open + 1)..];
-        var comma = FindTopLevelComma(rest);
-        var first = (comma >= 0 ? rest[..comma] : rest.TrimEnd(')', ' ')).Trim();
-        var clipKw = Regex.Match(first, @"^clip\s*=\s*(?<v>.+)$");
-        if (clipKw.Success) return clipKw.Groups["v"].Value.Trim();
-        if (!string.IsNullOrEmpty(first) && !first.Contains('=', StringComparison.Ordinal)) return first;
+        var close = statement.LastIndexOf(')');
+        var inside = close > open ? statement[(open + 1)..close] : statement[(open + 1)..];
+        var args = SplitTopLevelArgs(inside);
+        foreach (var rawArg in args)
+        {
+            var arg = rawArg.Trim();
+            var clipKw = Regex.Match(arg, @"^clip\s*=\s*(?<v>.+)$");
+            if (clipKw.Success) return clipKw.Groups["v"].Value.Trim();
+        }
+        if (args.Count > 0)
+        {
+            var first = args[0].Trim();
+            if (!string.IsNullOrEmpty(first) && !first.Contains('=', StringComparison.Ordinal)) return first;
+        }
         return fallbackVar;
+    }
+
+    private static List<string> SplitTopLevelArgs(string s)
+    {
+        var list = new List<string>();
+        var depth = 0;
+        char? quote = null;
+        var start = 0;
+        for (var i = 0; i < s.Length; i++)
+        {
+            var ch = s[i];
+            if (quote.HasValue)
+            {
+                if (ch == '\\') { i++; continue; }
+                if (ch == quote.Value) quote = null;
+                continue;
+            }
+            if (ch is '"' or '\'') quote = ch;
+            else if (ch is '(' or '[' or '{') depth++;
+            else if (ch is ')' or ']' or '}' && depth > 0) depth--;
+            else if (ch == ',' && depth == 0)
+            {
+                list.Add(s[start..i]);
+                start = i + 1;
+            }
+        }
+        list.Add(s[start..]);
+        return list;
+    }
+
+    private static string StripInlineCommentPreserveStrings(string line)
+    {
+        char? quote = null;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var ch = line[i];
+            if (quote.HasValue)
+            {
+                if (ch == '\\') { i++; continue; }
+                if (ch == quote.Value) quote = null;
+                continue;
+            }
+            if (ch is '"' or '\'') quote = ch;
+            else if (ch == '#') return line[..i].TrimEnd();
+        }
+        return line;
     }
 
     private static HashSet<string> CollectBoundIdentifiers(List<string> lines, string? extra = null)
@@ -950,7 +1003,15 @@ public static partial class SmartScriptEditor
                 i = last;
             }
         }
-        return last + 1;
+        if (last >= 0) return last + 1;
+
+        // Preserve leading shebang / PEP 263 coding comments when inserting the first import.
+        var insertAt = 0;
+        while (insertAt < lines.Count && insertAt < 2 && lines[insertAt].TrimStart().StartsWith('#'))
+        {
+            insertAt++;
+        }
+        return insertAt;
     }
 
     private static int FindStatementEndLineIndex(List<string> lines, int startIdx)
@@ -976,7 +1037,7 @@ public static partial class SmartScriptEditor
             }
             if (depth <= 0 && !line.TrimEnd().EndsWith('\\')) return i;
         }
-        return startIdx;
+        return lines.Count > 0 ? lines.Count - 1 : startIdx;
     }
 
     private static int FindTopLevelComma(string s)

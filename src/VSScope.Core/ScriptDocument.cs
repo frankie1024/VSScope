@@ -26,10 +26,14 @@ public sealed class ScriptDocument
 
     public void MarkSaved(string? path = null)
     {
-        if (path is not null)
+        if (!string.IsNullOrWhiteSpace(path))
         {
             FilePath = path;
-            Title = Path.GetFileName(path);
+            var name = Path.GetFileName(path);
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                Title = name;
+            }
         }
         SavedContent = Content;
     }

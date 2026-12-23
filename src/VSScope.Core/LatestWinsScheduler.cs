@@ -9,6 +9,7 @@ public sealed class LatestWinsScheduler<T> : IDisposable
     private T? _pending;
     private bool _hasPending;
     private bool _running;
+    private bool _disposed;
 
     public LatestWinsScheduler(Func<T, CancellationToken, Task> handler, Action<Exception>? onError = null)
     {
@@ -21,7 +22,7 @@ public sealed class LatestWinsScheduler<T> : IDisposable
         bool startPump;
         lock (_lock)
         {
-            if (_cts.IsCancellationRequested) return;
+            if (_disposed) return;
             _pending = item;
             _hasPending = true;
             startPump = !_running;
@@ -45,33 +46,44 @@ public sealed class LatestWinsScheduler<T> : IDisposable
 
     private async Task PumpAsync()
     {
-        while (true)
+        try
         {
-            T next;
-            lock (_lock)
+            while (true)
             {
-                if (!_hasPending || _cts.IsCancellationRequested)
+                T next;
+                CancellationToken token;
+                lock (_lock)
                 {
-                    _running = false;
+                    if (!_hasPending || _disposed)
+                    {
+                        _running = false;
+                        return;
+                    }
+                    next = _pending!;
+                    _pending = default;
+                    _hasPending = false;
+                    token = _cts.Token;
+                }
+
+                try
+                {
+                    await _handler(next, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
                     return;
                 }
-                next = _pending!;
-                _pending = default;
-                _hasPending = false;
+                catch (Exception ex)
+                {
+                    try { _onError?.Invoke(ex); } catch { }
+                }
             }
-
-            try
+        }
+        finally
+        {
+            lock (_lock)
             {
-                await _handler(next, _cts.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (_cts.IsCancellationRequested)
-            {
-                lock (_lock) { _running = false; }
-                return;
-            }
-            catch (Exception ex)
-            {
-                _onError?.Invoke(ex);
+                _running = false;
             }
         }
     }
@@ -80,10 +92,12 @@ public sealed class LatestWinsScheduler<T> : IDisposable
     {
         lock (_lock)
         {
+            if (_disposed) return;
+            _disposed = true;
             _hasPending = false;
             _pending = default;
+            _cts.Cancel();
         }
-        _cts.Cancel();
         _cts.Dispose();
     }
 }

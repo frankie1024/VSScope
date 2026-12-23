@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 #![allow(dead_code)]
 
-use std::os::fd::RawFd;
+use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 
 use ash::vk;
 
@@ -123,6 +123,7 @@ impl LinuxDmaBufAllocator {
             match device.create_image_view(&view_info, None) {
                 Ok(v) => v,
                 Err(e) => {
+                    drop(OwnedFd::from_raw_fd(dma_buf_fd));
                     device.free_memory(memory, None);
                     device.destroy_image(image, None);
                     return Err(GpuError::Vk(e));
@@ -146,6 +147,10 @@ impl LinuxDmaBufAllocator {
 impl LinuxDmaBufSurface {
     pub unsafe fn destroy(&mut self, device: &ash::Device) {
         unsafe {
+            if self.dma_buf_fd >= 0 {
+                drop(OwnedFd::from_raw_fd(self.dma_buf_fd));
+                self.dma_buf_fd = -1;
+            }
             device.destroy_image_view(self.view, None);
             device.destroy_image(self.image, None);
             device.free_memory(self.memory, None);

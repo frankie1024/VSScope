@@ -112,6 +112,7 @@ public sealed class WorkbenchCoreTests
     }
 
     [Fact]
+    [Trait("Category", "Integration")]
     public async Task Worker_MultiOutputSwitch_And_NodePreviewScript()
     {
         var exe = OperatingSystem.IsWindows() ? "vsscope-worker.exe" : "vsscope-worker";
@@ -119,8 +120,10 @@ public sealed class WorkbenchCoreTests
         string? workerPath = null;
         while (dir is not null)
         {
-            var candidate = Path.Combine(dir.FullName, "target", "release", exe);
-            if (File.Exists(candidate)) { workerPath = candidate; break; }
+            var release = Path.Combine(dir.FullName, "target", "release", exe);
+            if (File.Exists(release)) { workerPath = release; break; }
+            var debug = Path.Combine(dir.FullName, "target", "debug", exe);
+            if (File.Exists(debug)) { workerPath = debug; break; }
             dir = dir.Parent;
         }
         Assert.NotNull(workerPath);
@@ -470,8 +473,9 @@ public sealed class WorkbenchCoreTests
         Assert.False(SmartScriptEditor.IsFrameInfoEnabled(fixedScript));
         Assert.DoesNotContain("vsview", fixedScript);
         Assert.Contains(".set_output(0)", fixedScript);
-        // Ensure disabled managed FrameInfo block stays syntactically valid Python (no empty `if` suite)
-        Assert.Contains("if frameinfo_enabled:\r\n    pass", fixedScript.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        // Ensure disabled managed FrameInfo block stays syntactically valid Python and preserves clip binding (never `= core`)
+        Assert.DoesNotContain("frameinfo = core", fixedScript);
+        Assert.Contains("if frameinfo_enabled:\r\n    frameinfo = flt", fixedScript.Replace("\r\n", "\n").Replace("\n", "\r\n"));
 
         var nodes = ScriptPipeline.ExtractNodes(baseScript);
         var cmp = SmartScriptEditor.BuildNodeCompareScript(baseScript, nodes[1]);
@@ -643,8 +647,11 @@ public sealed class WorkbenchCoreTests
         Assert.Contains("core.fb.FillBorders(repaired, left=2, right=0, top=1, bottom=0, mode=\"fixborders\")", withFb.UpdatedScript);
         Assert.Contains("repaired.set_output()", withFb.UpdatedScript);
 
-        var withoutFb = RepairScriptBuilder.ApplyRepair(script, 0, report, useFillBorders: false);
-        Assert.Contains("core.std.CropRel(repaired, left=2, right=0, top=1, bottom=0)", withoutFb.UpdatedScript);
+        var withoutFb420 = RepairScriptBuilder.ApplyRepair(script, 0, report, useFillBorders: false, subsamplingW: 1, subsamplingH: 1);
+        Assert.Contains("core.std.CropRel(src, left=2, right=0, top=10, bottom=8)", withoutFb420.UpdatedScript);
+
+        var withoutFb444 = RepairScriptBuilder.ApplyRepair(script, 0, report, useFillBorders: false, subsamplingW: 0, subsamplingH: 0);
+        Assert.Contains("core.std.CropRel(src, left=2, right=0, top=9, bottom=8)", withoutFb444.UpdatedScript);
 
         FramePropertyEntry[] propsA = [new("_Matrix", "1"), new("_PictType", "I"), new("_Range", "0")];
         FramePropertyEntry[] propsB = [new("_Matrix", "1"), new("_PictType", "B"), new("_Transfer", "1")];
@@ -721,5 +728,110 @@ public sealed class WorkbenchCoreTests
         {
             if (File.Exists(tmpStore)) File.Delete(tmpStore);
         }
+    }
+
+    [Fact]
+    public async Task RegressionFixes_CoreHelpers_EdgeCases()
+    {
+        // 1. ScriptCleanupHelper: trailing comments, multi-line set_output, positional index, vspreview.api, try/elif, string literal index=1
+        const string trickyScript = """
+            import vapoursynth as vs
+            from vspreview.api import is_preview, set_output
+            core = vs.core
+            src = core.std.BlankClip()
+            try:
+                set_output(src, "debug", 1) # preview only
+            except Exception:
+                pass
+            if is_preview():
+                set_output(src, "dbg", index=2)
+            elif True:
+                set_output(
+                    src,
+                    "title index=1"
+                ) # main output
+            """;
+        var cleaned = ScriptCleanupHelper.CleanForEncode(trickyScript);
+        Assert.DoesNotContain("vspreview", cleaned);
+        Assert.DoesNotContain("is_preview", cleaned);
+        Assert.Contains("try:\n    pass", cleaned.Replace("\r\n", "\n"));
+        Assert.Contains("if True:", cleaned);
+        Assert.Contains("src.set_output(0)", cleaned);
+        Assert.DoesNotContain("set_output(src", cleaned);
+
+        // 2. ScriptPipeline: quotes & backslashes in BuildDraftForMediaFile + de-DE culture independence
+        var draft = ScriptPipeline.BuildDraftForMediaFile(@"\\server\share\my ""clip""\ep01.mkv");
+        Assert.DoesNotContain(@"r""\\\\server", draft);
+        Assert.Contains(@"\\""clip\\""".Replace(@"\\", @"\"), draft);
+        Assert.Contains("ep01.mkv", draft);
+
+        var origCulture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+            var nodes = ScriptPipeline.ExtractNodes("clip = core.std.BlankClip()\nx = 1.5 # float\ny = clip.std.BoxBlur()\n");
+            Assert.Equal(2, nodes.Count);
+            Assert.Equal("clip", nodes[0].Name);
+            Assert.Equal("y", nodes[1].Name);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = origCulture;
+        }
+
+        // 3. CliParser: --, --frame=N, malformed subcommands do not fall through to compare
+        var eqFrame = CliParser.Parse(["open", "movie.vpy", "--frame=42", "--theme=dark"]);
+        Assert.Equal("open", eqFrame.Action);
+        Assert.Equal(42u, eqFrame.Frame);
+        Assert.Equal("dark", eqFrame.Theme);
+
+        var badGoto = CliParser.Parse(["goto", "notanumber"]);
+        Assert.Equal("focus", badGoto.Action);
+
+        var dashFile = CliParser.Parse(["--", "-weird.vpy"]);
+        Assert.Equal("open", dashFile.Action);
+        Assert.EndsWith("-weird.vpy", dashFile.Path);
+
+        // 4. FramePropsHelper: duplicate keys & empty propsA in diff mode
+        FramePropertyEntry[] dupB = [new("_Matrix", "1"), new("_Matrix", "9"), new("_Range", "0")];
+        var diffWithEmptyA = FramePropsHelper.BuildDisplayLines(dupB, [], onlyDiffs: true, searchQuery: null);
+        Assert.Equal(2, diffWithEmptyA.Count);
+        Assert.Contains(diffWithEmptyA, l => l.Contains("_Matrix") && l.Contains("9"));
+
+        // 5. OfflineHtmlExporter: URL escaping for #/%/spaces and empty group guard
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"vsscope_html_reg_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var htmlPath = Path.Combine(tmpDir, "index.html");
+            ComparisonHtmlGroup[] groups =
+            [
+                new("Empty", 0, []),
+                new("#1", 1, [new ComparisonHtmlImage("A", Path.Combine(tmpDir, "a.png"), "images/frame #1 100%.png")])
+            ];
+            await OfflineHtmlExporter.WriteAsync(htmlPath, "RegTest", groups, embedImages: false);
+            var html = await File.ReadAllTextAsync(htmlPath);
+            Assert.Contains("images/frame%20%231%20100%25.png", html);
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+
+        // 6. SharedFrameBuffer.CopyToStrided & LatestWinsScheduler idempotent Dispose
+        using var shm = new SharedFrameBuffer();
+        shm.EnsureCapacity(16);
+        var dest = new byte[24]; // 2 rows * 12 bytes stride, copying width=2 (8 bytes) per row
+        unsafe
+        {
+            fixed (byte* ptr = dest)
+            {
+                shm.CopyToStrided((IntPtr)ptr, width: 2, height: 2, destRowBytes: 12);
+            }
+        }
+
+        var sched = new LatestWinsScheduler<int>((_, _) => Task.CompletedTask);
+        sched.Dispose();
+        sched.Dispose(); // Must be idempotent
     }
 }

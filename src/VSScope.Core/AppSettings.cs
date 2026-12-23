@@ -84,14 +84,35 @@ internal sealed partial class SettingsJsonContext : JsonSerializerContext;
 
 public static class AppSettingsStore
 {
-    public static string GetDefaultPath()
+    private static readonly Lock SaveSync = new();
+
+    internal static string GetConfigDirectory()
     {
         var baseDir = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         if (string.IsNullOrWhiteSpace(baseDir))
         {
             baseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
         }
-        return Path.Combine(baseDir, "VSScope", "settings.json");
+        return Path.Combine(baseDir, "VSScope");
+    }
+
+    public static string GetDefaultPath() => Path.Combine(GetConfigDirectory(), "settings.json");
+
+    internal static void WriteAllTextAtomic(string targetPath, string contents)
+    {
+        var dir = Path.GetDirectoryName(targetPath);
+        if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+        var tmp = $"{targetPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tmp, contents);
+            File.Move(tmp, targetPath, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(tmp); } catch { }
+            throw;
+        }
     }
 
     public static AppSettings Load(string? path = null)
@@ -112,33 +133,38 @@ public static class AppSettingsStore
     public static void Save(AppSettings settings, string? path = null)
     {
         var file = path ?? GetDefaultPath();
-        var dir = Path.GetDirectoryName(file);
-        if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
         var json = JsonSerializer.Serialize(Normalize(settings), SettingsJsonContext.Default.AppSettings);
-        File.WriteAllText(file, json);
+        lock (SaveSync)
+        {
+            WriteAllTextAtomic(file, json);
+        }
     }
+
+    private static StringComparer PathComparer =>
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     public static AppSettings Normalize(AppSettings s) => s with
     {
         Theme = s.Theme is "dark" or "light" or "system" ? s.Theme : "system",
         Language = s.Language is "zh" or "en" or "system" ? s.Language : "system",
-        EditorFontSize = Math.Clamp(s.EditorFontSize, 10.0, 24.0),
+        EditorFontSize = double.IsFinite(s.EditorFontSize) ? Math.Clamp(s.EditorFontSize, 10.0, 24.0) : 13.0,
         ChromaKernel = s.ChromaKernel is "point" or "bilinear" or "bicubic" or "spline36" ? s.ChromaKernel : "bicubic",
         DitherMode = s.DitherMode is "ordered" or "none" ? s.DitherMode : "ordered",
-        DefaultTargetPeakNits = Math.Clamp(s.DefaultTargetPeakNits, 50.0f, 1000.0f),
+        DefaultTargetPeakNits = float.IsFinite(s.DefaultTargetPeakNits) ? Math.Clamp(s.DefaultTargetPeakNits, 50.0f, 1000.0f) : 203.0f,
         CacheBudgetMb = Math.Clamp(s.CacheBudgetMb, 128, 8192),
         FePipeName = string.IsNullOrWhiteSpace(s.FePipeName) ? FeBridgeClient.DefaultPipeName : s.FePipeName.Trim(),
         ComparisonNameTemplate = string.IsNullOrWhiteSpace(s.ComparisonNameTemplate) ? ComparisonNamingRule.DefaultTemplate : s.ComparisonNameTemplate.Trim(),
-        RecentFiles = (s.RecentFiles ?? []).Where(static p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).Take(10).ToArray()
+        RecentFiles = (s.RecentFiles ?? []).Where(static p => !string.IsNullOrWhiteSpace(p)).Distinct(PathComparer).Take(10).ToArray()
     };
 
     public static AppSettings AddRecentFile(AppSettings s, string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return s;
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var updated = new List<string>(10) { path };
         foreach (var existing in s.RecentFiles ?? [])
         {
-            if (!string.Equals(existing, path, StringComparison.OrdinalIgnoreCase) && updated.Count < 10)
+            if (!string.Equals(existing, path, cmp) && updated.Count < 10)
             {
                 updated.Add(existing);
             }

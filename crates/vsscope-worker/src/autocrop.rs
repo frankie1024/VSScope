@@ -14,7 +14,7 @@ pub fn detect_auto_crop(
         .find(|o| o.index == output_index)
         .ok_or(VsError::OutputNotFound(output_index))?;
 
-    if out.num_frames == 0 || out.width < 16 || out.height < 16 {
+    if out.num_frames == 0 {
         return Ok((CropRect::default(), 0));
     }
 
@@ -22,10 +22,12 @@ pub fn detect_auto_crop(
     let margin = (out.num_frames / 20).min(out.num_frames.saturating_sub(1) / 2);
     let span = out.num_frames.saturating_sub(1).saturating_sub(margin * 2);
 
-    let mut min_left = out.width;
-    let mut min_right = out.width;
-    let mut min_top = out.height;
-    let mut min_bottom = out.height;
+    let mut min_left = u32::MAX;
+    let mut min_right = u32::MAX;
+    let mut min_top = u32::MAX;
+    let mut min_bottom = u32::MAX;
+    let mut min_frame_w = u32::MAX;
+    let mut min_frame_h = u32::MAX;
     let mut sampled = 0u32;
 
     for i in 0..count {
@@ -35,6 +37,13 @@ pub fn detect_auto_crop(
             margin + ((span as u64 * i as u64) / (count as u64 - 1)) as u32
         };
         let frame = session.get_frame(output_index, frame_num)?;
+        let fw = frame.width(0);
+        let fh = frame.height(0);
+        if fw < 16 || fh < 16 {
+            continue;
+        }
+        min_frame_w = min_frame_w.min(fw);
+        min_frame_h = min_frame_h.min(fh);
         let c = detect_frame_black_borders(&frame);
         min_left = min_left.min(c.left);
         min_right = min_right.min(c.right);
@@ -47,7 +56,10 @@ pub fn detect_auto_crop(
         }
     }
 
-    if sampled == 0 || min_left + min_right >= out.width || min_top + min_bottom >= out.height {
+    if sampled == 0
+        || min_left.saturating_add(min_right) >= min_frame_w
+        || min_top.saturating_add(min_bottom) >= min_frame_h
+    {
         return Ok((CropRect::default(), sampled));
     }
 
@@ -95,7 +107,7 @@ fn detect_frame_black_borders(frame: &VsFrameRef) -> CropRect {
                 u16::from_le_bytes([bytes[off], bytes[off + 1]]) as f64
             }
             (ST_FLOAT, 2) if off + 2 <= bytes.len() => {
-                f16_to_f64(u16::from_le_bytes([bytes[off], bytes[off + 1]]))
+                vsscope_vs_sys::f16_to_f64(u16::from_le_bytes([bytes[off], bytes[off + 1]]))
             }
             (ST_FLOAT, 4) if off + 4 <= bytes.len() => {
                 f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]) as f64
@@ -171,16 +183,5 @@ fn detect_frame_black_borders(frame: &VsFrameRef) -> CropRect {
         right: right as u32,
         top: top as u32,
         bottom: bottom as u32,
-    }
-}
-
-fn f16_to_f64(bits: u16) -> f64 {
-    let sign = if (bits & 0x8000) != 0 { -1.0 } else { 1.0 };
-    let exp = ((bits >> 10) & 0x1F) as i32;
-    let frac = (bits & 0x03FF) as f64;
-    match exp {
-        0 => sign * frac * (2.0f64).powi(-24),
-        31 => if frac == 0.0 { sign * f64::INFINITY } else { f64::NAN },
-        _ => sign * (1.0 + frac / 1024.0) * (2.0f64).powi(exp - 15),
     }
 }

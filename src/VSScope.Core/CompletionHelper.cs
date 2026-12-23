@@ -21,10 +21,10 @@ public sealed record SignatureHelpInfo(
 
 public static partial class CompletionHelper
 {
-    [GeneratedRegex(@"(?:^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$")]
+    [GeneratedRegex(@"(?:^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*|\))\s*\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$")]
     private static partial Regex TwoDotRegex();
 
-    [GeneratedRegex(@"(?:^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$")]
+    [GeneratedRegex(@"(?:^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*|\))\s*\.([A-Za-z0-9_]*)$")]
     private static partial Regex OneDotRegex();
 
     public static CompletionQueryResult Query(
@@ -77,8 +77,8 @@ public static partial class CompletionHelper
             var prefix = m1.Groups[2].Value;
             var replaceStart = clamped - prefix.Length;
             var isCore = obj.Equals("core", StringComparison.Ordinal);
-            var isClipVar = !isCore && ScriptPipeline.ExtractNodes(scriptText)
-                .Any(n => n.Name.Equals(obj, StringComparison.Ordinal));
+            var isClipVar = !isCore && (obj == ")" || ScriptPipeline.ExtractNodes(scriptText)
+                .Any(n => n.Name.Equals(obj, StringComparison.Ordinal)));
 
             if (!isCore && !isClipVar)
             {
@@ -107,7 +107,7 @@ public static partial class CompletionHelper
         return new CompletionQueryResult(clamped, []);
     }
 
-    [GeneratedRegex(@"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*$")]
+    [GeneratedRegex(@"([A-Za-z_][A-Za-z0-9_]*|\))\s*\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*$")]
     private static partial Regex CallTargetRegex();
 
     [GeneratedRegex(@"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=")]
@@ -137,8 +137,8 @@ public static partial class CompletionHelper
         for (var i = clamped - 1; i >= scanStart; i--)
         {
             var ch = scriptText[i];
-            if (ch == '\'' && !inDouble && (i == 0 || scriptText[i - 1] != '\\')) { inSingle = !inSingle; continue; }
-            if (ch == '"' && !inSingle && (i == 0 || scriptText[i - 1] != '\\')) { inDouble = !inDouble; continue; }
+            if (ch == '\'' && !inDouble && !IsEscaped(scriptText, i)) { inSingle = !inSingle; continue; }
+            if (ch == '"' && !inSingle && !IsEscaped(scriptText, i)) { inDouble = !inDouble; continue; }
             if (inSingle || inDouble) continue;
 
             if (ch is ')' or ']' or '}')
@@ -203,5 +203,15 @@ public static partial class CompletionHelper
         else activeIdx = Math.Clamp(activeIdx, 0, rawParams.Length - 1);
 
         return new SignatureHelpInfo($"{plugin.Namespace}.{func.Name}", rawParams, activeIdx, func.ReturnType);
+    }
+
+    private static bool IsEscaped(string text, int index)
+    {
+        var backslashes = 0;
+        for (var i = index - 1; i >= 0 && text[i] == '\\'; i--)
+        {
+            backslashes++;
+        }
+        return (backslashes & 1) == 1;
     }
 }

@@ -37,8 +37,7 @@
 
           <!-- Compare Overlay: Slot A/B Badges + Draggable Wipe Handle -->
           <Grid x:Name="CompareOverlayLayer" IsVisible="False">
-            <Border x:Name="CompareBadgeA"
-                    HorizontalAlignment="Left"
+            <Border HorizontalAlignment="Left"
                     VerticalAlignment="Top"
                     Margin="10"
                     Padding="9,5"
@@ -53,8 +52,7 @@
                          Foreground="White" />
             </Border>
 
-            <Border x:Name="CompareBadgeB"
-                    HorizontalAlignment="Right"
+            <Border HorizontalAlignment="Right"
                     VerticalAlignment="Top"
                     Margin="10"
                     Padding="9,5"
@@ -79,6 +77,7 @@
                   PointerPressed="OnWipeHandlePressed"
                   PointerMoved="OnWipeHandleMoved"
                   PointerReleased="OnWipeHandleReleased"
+                  PointerCaptureLost="OnWipeHandleCaptureLost"
                   DoubleTapped="OnWipeCenterClicked">
               <Border Width="4" HorizontalAlignment="Center" Background="#88000000" IsHitTestVisible="False" />
               <Border Width="2" HorizontalAlignment="Center" Background="#F2FFFFFF" IsHitTestVisible="False" />
@@ -202,7 +201,7 @@
                          Foreground="White"
                          VerticalAlignment="Center" />
               <Button x:Name="FsFitBtn" Classes="subtle" Foreground="White" Content="Fit" Padding="8,2" FontSize="11.5" Click="OnFullscreenFitClicked" />
-              <Button x:Name="FsOneToOneBtn" Classes="subtle" Foreground="White" Content="1:1" Padding="8,2" FontSize="11.5" Click="OnFullscreenOneToOneClicked" />
+              <Button Classes="subtle" Foreground="White" Content="1:1" Padding="8,2" FontSize="11.5" Click="OnFullscreenOneToOneClicked" />
               <Button x:Name="FsExitBtn" Classes="subtle" Foreground="White" Content="Exit (F11 / Esc)" Padding="8,2" FontSize="11.5" Click="OnToggleFullscreenClicked" />
             </StackPanel>
           </Border>
@@ -265,7 +264,7 @@
             </Grid>
             <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="4">
               <Button x:Name="ScanWorstButton" Content="Scan Worst (A vs B)" HorizontalAlignment="Stretch" Click="OnScanWorstFramesClicked" ToolTip.Tip="Sample frames between Slot A and Slot B to locate lowest-PSNR frames" />
-              <Button Grid.Column="1" Classes="iconBtn" Width="28" Height="28" Click="OnClearWorstFramesClicked" ToolTip.Tip="Clear worst-frame scan list">
+              <Button x:Name="ClearWorstFramesBtn" Grid.Column="1" Classes="iconBtn" Width="28" Height="28" Click="OnClearWorstFramesClicked" ToolTip.Tip="Clear worst-frame scan list">
                 <ui:SymbolIcon Symbol="Clear" FontSize="12" />
               </Button>
             </Grid>
@@ -372,7 +371,7 @@
         <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,8,0" VerticalAlignment="Center">
           <TextBlock Text="B" FontWeight="SemiBold" Foreground="{DynamicResource CompareSlotBBrush}" VerticalAlignment="Center" />
           <ComboBox x:Name="CompareOutputBComboBox" Width="170" SelectionChanged="OnCompareOptionChanged" />
-          <TextBlock Text="ΔB" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" ToolTip.Tip="Frame offset for Slot B" />
+          <TextBlock x:Name="CompareDeltaBLabel" Text="ΔB" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" ToolTip.Tip="Frame offset for Slot B" />
           <NumericUpDown x:Name="CompareOffsetBBox" Width="80" Minimum="-10000" Maximum="10000" Value="0" Increment="1" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCompareOffsetChanged" />
           <Button x:Name="CompareAlignButton" Classes="subtle" Content="Align" Click="OnCompareAlignClicked" ToolTip.Tip="Auto-detect temporal ΔB and subpixel spatial shift" />
           <Button x:Name="CompareApplyShiftButton" Classes="accentSubtle" Content="Apply to Script" IsVisible="False" Click="OnCompareApplyShiftClicked" ToolTip.Tip="Write detected temporal ΔB and subpixel shift into Slot B in editor" />
@@ -479,7 +478,7 @@
               <ui:SymbolIcon Symbol="Zoom" FontSize="15" />
             </ToggleButton>
             <ToggleButton x:Name="PipetteToggleButton" Classes="iconBtn" Click="OnPipetteToggled" ToolTip.Tip="Native bit-exact pixel pipette">
-              <ui:SymbolIcon Symbol="Edit" FontSize="15" />
+              <PathIcon Width="14" Height="14" Data="M20.71,5.63 L18.37,3.29 C17.98,2.9 17.35,2.9 16.96,3.29 L13.84,6.41 L11.91,4.5 L10.5,5.91 L11.92,7.33 L3,16.25 V21 H7.75 L16.67,12.08 L18.09,13.5 L19.5,12.09 L17.58,10.17 L20.71,7.04 C21.1,6.65 21.1,6.02 20.71,5.63 Z M6.92,19 L5,17.08 L13.06,9.02 L14.98,10.94 L6.92,19 Z" />
             </ToggleButton>
             <ToggleButton x:Name="CropToggleButton" Classes="iconBtn" Click="OnCropToggled" ToolTip.Tip="Interactive crop &amp; Auto Detect">
               <ui:SymbolIcon Symbol="Cut" FontSize="15" />
@@ -533,19 +532,19 @@
         <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="6">
           <!-- Icon Transport Buttons -->
           <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
-            <Button Classes="iconBtn" Width="28" Height="28" Click="OnFirstFrameClicked" ToolTip.Tip="First frame (Home)">
+            <Button x:Name="FirstFrameBtn" Classes="iconBtn" Width="28" Height="28" Click="OnFirstFrameClicked" ToolTip.Tip="First frame (Home)">
               <ui:SymbolIcon Symbol="Previous" FontSize="13" />
             </Button>
-            <Button Classes="iconBtn" Width="28" Height="28" Click="OnStepBackClicked" ToolTip.Tip="Step back (Left)">
+            <Button x:Name="StepBackBtn" Classes="iconBtn" Width="28" Height="28" Click="OnStepBackClicked" ToolTip.Tip="Step back (Left)">
               <ui:SymbolIcon Symbol="Back" FontSize="13" />
             </Button>
             <Button x:Name="PlayPauseButton" Classes="iconBtn" Width="32" Height="28" Click="OnPlayPauseClicked" ToolTip.Tip="Play / Pause (Space)">
               <ui:SymbolIcon x:Name="PlayPauseIcon" Symbol="Play" FontSize="14" />
             </Button>
-            <Button Classes="iconBtn" Width="28" Height="28" Click="OnStepForwardClicked" ToolTip.Tip="Step forward (Right)">
+            <Button x:Name="StepForwardBtn" Classes="iconBtn" Width="28" Height="28" Click="OnStepForwardClicked" ToolTip.Tip="Step forward (Right)">
               <ui:SymbolIcon Symbol="Forward" FontSize="13" />
             </Button>
-            <Button Classes="iconBtn" Width="28" Height="28" Click="OnLastFrameClicked" ToolTip.Tip="Last frame (End)">
+            <Button x:Name="LastFrameBtn" Classes="iconBtn" Width="28" Height="28" Click="OnLastFrameClicked" ToolTip.Tip="Last frame (End)">
               <ui:SymbolIcon Symbol="Next" FontSize="13" />
             </Button>
             <DropDownButton x:Name="PlaybackSpeedDropDown"

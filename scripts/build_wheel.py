@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
@@ -35,7 +36,7 @@ def default_platform_info() -> tuple[str, str]:
     if sys_name == "windows":
         return "win-x64", "win_amd64"
     if sys_name == "linux":
-        return "linux-x64", "manylinux_2_28_x86_64"
+        return "linux-x64", "manylinux_2_35_x86_64"
     raise RuntimeError(f"Unsupported build OS: {sys_name} (VSScope targets Windows x64 and Linux x64 only)")
 
 
@@ -44,7 +45,7 @@ def run(cmd: list[str], cwd: Path = ROOT) -> None:
     subprocess.run(cmd, cwd=str(cwd), check=True)
 
 
-def build_binaries(rid: str, stage_bin: Path, self_contained: bool) -> None:
+def build_binaries(rid: str, stage_bin: Path, version: str, self_contained: bool) -> None:
     run(["cargo", "build", "--release", "-p", "vsscope-worker"])
     worker_name = "vsscope-worker.exe" if rid.startswith("win-") else "vsscope-worker"
     worker_src = ROOT / "target" / "release" / worker_name
@@ -62,12 +63,50 @@ def build_binaries(rid: str, stage_bin: Path, self_contained: bool) -> None:
         rid,
         "--self-contained",
         sc_flag,
+        f"-p:Version={version}",
         "-p:DebugType=none",
         "-p:DebugSymbols=false",
         "-o",
         str(stage_bin),
     ])
     shutil.copy2(worker_src, stage_bin / worker_name)
+
+
+def build_desktop_archive(version: str, rid: str, bin_dir: Path, archive_dir: Path) -> Path:
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    root_folder = f"VSScope-{version}-{rid}"
+    extra_files = [p for p in (ROOT / "LICENSE", ROOT / "README.md") if p.is_file()]
+
+    if rid.startswith("win-"):
+        out_path = archive_dir / f"{root_folder}.zip"
+        with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            for src in sorted(bin_dir.rglob("*")):
+                if not src.is_file() or src.suffix.lower() in (".pdb", ".dbg"):
+                    continue
+                rel = src.relative_to(bin_dir).as_posix()
+                write_zip_entry(zf, f"{root_folder}/{rel}", src.read_bytes(), executable=False)
+            for doc in extra_files:
+                write_zip_entry(zf, f"{root_folder}/{doc.name}", doc.read_bytes(), executable=False)
+    else:
+        out_path = archive_dir / f"{root_folder}.tar.gz"
+        with tarfile.open(out_path, "w:gz", compresslevel=6) as tf:
+            for src in sorted(bin_dir.rglob("*")):
+                if not src.is_file() or src.suffix.lower() in (".pdb", ".dbg"):
+                    continue
+                rel = src.relative_to(bin_dir).as_posix()
+                ti = tf.gettarinfo(str(src), arcname=f"{root_folder}/{rel}")
+                ti.mode = 0o755 if is_unix_executable(rel) else 0o644
+                with src.open("rb") as fh:
+                    tf.addfile(ti, fh)
+            for doc in extra_files:
+                ti = tf.gettarinfo(str(doc), arcname=f"{root_folder}/{doc.name}")
+                ti.mode = 0o644
+                with doc.open("rb") as fh:
+                    tf.addfile(ti, fh)
+
+    size_mb = out_path.stat().st_size / (1024 * 1024)
+    print(f"Built desktop archive: {out_path} ({size_mb:.2f} MB)")
+    return out_path
 
 
 def sha256_b64(data: bytes) -> str:
@@ -202,6 +241,7 @@ def main() -> int:
     parser.add_argument("--rid", default=def_rid, help=f".NET RID (default: {def_rid})")
     parser.add_argument("--plat-tag", default=def_plat, help=f"PyPI wheel platform tag (default: {def_plat})")
     parser.add_argument("--out-dir", type=Path, default=ROOT / "dist", help="Output directory for .whl")
+    parser.add_argument("--archive-dir", type=Path, default=None, help="Optional output directory for standalone Desktop .zip/.tar.gz archive")
     parser.add_argument("--bin-dir", type=Path, default=None, help="Prebuilt binary dir (skips cargo/dotnet build)")
     parser.add_argument("--framework-dependent", action="store_true", help="Build framework-dependent instead of self-contained")
     args = parser.parse_args()
@@ -209,13 +249,17 @@ def main() -> int:
     version = args.version.lstrip("v") if args.version else read_version()
     if args.bin_dir is not None:
         build_wheel(version, args.plat_tag, args.bin_dir, args.out_dir)
+        if args.archive_dir is not None:
+            build_desktop_archive(version, args.rid, args.bin_dir, args.archive_dir)
         return 0
 
     with tempfile.TemporaryDirectory(prefix="vsscope_whl_") as tmp:
         stage_bin = Path(tmp) / "bin"
         stage_bin.mkdir(parents=True, exist_ok=True)
-        build_binaries(args.rid, stage_bin, self_contained=not args.framework_dependent)
+        build_binaries(args.rid, stage_bin, version, self_contained=not args.framework_dependent)
         build_wheel(version, args.plat_tag, stage_bin, args.out_dir)
+        if args.archive_dir is not None:
+            build_desktop_archive(version, args.rid, stage_bin, args.archive_dir)
     return 0
 
 

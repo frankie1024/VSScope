@@ -12,6 +12,8 @@ namespace VSScope.App.Controls;
 
 public sealed partial class GpuPreviewHost : Control, IDisposable
 {
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+
     private ICompositionGpuInterop? _interop;
     private CompositionDrawingSurface? _surface;
     private CompositionSurfaceVisual? _surfaceVisual;
@@ -34,7 +36,10 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
 
     public byte[]? CompositorLuid => _interop?.DeviceLuid;
     public bool SupportsZeroCopy { get; private set; }
-    public string ActiveTransportLabel => _usingGpuSurface ? "Zero-Copy GPU" : "SHM Fallback";
+    public bool NeedsExternalSurfaceReset => SupportsZeroCopy && _importedSurfaceId == 0;
+    public string ActiveTransportLabel => _usingGpuSurface
+        ? L.T("零拷贝 GPU", "Zero-Copy GPU")
+        : L.T("共享内存回退", "SHM Fallback");
     public bool FitToViewport => _fitToViewport;
     public double ZoomFactor => _zoomFactor;
     public double EffectiveZoomFactor
@@ -60,6 +65,14 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         PointerPressed += OnPointerPressed;
         PointerMoved += OnPointerMoved;
         PointerReleased += OnPointerReleased;
+        PointerCaptureLost += (_, _) =>
+        {
+            if (_isPanning)
+            {
+                _isPanning = false;
+                Cursor = Cursor.Default;
+            }
+        };
         PointerExited += (_, _) => PixelHovered?.Invoke(null, null);
         DoubleTapped += (_, _) =>
         {
@@ -115,6 +128,17 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         UpdateLayoutAndRedraw();
     }
 
+    public void DisableZeroCopyFallback()
+    {
+        SupportsZeroCopy = false;
+        _usingGpuSurface = false;
+        ReleaseImportedImage();
+        if (_surfaceVisual is not null)
+        {
+            _surfaceVisual.Size = default;
+        }
+    }
+
     public async Task PresentExternalSurfaceAsync(SharedSurfaceInfo info, bool takeHandleOwnership = true)
     {
         if (_interop is null || _surface is null || _interop.IsLost)
@@ -136,9 +160,20 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
                 Format = PlatformGraphicsExternalImageFormat.R8G8B8A8UNorm,
                 TopLeftOrigin = true
             };
-            _importedImage = _interop.ImportImage(
-                new PlatformHandle(handle, KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureNtHandle),
-                props);
+            try
+            {
+                _importedImage = _interop.ImportImage(
+                    new PlatformHandle(handle, KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureNtHandle),
+                    props);
+            }
+            catch
+            {
+                if (takeHandleOwnership && handle != IntPtr.Zero && OperatingSystem.IsWindows())
+                {
+                    CloseHandle(handle);
+                }
+                throw;
+            }
             _importedSurfaceId = info.SurfaceId;
             _ownedWin32Handle = takeHandleOwnership ? handle : IntPtr.Zero;
         }
@@ -179,7 +214,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
 
         using (var fb = _fallbackBitmap.Lock())
         {
-            shm.CopyTo(fb.Address, width * height * 4);
+            shm.CopyToStrided(fb.Address, width, height, fb.RowBytes);
         }
         UpdateLayoutAndRedraw();
     }
@@ -284,7 +319,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
             _isPanning = true;
             _lastPointerPos = e.GetPosition(this);
             e.Pointer.Capture(this);
-            Cursor = new Cursor(StandardCursorType.Hand);
+            Cursor = HandCursor;
             e.Handled = true;
         }
     }

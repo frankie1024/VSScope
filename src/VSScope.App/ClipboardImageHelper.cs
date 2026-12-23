@@ -5,6 +5,9 @@ namespace VSScope.App;
 
 internal static partial class ClipboardImageHelper
 {
+    public static Task<bool> TryCopyPngBytesAsync(byte[] pngBytes) =>
+        Task.Run(() => TryCopyPngBytes(pngBytes));
+
     public static bool TryCopyPngBytes(byte[] pngBytes)
     {
         if (pngBytes.Length == 0) return false;
@@ -17,7 +20,8 @@ internal static partial class ClipboardImageHelper
         if (OperatingSystem.IsLinux())
         {
             return TryPipeToLinuxTool("wl-copy", "--type image/png", pngBytes)
-                || TryPipeToLinuxTool("xclip", "-selection clipboard -t image/png -i", pngBytes);
+                || TryPipeToLinuxTool("xclip", "-selection clipboard -t image/png -i", pngBytes)
+                || TryPipeToLinuxTool("xsel", "--clipboard --input", pngBytes);
         }
 
         return false;
@@ -48,7 +52,17 @@ internal static partial class ClipboardImageHelper
             GlobalUnlock(hMem);
         }
 
-        if (!OpenClipboard(IntPtr.Zero))
+        var opened = false;
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            if (OpenClipboard(IntPtr.Zero))
+            {
+                opened = true;
+                break;
+            }
+            Thread.Sleep(15);
+        }
+        if (!opened)
         {
             GlobalFree(hMem);
             return false;
@@ -80,13 +94,19 @@ internal static partial class ClipboardImageHelper
                 FileName = exe,
                 Arguments = args,
                 RedirectStandardInput = true,
+                RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true
             });
             if (proc is null) return false;
             proc.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
             proc.StandardInput.Close();
-            return proc.WaitForExit(3000) && proc.ExitCode == 0;
+            if (!proc.WaitForExit(3000))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                return false;
+            }
+            return proc.ExitCode == 0;
         }
         catch
         {

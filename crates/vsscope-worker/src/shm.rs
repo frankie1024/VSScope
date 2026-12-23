@@ -88,7 +88,31 @@ mod platform {
 
     impl SharedMemoryView {
         pub fn open(name: &str, capacity: usize) -> io::Result<Self> {
-            let file = OpenOptions::new().read(true).write(true).open(name)?;
+            let path = std::path::Path::new(name);
+            let file_name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            let valid_dir = path.parent().is_some_and(|p| {
+                p == std::path::Path::new("/dev/shm") || p == std::env::temp_dir()
+            });
+            if !valid_dir
+                || !file_name.starts_with("vsscope-frame-")
+                || !file_name.ends_with(".shm")
+                || name.contains("..")
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Refusing to open shared memory outside expected VSScope shm location",
+                ));
+            }
+            use std::os::unix::fs::OpenOptionsExt;
+            const O_NOFOLLOW: i32 = 0x20000;
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(O_NOFOLLOW)
+                .open(path)?;
             Ok(Self {
                 name: name.to_string(),
                 file,

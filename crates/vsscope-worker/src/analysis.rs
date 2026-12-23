@@ -49,15 +49,16 @@ pub fn scan_worst_frames(
         });
     }
 
-    let min_a = (-offset_b).max(0) as u32;
-    let max_a_from_b = (out_b.num_frames as i64 - 1 - offset_b as i64).max(-1);
-    if max_a_from_b < min_a as i64 || min_a >= out_a.num_frames {
+    let min_a = (-i64::from(offset_b)).max(0);
+    let max_a_from_b = (out_b.num_frames as i64 - 1 - i64::from(offset_b)).max(-1);
+    if max_a_from_b < min_a || min_a >= out_a.num_frames as i64 {
         return Ok(WorstScanOutput {
             sampled_frames: 0,
             avg_psnr_db: 0.0,
             worst: Vec::new(),
         });
     }
+    let min_a = min_a as u32;
     let max_a = (out_a.num_frames - 1).min(max_a_from_b as u32);
     let span = max_a - min_a;
     let total_valid = span + 1;
@@ -140,7 +141,6 @@ pub fn align_clips(
 
     let mut best_dt = 0i32;
     let mut best_dt_mae = f64::INFINITY;
-    let mut mae_before = f64::INFINITY;
 
     for dt in -max_dt..=max_dt {
         let fb_i64 = fa_idx as i64 + dt as i64;
@@ -149,9 +149,6 @@ pub fn align_clips(
         }
         let fb = session.get_frame(output_b, fb_i64 as u32)?;
         let mae = shifted_plane0_mae(&fa, &fb, 0, 0, max_sp, 4);
-        if dt == 0 {
-            mae_before = mae;
-        }
         if mae < best_dt_mae - 1e-6 || ((mae - best_dt_mae).abs() <= 1e-6 && dt.abs() < best_dt.abs()) {
             best_dt_mae = mae;
             best_dt = dt;
@@ -160,9 +157,18 @@ pub fn align_clips(
 
     let best_fb_idx = (fa_idx as i64 + best_dt as i64).clamp(0, out_b.num_frames as i64 - 1) as u32;
     let fb_best = session.get_frame(output_b, best_fb_idx)?;
-    if !mae_before.is_finite() {
-        mae_before = shifted_plane0_mae(&fa, &fb_best, 0, 0, max_sp, 2);
-    }
+    // Measure mae_before on the exact same spatial grid as mae_after (step_mul=2).
+    let mae_before = if fa_idx < out_b.num_frames {
+        if best_dt == 0 {
+            shifted_plane0_mae(&fa, &fb_best, 0, 0, max_sp, 2)
+        } else if let Ok(fb0) = session.get_frame(output_b, fa_idx) {
+            shifted_plane0_mae(&fa, &fb0, 0, 0, max_sp, 2)
+        } else {
+            shifted_plane0_mae(&fa, &fb_best, 0, 0, max_sp, 2)
+        }
+    } else {
+        shifted_plane0_mae(&fa, &fb_best, 0, 0, max_sp, 2)
+    };
 
     let mut best_dx = 0i32;
     let mut best_dy = 0i32;
@@ -183,22 +189,28 @@ pub fn align_clips(
 
     let mut shift_x = best_dx as f32;
     let mut shift_y = best_dy as f32;
-    if max_sp > 0 && best_sp_mae > 1e-4 {
-        let ex_m = shifted_plane0_mae(&fa, &fb_best, best_dx - 1, best_dy, max_sp + 1, 2);
-        let ex_p = shifted_plane0_mae(&fa, &fb_best, best_dx + 1, best_dy, max_sp + 1, 2);
-        shift_x += parabolic_subpixel(ex_m, best_sp_mae, ex_p);
+    if max_sp > 0 && best_sp_mae.is_finite() && best_sp_mae > 1e-4 {
+        let sub_margin = max_sp + 1;
+        let ec = shifted_plane0_mae(&fa, &fb_best, best_dx, best_dy, sub_margin, 2);
+        let ex_m = shifted_plane0_mae(&fa, &fb_best, best_dx - 1, best_dy, sub_margin, 2);
+        let ex_p = shifted_plane0_mae(&fa, &fb_best, best_dx + 1, best_dy, sub_margin, 2);
+        if ec.is_finite() && ex_m.is_finite() && ex_p.is_finite() {
+            shift_x += parabolic_subpixel(ex_m, ec, ex_p);
+        }
 
-        let ey_m = shifted_plane0_mae(&fa, &fb_best, best_dx, best_dy - 1, max_sp + 1, 2);
-        let ey_p = shifted_plane0_mae(&fa, &fb_best, best_dx, best_dy + 1, max_sp + 1, 2);
-        shift_y += parabolic_subpixel(ey_m, best_sp_mae, ey_p);
+        let ey_m = shifted_plane0_mae(&fa, &fb_best, best_dx, best_dy - 1, sub_margin, 2);
+        let ey_p = shifted_plane0_mae(&fa, &fb_best, best_dx, best_dy + 1, sub_margin, 2);
+        if ec.is_finite() && ey_m.is_finite() && ey_p.is_finite() {
+            shift_y += parabolic_subpixel(ey_m, ec, ey_p);
+        }
     }
 
     Ok(AlignOutput {
         frame_offset_b: best_dt,
         shift_x: (shift_x * 100.0).round() / 100.0,
         shift_y: (shift_y * 100.0).round() / 100.0,
-        mae_before,
-        mae_after: best_sp_mae,
+        mae_before: sanitize_f64(mae_before),
+        mae_after: sanitize_f64(best_sp_mae),
     })
 }
 
@@ -471,16 +483,17 @@ impl<'a> Plane0View<'a> {
                 u16::from_le_bytes([self.bytes[off], self.bytes[off + 1]]) as f64
             }
             (ST_FLOAT, 2) if off + 2 <= self.bytes.len() => {
-                f16_to_f64(u16::from_le_bytes([self.bytes[off], self.bytes[off + 1]])).clamp(0.0, 1.0)
+                let v = vsscope_vs_sys::f16_to_f64(u16::from_le_bytes([self.bytes[off], self.bytes[off + 1]]));
+                if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
             }
             (ST_FLOAT, 4) if off + 4 <= self.bytes.len() => {
-                (f32::from_le_bytes([
+                let v = f32::from_le_bytes([
                     self.bytes[off],
                     self.bytes[off + 1],
                     self.bytes[off + 2],
                     self.bytes[off + 3],
-                ]) as f64)
-                    .clamp(0.0, 1.0)
+                ]) as f64;
+                if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
             }
             _ => 0.0,
         };
@@ -652,11 +665,13 @@ pub fn find_next_marker(
             {
                 let (_, mae, _) = compare_plane0_metrics(pf, &frame);
                 if mae >= 28.0 {
-                    let target = if step < 0 && n + 1 < start_frame {
-                        n + 1
-                    } else {
-                        n
-                    };
+                    // When stepping backward, if the jump occurs between start_frame and start_frame - 1
+                    // then start_frame itself was already the scene start; keep scanning for the previous cut.
+                    if step < 0 && n + 1 >= start_frame {
+                        prev_frame = Some(frame);
+                        continue;
+                    }
+                    let target = if step < 0 { n + 1 } else { n };
                     return Ok(MarkerSearchOutput {
                         frame_number: Some(target),
                         label: Some(format!("Scene (Δ{mae:.1})")),
@@ -683,13 +698,6 @@ pub fn find_next_marker(
     })
 }
 
-fn f16_to_f64(bits: u16) -> f64 {
-    let sign = if (bits & 0x8000) != 0 { -1.0 } else { 1.0 };
-    let exp = ((bits >> 10) & 0x1F) as i32;
-    let frac = (bits & 0x03FF) as f64;
-    match exp {
-        0 => sign * frac * (2.0f64).powi(-24),
-        31 => if frac == 0.0 { sign * f64::INFINITY } else { f64::NAN },
-        _ => sign * (1.0 + frac / 1024.0) * (2.0f64).powi(exp - 15),
-    }
+fn sanitize_f64(v: f64) -> f64 {
+    if v.is_finite() { v } else { 0.0 }
 }

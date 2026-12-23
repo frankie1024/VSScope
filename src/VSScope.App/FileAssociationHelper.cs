@@ -7,6 +7,7 @@ internal static partial class FileAssociationHelper
 {
     private const string ExtensionKey = @"Software\Classes\.vpy";
     private const string OpenWithKey = @"Software\Classes\.vpy\OpenWithProgids";
+    private const string UserChoiceKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.vpy\UserChoice";
     private const string ProgId = "VSScope.Script";
     private const string ProgIdKey = @"Software\Classes\VSScope.Script";
     private const string IconKey = @"Software\Classes\VSScope.Script\DefaultIcon";
@@ -16,6 +17,7 @@ internal static partial class FileAssociationHelper
     private const uint KeyRead = 0x20019;
     private const uint KeyWrite = 0x20006;
     private const uint RegSz = 1;
+    private const uint RegExpandSz = 2;
     private const int ShcneAssocChanged = 0x08000000;
 
     public static bool IsSupported => OperatingSystem.IsWindows();
@@ -33,11 +35,17 @@ internal static partial class FileAssociationHelper
         var currentExe = ResolveCurrentExecutablePath();
         if (string.IsNullOrWhiteSpace(currentExe)) return false;
 
+        var userChoice = ReadStringValue(UserChoiceKey, "ProgId");
+        if (!string.IsNullOrWhiteSpace(userChoice) && !string.Equals(userChoice, ProgId, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         var extDefault = ReadStringValue(ExtensionKey, null);
         if (!string.Equals(extDefault, ProgId, StringComparison.OrdinalIgnoreCase)) return false;
 
         var cmd = ReadStringValue(CommandKey, null);
-        return cmd is not null && cmd.Contains(currentExe, StringComparison.OrdinalIgnoreCase);
+        return cmd is not null && cmd.StartsWith($"\"{currentExe}\"", StringComparison.OrdinalIgnoreCase);
     }
 
     public static (bool Ok, string Message) RegisterVpyAssociation()
@@ -60,11 +68,20 @@ internal static partial class FileAssociationHelper
             WriteStringValue(IconKey, null, $"\"{exe}\",0");
             WriteStringValue(CommandKey, null, $"\"{exe}\" \"%1\"");
             NotifyShellAssociationChanged();
+
+            var userChoice = ReadStringValue(UserChoiceKey, "ProgId");
+            if (!string.IsNullOrWhiteSpace(userChoice) && !string.Equals(userChoice, ProgId, StringComparison.OrdinalIgnoreCase))
+            {
+                return (true, L.T(
+                    "已注册 VSScope 打开方式；检测到 Windows 已将 .vpy 锁定为其他默认应用，请在系统“默认应用”或右键“打开方式”中选择 VSScope。",
+                    "Registered VSScope handler. Windows currently pins .vpy to another default app — choose VSScope in Windows Default Apps or Open With."));
+            }
+
             return (true, L.T("已将 .vpy 文件关联到 VSScope（双击直接打开编辑与预览）。", "Associated .vpy files with VSScope (double-click to edit & preview)."));
         }
-        catch (Exception ex)
+        catch
         {
-            return (false, ex.Message);
+            return (false, L.T("写入注册表失败，请检查当前用户权限。", "Failed to update Windows registry. Check user permissions."));
         }
     }
 
@@ -86,9 +103,9 @@ internal static partial class FileAssociationHelper
             NotifyShellAssociationChanged();
             return (true, L.T("已取消 .vpy 文件关联。", "Removed .vpy file association."));
         }
-        catch (Exception ex)
+        catch
         {
-            return (false, ex.Message);
+            return (false, L.T("清理注册表失败，请检查当前用户权限。", "Failed to remove registry keys. Check user permissions."));
         }
     }
 
@@ -115,7 +132,7 @@ internal static partial class FileAssociationHelper
         try
         {
             uint size = 0;
-            if (RegQueryValueExW(hKey, valueName, IntPtr.Zero, out var type, null, ref size) != 0 || type != RegSz || size == 0)
+            if (RegQueryValueExW(hKey, valueName, IntPtr.Zero, out var type, null, ref size) != 0 || (type != RegSz && type != RegExpandSz) || size == 0)
             {
                 return null;
             }

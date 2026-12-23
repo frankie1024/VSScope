@@ -13,18 +13,18 @@ from . import __version__
 _HELP_TEXT = f"""VSScope {__version__} — VapourSynth Editor & WYSIWYG Previewer
 
 Usage:
-  vsscope                          Launch VSScope
-  vsscope <file> [-f N]            Open script / video / image (optional seek)
-  vsscope <a...> <b...> [-f N]     Compare 2+ videos or images side-by-side / wipe
-  vsscope goto <N>                 Seek running preview window to frame N
-  vsscope focus                    Bring running window to front
+  vsscope                             Launch VSScope
+  vsscope [open|preview] <file> [-f N] Open script / video / image (optional seek)
+  vsscope [compare] <a> <b> [...] [-f N] Compare 2+ videos or images in Wipe mode
+  vsscope goto <N>                    Seek running preview window to frame N
+  vsscope focus                       Bring running window to front
 
 Options:
-  -f, --frame <N>                  Seek to frame N
-  -t, --theme <dark|light|system>  Override UI theme
-  --fe-pipe <name>                 Attach FlowEncode bridge (F9)
-  -h, --help                       Show help
-  -v, --version                    Show version
+  -f, --frame <N>                     Seek to frame N
+  -t, --theme <dark|light|system>     Override UI theme
+  --fe-pipe <name>                    Attach FlowEncode bridge (F9)
+  -h, --help                          Show help
+  -v, --version                       Show version
 """
 
 
@@ -64,11 +64,12 @@ def _build_env() -> dict[str, str]:
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    flag_args = args[: args.index("--")] if "--" in args else args
 
-    if any(a in ("-h", "--help") for a in args):
+    if any(a in ("-h", "--help") for a in flag_args):
         print(_HELP_TEXT, end="")
         return 0
-    if any(a in ("-v", "-V", "--version") for a in args):
+    if any(a in ("-v", "-V", "--version") for a in flag_args):
         print(f"vsscope {__version__}")
         return 0
 

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -58,11 +59,13 @@ public sealed partial class MainWindow : Window
     private readonly LatestWinsScheduler<(string Content, string Filename)> _diagScheduler;
     private readonly DispatcherTimer _diagDebounceTimer = new() { Interval = TimeSpan.FromMilliseconds(220) };
     private readonly List<ScriptDocument> _documents = [];
+    private readonly Dictionary<ScriptDocument, AvaloniaEdit.Document.TextDocument> _tabDocuments = [];
     private readonly StringBuilder _logBuffer = new();
     private readonly List<PluginFunctionItem> _allPluginFunctions = [];
     private readonly CliRequest? _initialRequest;
 
     private ScriptDocument _activeDoc;
+    private AvaloniaEdit.TextEditor? _focusedEditor;
     private IReadOnlyList<OutputDescriptor> _outputs = [];
     private IReadOnlyList<PipelineNode> _renderedNodes = [];
     private IReadOnlyList<PluginDescriptor> _pluginCatalog = [];
@@ -72,6 +75,7 @@ public sealed partial class MainWindow : Window
 
     private byte[]? _compositorLuid;
     private AppSettings _settings;
+    private string? _cliThemeOverride;
     private bool _workerExternalMemorySupported;
     private bool _suppressUiEvents = true;
     private bool _activeDocWasDirty;
@@ -82,6 +86,35 @@ public sealed partial class MainWindow : Window
     private string? _fePipeName;
     private ScriptDocument? _previewBoundDoc;
     private StickyPreviewTarget? _stickyPreviewTarget;
+
+    private AvaloniaEdit.TextEditor ActiveEditor => _focusedEditor ?? ScriptEditor;
+
+    private ScriptDocument GetPreviewTargetDoc() =>
+        _previewBoundDoc is not null && _documents.Contains(_previewBoundDoc)
+            ? _previewBoundDoc
+            : _activeDoc;
+
+    private AvaloniaEdit.Document.TextDocument GetOrCreateTextDocument(ScriptDocument doc)
+    {
+        if (!_tabDocuments.TryGetValue(doc, out var textDoc))
+        {
+            textDoc = new AvaloniaEdit.Document.TextDocument(doc.Content);
+            _tabDocuments[doc] = textDoc;
+        }
+        return textDoc;
+    }
+
+    private async void RunSafe(Func<Task> action, string errorTitle)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            if (!_isClosing) ReportError(errorTitle, ex.Message);
+        }
+    }
 
     public MainWindow() : this(null) { }
 
@@ -115,12 +148,26 @@ public sealed partial class MainWindow : Window
         LoadActiveDocumentIntoEditors();
 
         ScriptEditor.TextChanged += OnEditorTextChanged;
+        ScriptEditor.TextArea.GotFocus += (_, _) =>
+        {
+            _focusedEditor = ScriptEditor;
+            UpdateCursorIndicator();
+        };
+        SecondaryEditor.TextArea.GotFocus += (_, _) =>
+        {
+            _focusedEditor = SecondaryEditor;
+            UpdateCursorIndicator();
+        };
         ScriptEditor.TextArea.Caret.PositionChanged += (_, _) =>
         {
             UpdateCursorIndicator();
             UpdateSignatureHelp(ScriptEditor);
         };
-        SecondaryEditor.TextArea.Caret.PositionChanged += (_, _) => UpdateSignatureHelp(SecondaryEditor);
+        SecondaryEditor.TextArea.Caret.PositionChanged += (_, _) =>
+        {
+            UpdateCursorIndicator();
+            UpdateSignatureHelp(SecondaryEditor);
+        };
         ScriptEditor.TextArea.TextEntered += (_, ev) =>
         {
             if (ev.Text == ".") TriggerCompletion(ScriptEditor.TextArea);
@@ -135,8 +182,8 @@ public sealed partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, OnFileDropped);
         KeyDown += OnWindowKeyDown;
         Closing += OnWindowClosing;
-        _instanceBridge.RequestReceived += req => Dispatcher.UIThread.Post(async () => await ApplyCliRequestAsync(req));
-        Opened += async (_, _) =>
+        _instanceBridge.RequestReceived += req => Dispatcher.UIThread.Post(() => RunSafe(() => ApplyCliRequestAsync(req), L.T("桥接指令失败", "Bridge command failed")));
+        Opened += (_, _) => RunSafe(async () =>
         {
             _instanceBridge.Start();
             await EnsureWorkerStartedAsync();
@@ -144,8 +191,8 @@ public sealed partial class MainWindow : Window
             {
                 await ApplyCliRequestAsync(_initialRequest);
             }
-        };
-        Closed += async (_, _) =>
+        }, L.T("启动初始化失败", "Startup failed"));
+        Closed += (_, _) =>
         {
             _isClosing = true;
             L.LanguageChanged -= OnLanguageChanged;
@@ -155,8 +202,9 @@ public sealed partial class MainWindow : Window
             _diagDebounceTimer.Stop();
             _diagScheduler.Dispose();
             _shm.Dispose();
-            await _instanceBridge.DisposeAsync();
-            await _worker.DisposeAsync();
+            _ = _instanceBridge.DisposeAsync();
+            _worker.ForceKill();
+            _ = _worker.DisposeAsync();
         };
     }
 
@@ -180,8 +228,18 @@ public sealed partial class MainWindow : Window
         }
         if (s.EditorX is >= -1920 and <= 7680 && s.EditorY is >= -1080 and <= 4320)
         {
-            WindowStartupLocation = WindowStartupLocation.Manual;
-            Position = new PixelPoint(s.EditorX.Value, s.EditorY.Value);
+            var pt = new PixelPoint(s.EditorX.Value, s.EditorY.Value);
+            var screens = Screens?.All;
+            var visible = screens is null || screens.Count == 0 || screens.Any(sc =>
+            {
+                var wa = sc.WorkingArea;
+                return pt.X + 120 > wa.X && pt.X < wa.Right - 80 && pt.Y + 40 > wa.Y && pt.Y < wa.Bottom - 80;
+            });
+            if (visible)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Position = pt;
+            }
         }
     }
 
@@ -232,6 +290,10 @@ public sealed partial class MainWindow : Window
             }
             _allowForceClose = true;
             Close();
+        }
+        catch (Exception ex)
+        {
+            ReportError(L.T("关闭窗口时保存失败", "Failed while saving before close"), ex.Message);
         }
         finally
         {
@@ -325,7 +387,8 @@ public sealed partial class MainWindow : Window
             var path = LocateWorkerExecutable();
             if (path is null)
             {
-                RuntimeBadge.Text = "Worker binary missing (run cargo build --release)";
+                RuntimeBadge.Text = L.T("未找到 Worker 进程文件", "Worker executable not found");
+                StatusText.Text = L.T("未找到 vsscope-worker 可执行文件，请检查安装是否完整。", "vsscope-worker executable was not found. Please check your installation.");
                 return;
             }
 
@@ -336,15 +399,17 @@ public sealed partial class MainWindow : Window
                 cacheBudgetMb: _settings.CacheBudgetMb);
 
             _workerExternalMemorySupported = info.ExternalMemorySupported;
-            var transport = info.ExternalMemorySupported ? "Zero-Copy GPU" : "SHM Fallback";
+            var transport = info.ExternalMemorySupported
+                ? L.T("零拷贝 GPU", "Zero-Copy GPU")
+                : L.T("SHM 回退", "SHM Fallback");
             RuntimeBadge.Text = $"{info.VsVersion} · {info.GpuName ?? "CPU"} · {transport}";
-            StatusText.Text = "Worker ready — Press F5 to open preview window.";
+            StatusText.Text = L.T("Worker 已就绪 — 按 F5 打开预览窗口。", "Worker ready — Press F5 to open preview window.");
             await LoadPluginCatalogAsync();
         }
         catch (Exception ex)
         {
-            RuntimeBadge.Text = "Worker startup failed";
-            ReportError("Worker startup failed", ex.Message);
+            RuntimeBadge.Text = L.T("Worker 启动失败", "Worker startup failed");
+            ReportError(L.T("Worker 启动失败", "Worker startup failed"), ex.Message);
         }
     }
 
@@ -353,8 +418,8 @@ public sealed partial class MainWindow : Window
         if (_previewWindow is null)
         {
             var win = new PreviewWindow(_worker, _shm, () => _workerExternalMemorySupported, _settings);
-            win.ReloadRequested += async () => await ReloadActivePreviewAsync();
-            win.SettingsRequested += async () => await OpenSettingsDialogAsync(win);
+            win.ReloadRequested += () => RunSafe(() => ReloadActivePreviewAsync(), L.T("刷新预览失败", "Preview reload failed"));
+            win.SettingsRequested += () => RunSafe(() => OpenSettingsDialogAsync(win), L.T("打开设置失败", "Settings dialog failed"));
             win.FocusEditorRequested += () =>
             {
                 if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
@@ -362,44 +427,59 @@ public sealed partial class MainWindow : Window
             };
             win.SnippetInsertRequested += snippet =>
             {
-                var clipVar = ScriptPipeline.FindNodeAtOrBeforeLine(_activeDoc.Content, ScriptEditor.TextArea.Caret.Line)?.Name ?? "clip";
+                var targetDoc = GetPreviewTargetDoc();
+                if (!ReferenceEquals(targetDoc, _activeDoc)) SwitchDocument(targetDoc);
+                var clipVar = ScriptPipeline.FindNodeAtOrBeforeLine(targetDoc.Content, ActiveEditor.TextArea.Caret.Line)?.Name ?? "clip";
                 var resolved = snippet.StartsWith("clip = ", StringComparison.Ordinal) && clipVar != "clip"
-                    ? snippet.Replace("clip", clipVar, StringComparison.Ordinal)
+                    ? Regex.Replace(snippet, @"\bclip\b", clipVar)
                     : snippet;
                 InsertSnippetIntoEditor(resolved);
             };
-            win.SmartCropRequested += async (outputIdx, crop, isAbsolute, clipW, clipH) =>
+            win.SmartCropRequested += (outputIdx, crop, isAbsolute, clipW, clipH) => RunSafe(async () =>
             {
-                var res = SmartScriptEditor.ApplyCrop(_activeDoc.Content, outputIdx, crop, isAbsolute, clipW, clipH);
-                ApplySmartEditResult(res, res.UpdatedInPlace
+                var targetDoc = GetPreviewTargetDoc();
+                var res = SmartScriptEditor.ApplyCrop(targetDoc.Content, outputIdx, crop, isAbsolute, clipW, clipH);
+                ApplySmartEditResult(targetDoc, res, res.UpdatedInPlace
                     ? L.T($"已就地更新 '{res.ResolvedVariableName}' 的裁切参数。", $"Updated crop on '{res.ResolvedVariableName}'.")
                     : L.T($"已应用裁切 -> '{res.ResolvedVariableName}'。", $"Applied crop -> '{res.ResolvedVariableName}'."));
-                if (_previewWindow is not null) await EvaluateAndRenderAsync();
-            };
-            win.SmartRepairRequested += async (outputIdx, report) =>
+                if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
+            }, L.T("应用裁切失败", "Apply crop failed"));
+            win.SmartRepairRequested += (outputIdx, report) => RunSafe(async () =>
             {
+                var targetDoc = GetPreviewTargetDoc();
                 var hasFb = _pluginCatalog.Any(p => string.Equals(p.Namespace, "fb", StringComparison.OrdinalIgnoreCase));
-                var res = RepairScriptBuilder.ApplyRepair(_activeDoc.Content, outputIdx, report, useFillBorders: hasFb);
-                ApplySmartEditResult(res, $"Applied dirty-edge repair -> '{res.ResolvedVariableName}'.");
-                if (_previewWindow is not null) await EvaluateAndRenderAsync();
-            };
+                var desc = _outputs.FirstOrDefault(o => o.Index == outputIdx) ?? _outputs.FirstOrDefault();
+                var res = RepairScriptBuilder.ApplyRepair(
+                    targetDoc.Content,
+                    outputIdx,
+                    report,
+                    useFillBorders: hasFb,
+                    subsamplingW: desc?.SubsamplingW ?? 1,
+                    subsamplingH: desc?.SubsamplingH ?? 1);
+                ApplySmartEditResult(targetDoc, res, L.T($"已应用脏边修复 -> '{res.ResolvedVariableName}'。", $"Applied dirty-edge repair -> '{res.ResolvedVariableName}'."));
+                if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
+            }, L.T("应用脏边修复失败", "Apply repair failed"));
             win.InsertFrameNumberRequested += frameNum =>
             {
-                ScriptEditor.Document.Insert(ScriptEditor.CaretOffset, frameNum.ToString());
-                StatusText.Text = $"Inserted frame number {frameNum}.";
+                var targetDoc = GetPreviewTargetDoc();
+                if (!ReferenceEquals(targetDoc, _activeDoc)) SwitchDocument(targetDoc);
+                ActiveEditor.Document.Insert(ActiveEditor.CaretOffset, frameNum.ToString());
+                StatusText.Text = L.T($"已插入帧号 {frameNum}。", $"Inserted frame number {frameNum}.");
             };
-            win.SmartRangesRequested += async (outputIdx, ranges) =>
+            win.SmartRangesRequested += (outputIdx, ranges) => RunSafe(async () =>
             {
-                var res = SmartScriptEditor.ApplyReplaceRanges(_activeDoc.Content, outputIdx, ranges);
-                ApplySmartEditResult(res, $"Applied replace_ranges ({ranges.Count} range(s)) -> '{res.ResolvedVariableName}'.");
-                if (_previewWindow is not null) await EvaluateAndRenderAsync();
-            };
-            win.SmartAlignmentRequested += async (outputIdx, offsetB, shiftX, shiftY) =>
+                var targetDoc = GetPreviewTargetDoc();
+                var res = SmartScriptEditor.ApplyReplaceRanges(targetDoc.Content, outputIdx, ranges);
+                ApplySmartEditResult(targetDoc, res, L.T($"已应用区间替换 ({ranges.Count} 段) -> '{res.ResolvedVariableName}'。", $"Applied replace_ranges ({ranges.Count} range(s)) -> '{res.ResolvedVariableName}'."));
+                if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
+            }, L.T("应用区间替换失败", "Apply replace_ranges failed"));
+            win.SmartAlignmentRequested += (outputIdx, offsetB, shiftX, shiftY) => RunSafe(async () =>
             {
-                var res = SmartScriptEditor.ApplyAlignment(_activeDoc.Content, outputIdx, offsetB, shiftX, shiftY);
-                ApplySmartEditResult(res, $"Applied alignment to output [{outputIdx}] -> '{res.ResolvedVariableName}'.");
-                if (_previewWindow is not null) await EvaluateAndRenderAsync();
-            };
+                var targetDoc = GetPreviewTargetDoc();
+                var res = SmartScriptEditor.ApplyAlignment(targetDoc.Content, outputIdx, offsetB, shiftX, shiftY);
+                ApplySmartEditResult(targetDoc, res, L.T($"已向输出 [{outputIdx}] 应用对齐 -> '{res.ResolvedVariableName}'。", $"Applied alignment to output [{outputIdx}] -> '{res.ResolvedVariableName}'."));
+                if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
+            }, L.T("应用对齐失败", "Apply alignment failed"));
             win.NamingOptionsChanged += opts =>
             {
                 ApplySettings(_settings with
@@ -409,10 +489,10 @@ public sealed partial class MainWindow : Window
                     ComparisonNameParams = opts.Parameters
                 }, persist: true);
             };
-            win.FilesDropRequested += async paths => await OpenLocalPathsAsync(paths);
+            win.FilesDropRequested += paths => RunSafe(() => OpenLocalPathsAsync(paths), L.T("打开拖放文件失败", "Failed to open dropped files"));
             win.ErrorReported += ReportError;
-            win.CurrentFrameChanged += frame => _activeDoc.CurrentFrame = frame;
-            win.ActiveOutputChanged += idx => _activeDoc.ActiveOutputIndex = idx;
+            win.CurrentFrameChanged += frame => GetPreviewTargetDoc().CurrentFrame = frame;
+            win.ActiveOutputChanged += idx => GetPreviewTargetDoc().ActiveOutputIndex = idx;
             win.GeometryChanged += (w, h, x, y) =>
             {
                 _settings = AppSettingsStore.Normalize(_settings with
@@ -475,8 +555,8 @@ public sealed partial class MainWindow : Window
 
     private void UpdateUndoRedoState()
     {
-        UndoButton.IsEnabled = ScriptEditor.CanUndo;
-        RedoButton.IsEnabled = ScriptEditor.CanRedo;
+        UndoButton.IsEnabled = ActiveEditor.CanUndo;
+        RedoButton.IsEnabled = ActiveEditor.CanRedo;
     }
 
     private void LoadActiveDocumentIntoEditors()
@@ -484,8 +564,9 @@ public sealed partial class MainWindow : Window
         _suppressUiEvents = true;
         try
         {
-            ScriptEditor.Text = _activeDoc.Content;
-            SecondaryEditor.Document = ScriptEditor.Document;
+            var textDoc = GetOrCreateTextDocument(_activeDoc);
+            ScriptEditor.Document = textDoc;
+            SecondaryEditor.Document = textDoc;
             DocumentPathText.Text = _activeDoc.FilePath ?? _activeDoc.Title;
             _activeDocWasDirty = _activeDoc.IsDirty;
             Title = _activeDocWasDirty ? $"*{_activeDoc.DisplayTitle} — VSScope" : $"{_activeDoc.DisplayTitle} — VSScope";
@@ -514,7 +595,7 @@ public sealed partial class MainWindow : Window
             RebuildTabStrip();
         }
         UpdateUndoRedoState();
-        UpdateSignatureHelp(SecondaryEditor.IsKeyboardFocusWithin ? SecondaryEditor : ScriptEditor);
+        UpdateSignatureHelp(ActiveEditor);
         RebuildPipelineNodes(force: false);
         _diagDebounceTimer.Stop();
         _diagDebounceTimer.Start();
@@ -522,7 +603,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateCursorIndicator()
     {
-        var loc = ScriptEditor.TextArea.Caret.Location;
+        var loc = ActiveEditor.TextArea.Caret.Location;
         CursorPosText.Text = $"Ln {loc.Line}, Col {loc.Column}";
     }
 
@@ -607,10 +688,10 @@ public sealed partial class MainWindow : Window
                     Background = Brushes.Transparent,
                     BorderThickness = new Thickness(0)
                 };
-                closeBtn.Click += async (_, ev) =>
+                closeBtn.Click += (_, ev) =>
                 {
                     ev.Handled = true;
-                    await CloseDocumentAsync(doc);
+                    RunSafe(() => CloseDocumentAsync(doc), L.T("关闭标签页失败", "Failed to close tab"));
                 };
                 header.Children.Add(closeBtn);
             }
@@ -640,9 +721,9 @@ public sealed partial class MainWindow : Window
             var pinItem = new MenuItem { Header = capturedDoc.IsPinned ? L.T("取消置顶", "Unpin Tab") : L.T("置顶标签页", "Pin Tab") };
             pinItem.Click += (_, _) => { capturedDoc.IsPinned = !capturedDoc.IsPinned; RebuildTabStrip(); };
             var closeItem = new MenuItem { Header = L.T("关闭标签页 (Ctrl+W)", "Close Tab (Ctrl+W)"), IsEnabled = _documents.Count > 1 && !capturedDoc.IsPinned };
-            closeItem.Click += async (_, _) => await CloseDocumentAsync(capturedDoc);
+            closeItem.Click += (_, _) => RunSafe(() => CloseDocumentAsync(capturedDoc), L.T("关闭标签页失败", "Failed to close tab"));
             var closeOthersItem = new MenuItem { Header = L.T("关闭其他未置顶标签", "Close Other Tabs"), IsEnabled = _documents.Count > 1 };
-            closeOthersItem.Click += async (_, _) => await CloseOtherDocumentsAsync(capturedDoc);
+            closeOthersItem.Click += (_, _) => RunSafe(() => CloseOtherDocumentsAsync(capturedDoc), L.T("关闭标签页失败", "Failed to close tabs"));
             tabMenu.Items.Add(pinItem);
             tabMenu.Items.Add(closeItem);
             tabMenu.Items.Add(closeOthersItem);
@@ -650,10 +731,10 @@ public sealed partial class MainWindow : Window
             {
                 tabMenu.Items.Add(new Separator());
                 var copyPathItem = new MenuItem { Header = L.T("复制完整路径", "Copy File Path") };
-                copyPathItem.Click += async (_, _) =>
+                copyPathItem.Click += (_, _) => RunSafe(async () =>
                 {
                     if (Clipboard is not null) await Clipboard.SetTextAsync(capturedDoc.FilePath);
-                };
+                }, L.T("复制路径失败", "Failed to copy path"));
                 var revealItem = new MenuItem { Header = L.T("打开所在文件夹", "Open Containing Folder") };
                 revealItem.Click += (_, _) => RevealInFolder(capturedDoc.FilePath);
                 tabMenu.Items.Add(copyPathItem);
@@ -727,13 +808,13 @@ public sealed partial class MainWindow : Window
 
             var ctx = new ContextMenu();
             var previewItem = new MenuItem { Header = L.T($"预览节点 '{captured.Name}'", $"Preview '{captured.Name}'") };
-            previewItem.Click += async (_, _) => await EvaluateNodeAsync(captured);
+            previewItem.Click += (_, _) => RunSafe(() => EvaluateNodeAsync(captured), L.T("预览节点失败", "Node preview failed"));
             var compareItem = new MenuItem
             {
                 Header = L.T($"与上一节点卷帘对比 '{captured.Name}'", $"Compare '{captured.Name}' vs Previous (Wipe)"),
                 IsEnabled = nodeIndex > 0
             };
-            compareItem.Click += async (_, _) => await CompareNodeWithPreviousAsync(captured);
+            compareItem.Click += (_, _) => RunSafe(() => CompareNodeWithPreviousAsync(captured), L.T("对比节点失败", "Node comparison failed"));
             var jumpItem = new MenuItem { Header = L.T($"跳转到第 {captured.LineNumber} 行", $"Jump to Line {captured.LineNumber}") };
             jumpItem.Click += (_, _) => JumpToEditorLine(captured.LineNumber);
             ctx.Items.Add(previewItem);
@@ -770,6 +851,7 @@ public sealed partial class MainWindow : Window
         if (idx < 0) return false;
         if (ReferenceEquals(_stickyPreviewTarget?.Document, doc)) _stickyPreviewTarget = null;
         if (ReferenceEquals(_previewBoundDoc, doc)) _previewBoundDoc = null;
+        _tabDocuments.Remove(doc);
         _documents.RemoveAt(idx);
         if (ReferenceEquals(_activeDoc, doc))
         {
@@ -815,7 +897,7 @@ public sealed partial class MainWindow : Window
                 var captured = path;
                 var item = new MenuItem { Header = Path.GetFileName(captured) };
                 ToolTip.SetTip(item, captured);
-                item.Click += async (_, _) => await OpenLocalPathAsync(captured);
+                item.Click += (_, _) => RunSafe(() => OpenLocalPathAsync(captured), L.T("打开最近文件失败", "Failed to open recent file"));
                 flyout.Items.Add(item);
             }
             flyout.Items.Add(new Separator());
@@ -852,7 +934,7 @@ public sealed partial class MainWindow : Window
         OpenOrCreateTab($"Untitled {_untitledCounter}.vpy", DefaultSampleScript, null);
     }
 
-    private async void OnOpenClicked(object? sender, RoutedEventArgs e)
+    private void OnOpenClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
@@ -860,16 +942,16 @@ public sealed partial class MainWindow : Window
             AllowMultiple = true,
             FileTypeFilter =
             [
-                new FilePickerFileType("VapourSynth Scripts") { Patterns = ["*.vpy", "*.py"] },
-                new FilePickerFileType("Video Files") { Patterns = ["*.mkv", "*.mp4", "*.m2ts", "*.ts", "*.mov", "*.avi", "*.webm", "*.y4m"] },
-                new FilePickerFileType("Image Files") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.tif", "*.tiff"] },
+                new FilePickerFileType(L.T("VapourSynth 脚本", "VapourSynth Scripts")) { Patterns = ["*.vpy", "*.py"] },
+                new FilePickerFileType(L.T("视频文件", "Video Files")) { Patterns = ["*.mkv", "*.mp4", "*.m2ts", "*.ts", "*.mov", "*.avi", "*.webm", "*.y4m"] },
+                new FilePickerFileType(L.T("图像文件", "Image Files")) { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.tif", "*.tiff"] },
                 FilePickerFileTypes.All
             ]
         });
 
         var paths = files.Select(static f => f.TryGetLocalPath()).Where(static p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
         if (paths.Count > 0) await OpenLocalPathsAsync(paths);
-    }
+    }, L.T("打开文件失败", "Failed to open file"));
 
     private async Task OpenLocalPathsAsync(IReadOnlyList<string> paths)
     {
@@ -892,10 +974,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        await OpenLocalPathAsync(existing[0]);
+        for (var i = 0; i < existing.Count; i++)
+        {
+            await OpenLocalPathAsync(existing[i], evaluate: i == existing.Count - 1);
+        }
     }
 
-    private async Task OpenLocalPathAsync(string path)
+    private async Task OpenLocalPathAsync(string path, bool evaluate = true)
     {
         if (!File.Exists(path)) return;
         PersistRecentFile(path);
@@ -906,7 +991,7 @@ public sealed partial class MainWindow : Window
                 ? ScriptPipeline.BuildMultiSourceDraft([path])
                 : ScriptPipeline.BuildDraftForMediaFile(path);
             OpenOrCreateTab($"{Path.GetFileNameWithoutExtension(path)}.vpy", draft, null);
-            await EvaluateAndRenderAsync();
+            if (evaluate) await EvaluateAndRenderAsync();
             return;
         }
 
@@ -917,19 +1002,19 @@ public sealed partial class MainWindow : Window
             _activeDoc.CurrentFrame = savedSession.LastFrame;
             _activeDoc.ActiveOutputIndex = savedSession.ActiveOutputIndex;
         }
-        await EvaluateAndRenderAsync();
+        if (evaluate) await EvaluateAndRenderAsync();
     }
 
-    private async void OnFileDropped(object? sender, DragEventArgs e)
+    private void OnFileDropped(object? sender, DragEventArgs e) => RunSafe(async () =>
     {
         var files = e.DataTransfer.TryGetFiles();
         if (files is null) return;
         var paths = files.Select(static f => f.TryGetLocalPath()).Where(static p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
         if (paths.Count > 0) await OpenLocalPathsAsync(paths);
-    }
+    }, L.T("打开拖放文件失败", "Failed to open dropped files"));
 
-    private async void OnSaveClicked(object? sender, RoutedEventArgs e) => await SaveDocumentAsync(_activeDoc, forceSaveAs: false);
-    private async void OnSaveAsClicked(object? sender, RoutedEventArgs e) => await SaveDocumentAsync(_activeDoc, forceSaveAs: true);
+    private void OnSaveClicked(object? sender, RoutedEventArgs e) => RunSafe(() => SaveDocumentAsync(_activeDoc, forceSaveAs: false), L.T("保存脚本失败", "Failed to save script"));
+    private void OnSaveAsClicked(object? sender, RoutedEventArgs e) => RunSafe(() => SaveDocumentAsync(_activeDoc, forceSaveAs: true), L.T("另存脚本失败", "Failed to save script"));
 
     private async Task<bool> SaveDocumentAsync(ScriptDocument doc, bool forceSaveAs)
     {
@@ -941,7 +1026,7 @@ public sealed partial class MainWindow : Window
                 Title = L.T("保存 VapourSynth 脚本", "Save VapourSynth Script"),
                 SuggestedFileName = doc.DisplayTitle,
                 DefaultExtension = "vpy",
-                FileTypeChoices = [new FilePickerFileType("VapourSynth Script") { Patterns = ["*.vpy", "*.py"] }]
+                FileTypeChoices = [new FilePickerFileType(L.T("VapourSynth 脚本", "VapourSynth Script")) { Patterns = ["*.vpy", "*.py"] }]
             });
             targetPath = picked?.TryGetLocalPath();
             if (string.IsNullOrWhiteSpace(targetPath)) return false;
@@ -965,7 +1050,7 @@ public sealed partial class MainWindow : Window
             RebuildTabStrip();
         }
         StatusText.Text = L.T($"已保存 {targetPath}", $"Saved {targetPath}");
-        if (_settings.AutoReloadPreviewOnSave && _previewWindow is not null && ReferenceEquals(doc, _activeDoc))
+        if (_settings.AutoReloadPreviewOnSave && _previewWindow is not null && ReferenceEquals(doc, GetPreviewTargetDoc()))
         {
             await ReloadActivePreviewAsync();
         }
@@ -979,11 +1064,19 @@ public sealed partial class MainWindow : Window
         EditorSplitGrid.ColumnDefinitions[2].Width = split ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         EditorInnerSplitter.IsVisible = split;
         SecondaryEditor.IsVisible = split;
-        if (split) SecondaryEditor.Document = ScriptEditor.Document;
+        if (split)
+        {
+            SecondaryEditor.Document = ScriptEditor.Document;
+        }
+        else if (ReferenceEquals(_focusedEditor, SecondaryEditor))
+        {
+            _focusedEditor = ScriptEditor;
+            UpdateCursorIndicator();
+        }
     }
 
-    private void OnUndoClicked(object? sender, RoutedEventArgs e) => ScriptEditor.Undo();
-    private void OnRedoClicked(object? sender, RoutedEventArgs e) => ScriptEditor.Redo();
+    private void OnUndoClicked(object? sender, RoutedEventArgs e) => ActiveEditor.Undo();
+    private void OnRedoClicked(object? sender, RoutedEventArgs e) => ActiveEditor.Redo();
 
     private void OnPluginsDrawerToggled(object? sender, RoutedEventArgs e)
     {
@@ -992,7 +1085,7 @@ public sealed partial class MainWindow : Window
         EditorWorkspaceGrid.ColumnDefinitions[1].Width = show ? new GridLength(300) : new GridLength(0);
     }
 
-    private async void OnSettingsClicked(object? sender, RoutedEventArgs e) => await OpenSettingsDialogAsync(this);
+    private void OnSettingsClicked(object? sender, RoutedEventArgs e) => RunSafe(() => OpenSettingsDialogAsync(this), L.T("打开设置失败", "Failed to open settings"));
 
     private async Task OpenSettingsDialogAsync(Window owner)
     {
@@ -1000,8 +1093,18 @@ public sealed partial class MainWindow : Window
         await dlg.ShowDialog(owner);
         if (dlg.SavedSettings is { } updated)
         {
+            var prevBudget = _settings.CacheBudgetMb;
+            _cliThemeOverride = null;
             ApplySettings(updated, persist: true);
-            StatusText.Text = "Settings saved.";
+            if (updated.CacheBudgetMb != prevBudget && _worker.IsRunning)
+            {
+                StatusText.Text = L.T("设置已保存，正在重启 Worker 以应用新缓存上限...", "Settings saved — restarting worker to apply new cache budget...");
+                await RestartWorkerCoreAsync();
+            }
+            else
+            {
+                StatusText.Text = L.T("设置已保存。", "Settings saved.");
+            }
         }
     }
 
@@ -1014,15 +1117,7 @@ public sealed partial class MainWindow : Window
         }
         L.SetLanguage(_settings.Language);
 
-        if (Application.Current is not null)
-        {
-            Application.Current.RequestedThemeVariant = _settings.Theme switch
-            {
-                "dark" => ThemeVariant.Dark,
-                "light" => ThemeVariant.Light,
-                _ => ThemeVariant.Default
-            };
-        }
+        ApplyEffectiveTheme(_cliThemeOverride ?? _settings.Theme);
         ScriptEditor.FontSize = _settings.EditorFontSize;
         SecondaryEditor.FontSize = _settings.EditorFontSize;
         ScriptEditor.ShowLineNumbers = _settings.ShowLineNumbers;
@@ -1034,6 +1129,19 @@ public sealed partial class MainWindow : Window
         if (_settings.AutoDiagnostics) ScheduleDiagnostics();
     }
 
+    private static void ApplyEffectiveTheme(string theme)
+    {
+        if (Application.Current is not null)
+        {
+            Application.Current.RequestedThemeVariant = theme switch
+            {
+                "dark" => ThemeVariant.Dark,
+                "light" => ThemeVariant.Light,
+                _ => ThemeVariant.Default
+            };
+        }
+    }
+
     private void ApplyEditorThemeHighlighting()
     {
         var def = PythonHighlighting.GetDefinition(ActualThemeVariant == ThemeVariant.Dark);
@@ -1041,7 +1149,7 @@ public sealed partial class MainWindow : Window
         SecondaryEditor.SyntaxHighlighting = def;
     }
 
-    private async void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
@@ -1049,37 +1157,37 @@ public sealed partial class MainWindow : Window
         if (e.Key == Key.F5 && shift)
         {
             e.Handled = true;
-            await PreviewNodeAtCursorAsync();
+            RunSafe(PreviewNodeAtCursorAsync, L.T("预览节点失败", "Node preview failed"));
             return;
         }
         if (e.Key == Key.F5)
         {
             e.Handled = true;
-            await EvaluateAndRenderAsync();
+            RunSafe(() => EvaluateAndRenderAsync(), L.T("脚本求值失败", "Evaluation failed"));
             return;
         }
         if (e.Key == Key.F6)
         {
             e.Handled = true;
-            await OpenOrFocusPreviewWindowAsync();
+            RunSafe(OpenOrFocusPreviewWindowAsync, L.T("打开预览窗失败", "Failed to open preview window"));
             return;
         }
         if (e.Key == Key.F9)
         {
             e.Handled = true;
-            await SendOrExportCleanScriptAsync();
+            RunSafe(SendOrExportCleanScriptAsync, L.T("发送压制脚本失败", "Send to encode failed"));
             return;
         }
         if (ctrl && e.Key == Key.S)
         {
             e.Handled = true;
-            await SaveDocumentAsync(_activeDoc, forceSaveAs: shift);
+            RunSafe(() => SaveDocumentAsync(_activeDoc, forceSaveAs: shift), L.T("保存脚本失败", "Failed to save script"));
             return;
         }
         if (ctrl && e.Key == Key.W)
         {
             e.Handled = true;
-            await CloseDocumentAsync(_activeDoc);
+            RunSafe(() => CloseDocumentAsync(_activeDoc), L.T("关闭标签页失败", "Failed to close tab"));
             return;
         }
         if (ctrl && e.Key == Key.Tab && _documents.Count > 1)
@@ -1113,10 +1221,10 @@ public sealed partial class MainWindow : Window
         if (ctrl && e.Key == Key.OemComma)
         {
             e.Handled = true;
-            await OpenSettingsDialogAsync(this);
+            RunSafe(() => OpenSettingsDialogAsync(this), L.T("打开设置失败", "Failed to open settings"));
             return;
         }
-        if (ctrl && e.Key == Key.OemBackslash)
+        if (ctrl && e.Key is Key.OemPipe or Key.OemBackslash)
         {
             e.Handled = true;
             SplitEditorToggle.IsChecked = !(SplitEditorToggle.IsChecked == true);
@@ -1148,7 +1256,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnOpenPreviewWindowClicked(object? sender, RoutedEventArgs e) => await OpenOrFocusPreviewWindowAsync();
+    private void OnOpenPreviewWindowClicked(object? sender, RoutedEventArgs e) => RunSafe(OpenOrFocusPreviewWindowAsync, L.T("打开预览窗失败", "Failed to open preview window"));
 
     private async Task OpenOrFocusPreviewWindowAsync()
     {
@@ -1158,19 +1266,20 @@ public sealed partial class MainWindow : Window
             return;
         }
         var win = EnsurePreviewWindowOpen();
-        win.UpdateOutputs(_outputs, _activeDoc.ActiveOutputIndex, _activeDoc.CurrentFrame, _activeDoc.DisplayTitle);
+        var doc = GetPreviewTargetDoc();
+        win.UpdateOutputs(_outputs, doc.ActiveOutputIndex, doc.CurrentFrame, doc.DisplayTitle);
     }
 
-    private async void OnEvalClicked(object? sender, RoutedEventArgs e) => await EvaluateAndRenderAsync();
-    private async void OnPreviewNodeAtCursorClicked(object? sender, RoutedEventArgs e) => await PreviewNodeAtCursorAsync();
+    private void OnEvalClicked(object? sender, RoutedEventArgs e) => RunSafe(() => EvaluateAndRenderAsync(), L.T("脚本求值失败", "Evaluation failed"));
+    private void OnPreviewNodeAtCursorClicked(object? sender, RoutedEventArgs e) => RunSafe(PreviewNodeAtCursorAsync, L.T("预览节点失败", "Node preview failed"));
 
     private async Task PreviewNodeAtCursorAsync()
     {
-        var line = ScriptEditor.TextArea.Caret.Line;
+        var line = ActiveEditor.TextArea.Caret.Line;
         var node = ScriptPipeline.FindNodeAtOrBeforeLine(_activeDoc.Content, line);
         if (node is null)
         {
-            StatusText.Text = $"No clip assignment found at or before line {line}.";
+            StatusText.Text = L.T($"第 {line} 行及之前未找到滤镜变量赋值。", $"No clip assignment found at or before line {line}.");
             return;
         }
         await EvaluateNodeAsync(node);
@@ -1207,32 +1316,33 @@ public sealed partial class MainWindow : Window
 
     private async Task ReloadActivePreviewAsync()
     {
-        if (_stickyPreviewTarget is { } sticky && ReferenceEquals(sticky.Document, _activeDoc))
+        var targetDoc = GetPreviewTargetDoc();
+        if (_stickyPreviewTarget is { } sticky && ReferenceEquals(sticky.Document, targetDoc))
         {
-            var resolved = ResolveStickyNode(_activeDoc.Content, sticky);
+            var resolved = ResolveStickyNode(targetDoc.Content, sticky);
             if (resolved is not null)
             {
                 if (sticky.IsCompare)
                 {
-                    var cmp = SmartScriptEditor.BuildNodeCompareScript(_activeDoc.Content, resolved);
+                    var cmp = SmartScriptEditor.BuildNodeCompareScript(targetDoc.Content, resolved);
                     if (cmp is not null)
                     {
                         _stickyPreviewTarget = sticky with { LineNumber = resolved.LineNumber };
-                        await EvaluateScriptContentAsync(cmp.Script, $"Compare: {cmp.BeforeVariable} → {cmp.AfterVariable}", enableCompareWipe: true);
+                        await EvaluateScriptContentAsync(cmp.Script, $"Compare: {cmp.BeforeVariable} → {cmp.AfterVariable}", enableCompareWipe: true, targetDoc: targetDoc);
                         return;
                     }
                 }
                 else
                 {
                     _stickyPreviewTarget = sticky with { LineNumber = resolved.LineNumber };
-                    var wrapped = ScriptPipeline.BuildNodePreviewScript(_activeDoc.Content, resolved);
-                    await EvaluateScriptContentAsync(wrapped, $"Node: {resolved.Name} @ L{resolved.LineNumber}");
+                    var wrapped = ScriptPipeline.BuildNodePreviewScript(targetDoc.Content, resolved);
+                    await EvaluateScriptContentAsync(wrapped, $"Node: {resolved.Name} @ L{resolved.LineNumber}", targetDoc: targetDoc);
                     return;
                 }
             }
             _stickyPreviewTarget = null;
         }
-        await EvaluateAndRenderAsync();
+        await EvaluateAndRenderAsync(targetDoc: targetDoc);
     }
 
     private async Task EvaluateNodeAsync(PipelineNode node)
@@ -1258,20 +1368,33 @@ public sealed partial class MainWindow : Window
 
     private void JumpToEditorLine(int lineNumber, int column = 1)
     {
-        var clamped = Math.Clamp(lineNumber, 1, Math.Max(1, ScriptEditor.Document.LineCount));
-        ScriptEditor.TextArea.Caret.Line = clamped;
-        ScriptEditor.TextArea.Caret.Column = Math.Max(1, column);
-        ScriptEditor.ScrollToLine(clamped);
-        ScriptEditor.Focus();
+        var editor = ActiveEditor;
+        var clamped = Math.Clamp(lineNumber, 1, Math.Max(1, editor.Document.LineCount));
+        editor.TextArea.Caret.Line = clamped;
+        editor.TextArea.Caret.Column = Math.Max(1, column);
+        editor.ScrollToLine(clamped);
+        editor.Focus();
     }
 
-    private void ApplySmartEditResult(SmartScriptEditResult result, string statusMessage)
+    private void ApplySmartEditResult(SmartScriptEditResult result, string statusMessage) =>
+        ApplySmartEditResult(_activeDoc, result, statusMessage);
+
+    private void ApplySmartEditResult(ScriptDocument targetDoc, SmartScriptEditResult result, string statusMessage)
     {
-        if (!string.Equals(ScriptEditor.Document.Text, result.UpdatedScript, StringComparison.Ordinal))
+        var textDoc = GetOrCreateTextDocument(targetDoc);
+        if (!string.Equals(textDoc.Text, result.UpdatedScript, StringComparison.Ordinal))
         {
-            ScriptEditor.Document.Replace(0, ScriptEditor.Document.TextLength, result.UpdatedScript);
+            textDoc.Replace(0, textDoc.TextLength, result.UpdatedScript);
         }
-        JumpToEditorLine(result.TargetLineNumber);
+        if (ReferenceEquals(targetDoc, _activeDoc))
+        {
+            JumpToEditorLine(result.TargetLineNumber);
+        }
+        else
+        {
+            targetDoc.Content = result.UpdatedScript;
+            RebuildTabStrip();
+        }
         StatusText.Text = statusMessage;
     }
 
@@ -1333,14 +1456,14 @@ public sealed partial class MainWindow : Window
 
         flyout.Items.Add(new Separator());
         var manageItem = new MenuItem { Header = L.T("管理片段与模板库...", "Manage Snippet & Template Library...") };
-        manageItem.Click += async (_, _) => await OpenUserLibraryDialogAsync();
+        manageItem.Click += (_, _) => RunSafe(OpenUserLibraryDialogAsync, L.T("打开片段库失败", "Failed to open library"));
         flyout.Items.Add(manageItem);
     }
 
     private void ApplySnippetToActiveScript(UserSnippet snippet)
     {
         var res = UserLibraryStore.ApplySnippet(_activeDoc.Content, snippet);
-        ApplySmartEditResult(res, $"Inserted snippet '{snippet.Name}' -> '{res.ResolvedVariableName}'.");
+        ApplySmartEditResult(res, L.T($"已插入片段 '{snippet.Name}' -> '{res.ResolvedVariableName}'。", $"Inserted snippet '{snippet.Name}' -> '{res.ResolvedVariableName}'."));
     }
 
     private async Task OpenUserLibraryDialogAsync()
@@ -1354,7 +1477,7 @@ public sealed partial class MainWindow : Window
         else if (dlg.TemplateToOpen is { } tpl)
         {
             OpenOrCreateTab($"{tpl.Name}.vpy", tpl.Content, null);
-            StatusText.Text = $"Opened template '{tpl.Name}'.";
+            StatusText.Text = L.T($"已打开模板 '{tpl.Name}'。", $"Opened template '{tpl.Name}'.");
         }
     }
 
@@ -1372,29 +1495,35 @@ public sealed partial class MainWindow : Window
             : L.T("FrameInfo 信息叠加 (受管开关)", "FrameInfo Overlay (Managed)");
     }
 
-    private async void OnToggleSmartSamplingClicked(object? sender, RoutedEventArgs e)
+    private void OnToggleSmartSamplingClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         var res = SmartScriptEditor.ToggleSmartSampling(_activeDoc.Content);
         var enabled = SmartScriptEditor.IsSmartSamplingEnabled(res.UpdatedScript);
-        ApplySmartEditResult(res, enabled ? "Enabled Smart Sampling (SelectRangeEvery)." : "Disabled Smart Sampling.");
+        ApplySmartEditResult(res, enabled
+            ? L.T("已开启智能抽帧采样 (SelectRangeEvery)。", "Enabled Smart Sampling (SelectRangeEvery).")
+            : L.T("已关闭智能抽帧采样。", "Disabled Smart Sampling."));
         if (_previewWindow is not null) await EvaluateAndRenderAsync();
-    }
+    }, L.T("切换智能采样失败", "Failed to toggle smart sampling"));
 
-    private async void OnToggleAbCompareClicked(object? sender, RoutedEventArgs e)
+    private void OnToggleAbCompareClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
-        var res = SmartScriptEditor.ToggleBeforeAfterCompare(_activeDoc.Content, ScriptEditor.TextArea.Caret.Line);
+        var res = SmartScriptEditor.ToggleBeforeAfterCompare(_activeDoc.Content, ActiveEditor.TextArea.Caret.Line);
         var enabled = SmartScriptEditor.IsBeforeAfterCompareEnabled(res.UpdatedScript);
-        ApplySmartEditResult(res, enabled ? $"Enabled Before/After Compare ({res.ResolvedVariableName})." : "Restored original script outputs.");
+        ApplySmartEditResult(res, enabled
+            ? L.T($"已开启滤镜前后对比 ({res.ResolvedVariableName})。", $"Enabled Before/After Compare ({res.ResolvedVariableName}).")
+            : L.T("已恢复原始脚本输出。", "Restored original script outputs."));
         if (_previewWindow is not null) await EvaluateAndRenderAsync(enableCompareWipe: enabled);
-    }
+    }, L.T("切换滤镜对比失败", "Failed to toggle before/after compare"));
 
-    private async void OnToggleFrameInfoClicked(object? sender, RoutedEventArgs e)
+    private void OnToggleFrameInfoClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         var res = SmartScriptEditor.ToggleFrameInfo(_activeDoc.Content);
         var enabled = SmartScriptEditor.IsFrameInfoEnabled(res.UpdatedScript);
-        ApplySmartEditResult(res, enabled ? "Enabled managed FrameInfo overlay." : "Disabled managed FrameInfo overlay.");
+        ApplySmartEditResult(res, enabled
+            ? L.T("已开启受管 FrameInfo 叠加。", "Enabled managed FrameInfo overlay.")
+            : L.T("已关闭受管 FrameInfo 叠加。", "Disabled managed FrameInfo overlay."));
         if (_previewWindow is not null) await EvaluateAndRenderAsync();
-    }
+    }, L.T("切换 FrameInfo 失败", "Failed to toggle FrameInfo"));
 
     private void OnShowFindClicked(object? sender, RoutedEventArgs e) => ShowFindBar(showReplace: false);
     private void OnShowReplaceClicked(object? sender, RoutedEventArgs e) => ShowFindBar(showReplace: true);
@@ -1407,9 +1536,10 @@ public sealed partial class MainWindow : Window
         FindRowGrid.IsVisible = true;
         ReplaceRowGrid.IsVisible = showReplace;
         GoToLineRowGrid.IsVisible = false;
-        if (!string.IsNullOrEmpty(ScriptEditor.SelectedText) && !ScriptEditor.SelectedText.Contains('\n'))
+        var selected = ActiveEditor.SelectedText;
+        if (!string.IsNullOrEmpty(selected) && !selected.Contains('\n'))
         {
-            FindTextBox.Text = ScriptEditor.SelectedText;
+            FindTextBox.Text = selected;
         }
         FindTextBox.Focus();
         FindTextBox.SelectAll();
@@ -1421,7 +1551,7 @@ public sealed partial class MainWindow : Window
         FindRowGrid.IsVisible = false;
         ReplaceRowGrid.IsVisible = false;
         GoToLineRowGrid.IsVisible = true;
-        GoToLineTextBox.Text = ScriptEditor.TextArea.Caret.Line.ToString();
+        GoToLineTextBox.Text = ActiveEditor.TextArea.Caret.Line.ToString();
         GoToLineTextBox.Focus();
         GoToLineTextBox.SelectAll();
     }
@@ -1430,7 +1560,7 @@ public sealed partial class MainWindow : Window
     {
         FindBarBorder.IsVisible = false;
         FindStatusText.Text = string.Empty;
-        ScriptEditor.Focus();
+        ActiveEditor.Focus();
     }
 
     private void OnFindTextBoxKeyDown(object? sender, KeyEventArgs e)
@@ -1498,31 +1628,35 @@ public sealed partial class MainWindow : Window
             return false;
         }
 
-        var text = ScriptEditor.Document.Text;
+        var editor = ActiveEditor;
+        var text = editor.Document.Text;
         var cmp = FindMatchCaseCheck.IsChecked == true ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         var idx = -1;
         if (backwards)
         {
-            var start = Math.Max(0, ScriptEditor.SelectionStart - 1);
-            if (start > 0 && text.Length > 0) idx = text.LastIndexOf(query, Math.Min(start, text.Length - 1), cmp);
+            if (editor.SelectionStart > 0 && text.Length > 0)
+            {
+                var start = Math.Min(editor.SelectionStart - 1, text.Length - 1);
+                idx = text.LastIndexOf(query, start, cmp);
+            }
             if (idx < 0 && text.Length > 0) idx = text.LastIndexOf(query, text.Length - 1, cmp);
         }
         else
         {
-            var start = Math.Min(text.Length, ScriptEditor.SelectionStart + ScriptEditor.SelectionLength);
+            var start = Math.Min(text.Length, editor.SelectionStart + editor.SelectionLength);
             idx = text.IndexOf(query, start, cmp);
             if (idx < 0) idx = text.IndexOf(query, 0, cmp);
         }
 
         if (idx < 0)
         {
-            FindStatusText.Text = "No matches";
+            FindStatusText.Text = L.T("无匹配", "No matches");
             return false;
         }
 
-        ScriptEditor.Select(idx, query.Length);
-        var loc = ScriptEditor.Document.GetLocation(idx);
-        ScriptEditor.ScrollToLine(loc.Line);
+        editor.Select(idx, query.Length);
+        var loc = editor.Document.GetLocation(idx);
+        editor.ScrollToLine(loc.Line);
         FindStatusText.Text = $"Ln {loc.Line}";
         return true;
     }
@@ -1533,12 +1667,13 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrEmpty(query)) return;
         var replacement = ReplaceTextBox.Text ?? string.Empty;
         var cmp = FindMatchCaseCheck.IsChecked == true ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var editor = ActiveEditor;
 
-        if (string.Equals(ScriptEditor.SelectedText, query, cmp))
+        if (string.Equals(editor.SelectedText, query, cmp))
         {
-            var start = ScriptEditor.SelectionStart;
-            ScriptEditor.Document.Replace(start, ScriptEditor.SelectionLength, replacement);
-            ScriptEditor.Select(start, replacement.Length);
+            var start = editor.SelectionStart;
+            editor.Document.Replace(start, editor.SelectionLength, replacement);
+            editor.Select(start, replacement.Length);
         }
         FindNext(backwards: false);
     }
@@ -1549,7 +1684,8 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrEmpty(query)) return;
         var replacement = ReplaceTextBox.Text ?? string.Empty;
         var cmp = FindMatchCaseCheck.IsChecked == true ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        var text = ScriptEditor.Document.Text;
+        var editor = ActiveEditor;
+        var text = editor.Document.Text;
         var count = 0;
         var sb = new StringBuilder(text.Length);
         var pos = 0;
@@ -1569,68 +1705,74 @@ public sealed partial class MainWindow : Window
 
         if (count > 0)
         {
-            ScriptEditor.Document.Replace(0, ScriptEditor.Document.TextLength, sb.ToString());
-            FindStatusText.Text = $"Replaced {count}";
+            editor.Document.Replace(0, editor.Document.TextLength, sb.ToString());
+            FindStatusText.Text = L.T($"已替换 {count} 处", $"Replaced {count}");
         }
         else
         {
-            FindStatusText.Text = "No matches";
+            FindStatusText.Text = L.T("无匹配", "No matches");
         }
     }
 
-    private Task EvaluateAndRenderAsync(bool enableCompareWipe = false)
+    private Task EvaluateAndRenderAsync(bool enableCompareWipe = false, ScriptDocument? targetDoc = null)
     {
+        var doc = targetDoc ?? _activeDoc;
         _stickyPreviewTarget = null;
-        var autoWipe = enableCompareWipe || SmartScriptEditor.IsBeforeAfterCompareEnabled(_activeDoc.Content);
-        return EvaluateScriptContentAsync(_activeDoc.Content, null, autoWipe);
+        var autoWipe = enableCompareWipe || SmartScriptEditor.IsBeforeAfterCompareEnabled(doc.Content);
+        return EvaluateScriptContentAsync(doc.Content, null, autoWipe, doc);
     }
 
-    private async Task EvaluateScriptContentAsync(string scriptContent, string? bannerLabel, bool enableCompareWipe = false)
+    private async Task EvaluateScriptContentAsync(string scriptContent, string? bannerLabel, bool enableCompareWipe = false, ScriptDocument? targetDoc = null)
     {
+        var doc = targetDoc ?? _activeDoc;
         try
         {
             if (!_worker.IsRunning) await EnsureWorkerStartedAsync();
+            if (!_worker.IsRunning) return;
 
-            var scriptPath = _activeDoc.FilePath ?? _activeDoc.Title;
-            var workDir = _activeDoc.FilePath is not null ? Path.GetDirectoryName(_activeDoc.FilePath) : null;
+            var scriptPath = doc.FilePath ?? doc.Title;
+            var workDir = doc.FilePath is not null ? Path.GetDirectoryName(doc.FilePath) : null;
             var eval = await _worker.EvalScriptAsync(scriptContent, scriptPath, workDir);
             _outputs = eval.Outputs;
             if (eval.Outputs.Count == 0)
             {
-                StatusText.Text = "Script evaluated with 0 video outputs.";
+                StatusText.Text = L.T("脚本求值完成，但没有视频输出。", "Script evaluated with 0 video outputs.");
                 UpdatePreviewStateText();
                 return;
             }
 
             var preview = EnsurePreviewWindowOpen();
-            _previewBoundDoc = _activeDoc;
+            _previewBoundDoc = doc;
             preview.UpdateOutputs(
                 eval.Outputs,
-                _activeDoc.ActiveOutputIndex,
-                _activeDoc.CurrentFrame,
-                bannerLabel ?? _activeDoc.DisplayTitle,
+                doc.ActiveOutputIndex,
+                doc.CurrentFrame,
+                bannerLabel ?? doc.DisplayTitle,
                 enableCompareWipe,
-                sessionScriptPath: _activeDoc.FilePath,
+                sessionScriptPath: doc.FilePath,
                 preserveSessionBinding: _stickyPreviewTarget is not null);
             UpdatePreviewStateText();
 
             var label = bannerLabel ?? $"[{eval.Outputs[0].Index}] {eval.Outputs[0].Name}";
-            StatusText.Text = $"Evaluated {eval.Outputs.Count} output(s) in {eval.EvalMs:F2} ms · {label}";
+            StatusText.Text = L.T(
+                $"已求值 {eval.Outputs.Count} 路输出 ({eval.EvalMs:F2} ms) · {label}",
+                $"Evaluated {eval.Outputs.Count} output(s) in {eval.EvalMs:F2} ms · {label}");
         }
         catch (Exception ex)
         {
-            ReportError("Script error (editor preserved)", ex.Message);
+            ReportError(L.T("脚本错误（已保留编辑器内容）", "Script error (editor preserved)"), ex.Message);
         }
     }
 
     private void InsertSnippetIntoEditor(string snippet)
     {
         if (string.IsNullOrWhiteSpace(snippet)) return;
-        var doc = ScriptEditor.Document;
-        var offset = ScriptEditor.CaretOffset;
+        var editor = ActiveEditor;
+        var doc = editor.Document;
+        var offset = editor.CaretOffset;
         var prefix = offset > 0 && doc.GetCharAt(offset - 1) != '\n' ? Environment.NewLine : string.Empty;
         doc.Insert(offset, prefix + snippet + Environment.NewLine);
-        StatusText.Text = $"Inserted: {snippet.Split('\n')[0]}";
+        StatusText.Text = L.T($"已插入：{snippet.Split('\n')[0]}", $"Inserted: {snippet.Split('\n')[0]}");
     }
 
     private async Task LoadPluginCatalogAsync()
@@ -1649,13 +1791,15 @@ public sealed partial class MainWindow : Window
                     _allPluginFunctions.Add(new PluginFunctionItem(p.Namespace, f.Name, f.Arguments));
                 }
             }
-            PluginSummaryText.Text = $"{res.PluginCount} plugins · {_allPluginFunctions.Count} funcs ({res.ElapsedMs:F2} ms)";
+            PluginSummaryText.Text = L.T(
+                $"{res.PluginCount} 个插件 · {_allPluginFunctions.Count} 个函数 ({res.ElapsedMs:F2} ms)",
+                $"{res.PluginCount} plugins · {_allPluginFunctions.Count} funcs ({res.ElapsedMs:F2} ms)");
             RefreshPluginFilter();
             ScheduleDiagnostics();
         }
         catch (Exception ex)
         {
-            PluginSummaryText.Text = $"Introspection failed: {ex.Message}";
+            PluginSummaryText.Text = L.T($"插件内省失败：{ex.Message}", $"Introspection failed: {ex.Message}");
         }
     }
 
@@ -1675,7 +1819,7 @@ public sealed partial class MainWindow : Window
     private void InsertSelectedPluginFunction()
     {
         if (PluginFunctionsList.SelectedItem is not PluginFunctionItem item) return;
-        var clipVar = ScriptPipeline.FindNodeAtOrBeforeLine(_activeDoc.Content, ScriptEditor.TextArea.Caret.Line)?.Name ?? "clip";
+        var clipVar = ScriptPipeline.FindNodeAtOrBeforeLine(_activeDoc.Content, ActiveEditor.TextArea.Caret.Line)?.Name ?? "clip";
         var takesClip = item.Arguments.Contains(":vnode", StringComparison.OrdinalIgnoreCase)
             || item.Arguments.StartsWith("clip:", StringComparison.OrdinalIgnoreCase);
         var call = takesClip
@@ -1723,21 +1867,21 @@ public sealed partial class MainWindow : Window
             var warns = res.Diagnostics.Count(d => d.Severity == "warning");
             if (errs > 0)
             {
-                DiagnosticsBadgeButton.Content = $"✕ {errs} err ({res.ElapsedMs:F1} ms)";
+                DiagnosticsBadgeButton.Content = L.T($"✕ {errs} 错误 ({res.ElapsedMs:F1} ms)", $"✕ {errs} err ({res.ElapsedMs:F1} ms)");
                 DiagnosticsBadgeButton.Foreground = this.FindResource("AppErrorBrush") as IBrush ?? Brushes.Red;
                 ToolTip.SetTip(DiagnosticsBadgeButton, $"L{res.Diagnostics[0].Line}: {res.Diagnostics[0].Message}");
             }
             else if (warns > 0)
             {
-                DiagnosticsBadgeButton.Content = $"⚠ {warns} warn ({res.ElapsedMs:F1} ms)";
+                DiagnosticsBadgeButton.Content = L.T($"⚠ {warns} 警告 ({res.ElapsedMs:F1} ms)", $"⚠ {warns} warn ({res.ElapsedMs:F1} ms)");
                 DiagnosticsBadgeButton.Foreground = this.FindResource("AppWarningBrush") as IBrush ?? Brushes.Orange;
                 ToolTip.SetTip(DiagnosticsBadgeButton, $"L{res.Diagnostics[0].Line}: {res.Diagnostics[0].Message}");
             }
             else
             {
-                DiagnosticsBadgeButton.Content = $"✓ OK ({res.ElapsedMs:F1} ms)";
+                DiagnosticsBadgeButton.Content = L.T($"✓ 正常 ({res.ElapsedMs:F1} ms)", $"✓ OK ({res.ElapsedMs:F1} ms)");
                 DiagnosticsBadgeButton.Foreground = this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray;
-                ToolTip.SetTip(DiagnosticsBadgeButton, "No syntax or VapourSynth plugin warnings");
+                ToolTip.SetTip(DiagnosticsBadgeButton, L.T("无语法或 VapourSynth 插件警告", "No syntax or VapourSynth plugin warnings"));
             }
         });
     }
@@ -1746,7 +1890,7 @@ public sealed partial class MainWindow : Window
     {
         if (_latestDiagnostics.Count == 0)
         {
-            StatusText.Text = "No syntax or VapourSynth plugin diagnostics.";
+            StatusText.Text = L.T("没有语法或 VapourSynth 插件诊断项。", "No syntax or VapourSynth plugin diagnostics.");
             return;
         }
         foreach (var d in _latestDiagnostics)
@@ -1756,14 +1900,10 @@ public sealed partial class MainWindow : Window
         LogExpander.IsExpanded = true;
 
         var first = _latestDiagnostics[0];
-        var line = Math.Clamp((int)first.Line, 1, ScriptEditor.Document.LineCount);
-        ScriptEditor.TextArea.Caret.Line = line;
-        ScriptEditor.TextArea.Caret.Column = Math.Max(1, (int)first.Column);
-        ScriptEditor.ScrollToLine(line);
-        ScriptEditor.Focus();
+        JumpToEditorLine((int)first.Line, (int)first.Column);
     }
 
-    private async void OnSendToFeClicked(object? sender, RoutedEventArgs e) => await SendOrExportCleanScriptAsync();
+    private void OnSendToFeClicked(object? sender, RoutedEventArgs e) => RunSafe(SendOrExportCleanScriptAsync, L.T("发送压制脚本失败", "Send to encode failed"));
 
     private async Task SendOrExportCleanScriptAsync()
     {
@@ -1771,7 +1911,7 @@ public sealed partial class MainWindow : Window
         var cleaned = SmartScriptEditor.AutoFixForEncode(_activeDoc.Content);
         if (string.IsNullOrWhiteSpace(cleaned))
         {
-            StatusText.Text = "Script is empty.";
+            StatusText.Text = L.T("脚本为空。", "Script is empty.");
             return;
         }
         if (report.HasAnyIssue)
@@ -1786,7 +1926,7 @@ public sealed partial class MainWindow : Window
         if (sent)
         {
             StatusText.Text = string.IsNullOrWhiteSpace(reply)
-                ? $"Sent preflight-cleaned script to FlowEncode ({pipe})."
+                ? L.T($"已将预检清理后的脚本发送至 FlowEncode ({pipe})。", $"Sent preflight-cleaned script to FlowEncode ({pipe}).")
                 : $"FlowEncode: {reply}";
             return;
         }
@@ -1795,12 +1935,12 @@ public sealed partial class MainWindow : Window
         {
             await Clipboard.SetTextAsync(cleaned);
             StatusText.Text = report.HasAnyIssue
-                ? $"Preflight cleaned ({report.FormatSummary()}) — copied encode script to clipboard."
-                : "Preflight OK — copied clean encode script to clipboard.";
+                ? L.T($"预检已清理 ({report.FormatSummary()}) — 已复制干净压制脚本到剪贴板。", $"Preflight cleaned ({report.FormatSummary()}) — copied encode script to clipboard.")
+                : L.T("预检通过 — 已复制干净压制脚本到剪贴板。", "Preflight OK — copied clean encode script to clipboard.");
         }
         else
         {
-            StatusText.Text = $"Preflight: {report.FormatSummary()}";
+            StatusText.Text = L.T($"预检：{report.FormatSummary()}", $"Preflight: {report.FormatSummary()}");
         }
     }
 
@@ -1817,7 +1957,9 @@ public sealed partial class MainWindow : Window
 
             if (req.Theme is "dark" or "light" or "system")
             {
-                ApplySettings(_settings with { Theme = req.Theme }, persist: false);
+                _cliThemeOverride = req.Theme;
+                ApplyEffectiveTheme(req.Theme);
+                ApplyEditorThemeHighlighting();
             }
 
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
@@ -1825,7 +1967,12 @@ public sealed partial class MainWindow : Window
 
             switch (req.Action)
             {
-                case "open" or "preview" when !string.IsNullOrWhiteSpace(req.Path) && File.Exists(req.Path):
+                case "open" or "preview" when !string.IsNullOrWhiteSpace(req.Path):
+                    if (!File.Exists(req.Path))
+                    {
+                        StatusText.Text = L.T($"文件不存在：{req.Path}", $"File not found: {req.Path}");
+                        break;
+                    }
                     await OpenLocalPathAsync(req.Path);
                     if (req.Frame is { } openFrame) _previewWindow?.SeekToFrame(openFrame);
                     break;
@@ -1857,15 +2004,18 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            ReportError("Bridge command failed", ex.Message);
+            ReportError(L.T("桥接指令失败", "Bridge command failed"), ex.Message);
         }
     }
 
-    private async void OnRestartWorkerClicked(object? sender, RoutedEventArgs e)
+    private void OnRestartWorkerClicked(object? sender, RoutedEventArgs e) => RunSafe(RestartWorkerCoreAsync, L.T("重启 Worker 失败", "Failed to restart worker"));
+
+    private async Task RestartWorkerCoreAsync()
     {
         _outputs = [];
         _previewWindow?.ResetForWorkerRestart();
-        StatusText.Text = "Restarting isolated vsscope-worker...";
+        UpdatePreviewStateText();
+        StatusText.Text = L.T("正在重启独立 vsscope-worker 进程...", "Restarting isolated vsscope-worker...");
         await EnsureWorkerStartedAsync();
     }
 
@@ -1886,13 +2036,13 @@ public sealed partial class MainWindow : Window
         LogTextBox.Text = _logBuffer.ToString();
     }
 
-    private async void OnCopyLogClicked(object? sender, RoutedEventArgs e)
+    private void OnCopyLogClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         if (Clipboard is not null && !string.IsNullOrEmpty(LogTextBox.Text))
         {
             await Clipboard.SetTextAsync(LogTextBox.Text);
         }
-    }
+    }, L.T("复制日志失败", "Failed to copy log"));
 
     private void OnClearLogClicked(object? sender, RoutedEventArgs e)
     {
@@ -1914,12 +2064,9 @@ public sealed partial class MainWindow : Window
         if ((ScriptPipeline.TryParseErrorLine(clickedLine, out var line)
                 || ScriptPipeline.TryParseErrorLine(text, out line))
             && line >= 1
-            && line <= ScriptEditor.Document.LineCount)
+            && line <= ActiveEditor.Document.LineCount)
         {
-            ScriptEditor.TextArea.Caret.Line = line;
-            ScriptEditor.TextArea.Caret.Column = 1;
-            ScriptEditor.ScrollToLine(line);
-            ScriptEditor.Focus();
+            JumpToEditorLine(line);
         }
     }
 }

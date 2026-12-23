@@ -3,11 +3,11 @@
         x:Class="VSScope.App.SettingsWindow"
         Title="Settings — VSScope"
         Icon="avares://VSScope/Assets/AppIcon.png"
-        Width="530"
-        Height="660"
+        Width="540"
+        Height="600"
         MinWidth="470"
-        MinHeight="520"
-        CanResize="False"
+        MinHeight="460"
+        CanResize="True"
         WindowStartupLocation="CenterOwner"
         TransparencyLevelHint="Mica,AcrylicBlur,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
@@ -133,8 +133,8 @@
     <!-- Dialog Footer -->
     <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
       <Button x:Name="ResetBtn" Grid.Column="0" Click="OnResetDefaultsClicked" />
-      <Button x:Name="CancelBtn" Grid.Column="2" Width="82" Click="OnCancelClicked" />
-      <Button x:Name="SaveBtn" Grid.Column="3" Classes="accent" Width="88" Click="OnSaveClicked" />
+      <Button x:Name="CancelBtn" Grid.Column="2" Width="82" IsCancel="True" Click="OnCancelClicked" />
+      <Button x:Name="SaveBtn" Grid.Column="3" Classes="accent" Width="88" IsDefault="True" Click="OnSaveClicked" />
     </Grid>
   </Grid>
 </Window>

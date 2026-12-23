@@ -36,16 +36,9 @@ internal sealed partial class ScriptSessionsJsonContext : JsonSerializerContext;
 public static class ScriptSessionStore
 {
     private const int MaxEntries = 100;
+    private static readonly Lock SaveSync = new();
 
-    public static string GetDefaultPath()
-    {
-        var baseDir = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        if (string.IsNullOrWhiteSpace(baseDir))
-        {
-            baseDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
-        }
-        return Path.Combine(baseDir, "VSScope", "sessions.json");
-    }
+    public static string GetDefaultPath() => Path.Combine(AppSettingsStore.GetConfigDirectory(), "sessions.json");
 
     public static string NormalizeKey(string scriptPath)
     {
@@ -95,13 +88,11 @@ public static class ScriptSessionStore
             entries.RemoveRange(MaxEntries, entries.Count - MaxEntries);
         }
 
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
-
         var json = JsonSerializer.Serialize(new ScriptSessionsDocument(entries), ScriptSessionsJsonContext.Default.ScriptSessionsDocument);
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, json);
-        File.Move(tmp, path, overwrite: true);
+        lock (SaveSync)
+        {
+            AppSettingsStore.WriteAllTextAtomic(path, json);
+        }
     }
 
     private static List<ScriptSessionState> ReadAll(string path)

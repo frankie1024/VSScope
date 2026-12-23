@@ -64,6 +64,7 @@ public sealed partial class UserLibraryWindow : Window
         TabTemplatesButton.IsChecked = !isSnippets;
         SnippetsPanel.IsVisible = isSnippets;
         TemplatesPanel.IsVisible = !isSnippets;
+        PlaceholderHintText.IsVisible = isSnippets;
     }
 
     private void RefreshLists()
@@ -71,18 +72,33 @@ public sealed partial class UserLibraryWindow : Window
         _suppressUiEvents = true;
         try
         {
-            SnippetsList.ItemsSource = _library.Snippets
+            var snippetRows = _library.Snippets
                 .Select(s => new LibraryItemRow(s.Id, s.IsPinned ? $"★ {s.Name}" : s.Name))
                 .ToArray();
-            TemplatesList.ItemsSource = _library.ScriptTemplates
+            var templateRows = _library.ScriptTemplates
                 .Select(t => new LibraryItemRow(t.Id, t.IsPinned ? $"★ {t.Name}" : t.Name))
                 .ToArray();
+            SnippetsList.ItemsSource = snippetRows;
+            TemplatesList.ItemsSource = templateRows;
+
+            if (_editingSnippetId is not null)
+            {
+                var idx = Array.FindIndex(snippetRows, r => r.Id == _editingSnippetId);
+                SnippetsList.SelectedIndex = idx;
+            }
+            if (_editingTemplateId is not null)
+            {
+                var idx = Array.FindIndex(templateRows, r => r.Id == _editingTemplateId);
+                TemplatesList.SelectedIndex = idx;
+            }
         }
         finally
         {
             _suppressUiEvents = false;
         }
-        StatusText.Text = $"{_library.Snippets.Count} user snippet(s) · {_library.ScriptTemplates.Count} script template(s)";
+        StatusText.Text = L.T(
+            $"共 {_library.Snippets.Count} 个自定义片段 · {_library.ScriptTemplates.Count} 个脚本模板",
+            $"{_library.Snippets.Count} user snippet(s) · {_library.ScriptTemplates.Count} script template(s)");
     }
 
     private void OnSnippetSelected(object? sender, SelectionChangedEventArgs e)
@@ -133,20 +149,25 @@ public sealed partial class UserLibraryWindow : Window
         var code = SnippetCodeBox.Text;
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(code))
         {
-            StatusText.Text = "Snippet name and code are required.";
+            StatusText.Text = L.T("片段名称和代码不能为空。", "Snippet name and code are required.");
             return null;
         }
 
+        var prevIds = new HashSet<string>(_library.Snippets.Select(static s => s.Id), StringComparer.Ordinal);
         _library = UserLibraryStore.AddOrUpdateSnippet(
             name,
             code,
             SnippetVarBox.Text,
             SnippetImportBox.Text,
             _editingSnippetId);
-        var saved = _library.Snippets.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+        var saved = (_editingSnippetId is not null
+            ? _library.Snippets.FirstOrDefault(s => s.Id == _editingSnippetId)
+            : null)
+            ?? _library.Snippets.FirstOrDefault(s => !prevIds.Contains(s.Id))
+            ?? _library.Snippets.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
         _editingSnippetId = saved?.Id;
         RefreshLists();
-        StatusText.Text = $"Saved snippet '{name}'.";
+        StatusText.Text = L.T($"已保存片段“{name}”。", $"Saved snippet '{name}'.");
         return saved;
     }
 
@@ -182,7 +203,7 @@ public sealed partial class UserLibraryWindow : Window
     private void OnLoadCurrentScriptClicked(object? sender, RoutedEventArgs e)
     {
         TemplateContentBox.Text = _currentScript;
-        StatusText.Text = "Loaded current editor script into template draft.";
+        StatusText.Text = L.T("已将当前编辑器脚本载入模板草稿。", "Loaded current editor script into template draft.");
     }
 
     private void OnPinTemplateClicked(object? sender, RoutedEventArgs e)
@@ -208,15 +229,20 @@ public sealed partial class UserLibraryWindow : Window
         var content = TemplateContentBox.Text;
         if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(content))
         {
-            StatusText.Text = "Template name and script content are required.";
+            StatusText.Text = L.T("模板名称和脚本内容不能为空。", "Template name and script content are required.");
             return null;
         }
 
+        var prevIds = new HashSet<string>(_library.ScriptTemplates.Select(static t => t.Id), StringComparer.Ordinal);
         _library = UserLibraryStore.AddOrUpdateTemplate(name, content, _editingTemplateId);
-        var saved = _library.ScriptTemplates.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
+        var saved = (_editingTemplateId is not null
+            ? _library.ScriptTemplates.FirstOrDefault(t => t.Id == _editingTemplateId)
+            : null)
+            ?? _library.ScriptTemplates.FirstOrDefault(t => !prevIds.Contains(t.Id))
+            ?? _library.ScriptTemplates.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
         _editingTemplateId = saved?.Id;
         RefreshLists();
-        StatusText.Text = $"Saved script template '{name}'.";
+        StatusText.Text = L.T($"已保存脚本模板“{name}”。", $"Saved script template '{name}'.");
         return saved;
     }
 

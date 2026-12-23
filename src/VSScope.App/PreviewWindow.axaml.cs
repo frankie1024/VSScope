@@ -127,7 +127,7 @@ public sealed partial class PreviewWindow : Window
 
         _renderScheduler = new LatestWinsScheduler<FrameRenderRequest>(
             ExecuteRenderRequestAsync,
-            ex => Dispatcher.UIThread.Post(() => ReportError("Render error", ex.Message)));
+            ex => Dispatcher.UIThread.Post(() => ReportError(L.T("渲染错误", "Render error"), ex.Message)));
         _pipetteScheduler = new LatestWinsScheduler<PipetteRequest>(
             ExecutePipetteRequestAsync,
             _ => { });
@@ -161,14 +161,14 @@ public sealed partial class PreviewWindow : Window
 
         AddHandler(DragDrop.DropEvent, OnFileDropped);
         KeyDown += OnWindowKeyDown;
-        Opened += async (_, _) =>
+        Opened += (_, _) => RunSafe(async () =>
         {
             await EnsureGpuInteropReadyAsync();
             if (_activeOutput is not null)
             {
                 ScheduleActiveFrameRender();
             }
-        };
+        }, L.T("预览初始化失败", "Preview initialization failed"));
         Closed += (_, _) =>
         {
             _isClosing = true;
@@ -194,14 +194,36 @@ public sealed partial class PreviewWindow : Window
         };
     }
 
+    private async void RunSafe(Func<Task> action, string errorTitle)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            if (!_isClosing) ReportError(errorTitle, ex.Message);
+        }
+    }
+
     private void RestorePreviewGeometry(AppSettings s)
     {
         if (s.PreviewWidth is >= 920 and <= 3840) Width = s.PreviewWidth.Value;
         if (s.PreviewHeight is >= 580 and <= 2160) Height = s.PreviewHeight.Value;
         if (s.PreviewX is { } px && s.PreviewY is { } py && px > -1920 && px < 7680 && py > -1080 && py < 4320)
         {
-            WindowStartupLocation = WindowStartupLocation.Manual;
-            Position = new PixelPoint(px, py);
+            var pt = new PixelPoint(px, py);
+            var screens = Screens?.All;
+            var visible = screens is null || screens.Count == 0 || screens.Any(sc =>
+            {
+                var wa = sc.WorkingArea;
+                return pt.X + 120 > wa.X && pt.X < wa.Right - 80 && pt.Y + 40 > wa.Y && pt.Y < wa.Bottom - 80;
+            });
+            if (visible)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Position = pt;
+            }
         }
     }
 
@@ -267,6 +289,7 @@ public sealed partial class PreviewWindow : Window
         BasketClearBtn.Content = L.T("清空", "Clear");
         ScanWorstButton.Content = L.T("扫描最差帧 (A vs B)", "Scan Worst (A vs B)");
         ToolTip.SetTip(ScanWorstButton, L.T("在 Slot A 和 Slot B 之间采样定位 PSNR 最低的帧", "Sample frames between Slot A and Slot B to locate lowest-PSNR frames"));
+        ToolTip.SetTip(ClearWorstFramesBtn, L.T("清空最差帧扫描列表", "Clear worst-frame scan list"));
         ExportBasketButton.Content = L.T("导出 / slow.pics...", "Export / slow.pics...");
         QuickPngsBtn.Content = "PNGs";
         ToolTip.SetTip(QuickPngsBtn, L.T("按当前命名规则快速批量导出 PNG", "Quick export PNG pack using current naming rule"));
@@ -292,11 +315,14 @@ public sealed partial class PreviewWindow : Window
 
         CompareSlotAHdrInheritItem.Content = L.T("A: 跟随视图", "A: Same HDR");
         CompareSlotAHdrRawItem.Content = L.T("A: 直通", "A: Raw");
+        ToolTip.SetTip(CompareSlotAHdrComboBox, L.T("Slot A 独立 HDR 色调映射", "Independent Slot A HDR Tone Mapping"));
         SwapCompareBtn.Content = L.T("交换 A↔B", "Swap A↔B");
+        ToolTip.SetTip(CompareDeltaBLabel, L.T("Slot B 帧偏移量", "Frame offset for Slot B"));
         CompareAlignButton.Content = L.T("自动对齐", "Align");
         ToolTip.SetTip(CompareAlignButton, L.T("自动检测时间偏移 ΔB 与亚像素位移", "Auto-detect temporal ΔB and subpixel spatial shift"));
         CompareApplyShiftButton.Content = L.T("写入脚本", "Apply to Script");
         ToolTip.SetTip(CompareApplyShiftButton, L.T("将时间偏移 ΔB 与亚像素位移写入 Slot B 脚本", "Write detected temporal ΔB and subpixel shift into Slot B in editor"));
+        ToolTip.SetTip(CompareResetShiftButton, L.T("重置空间对齐位移", "Reset spatial alignment shift"));
         WipeCenterBtn.Content = L.T("居中", "Center");
         DiffAbsItem.Content = L.T("绝对差值", "Absolute");
         DiffSignedItem.Content = L.T("有符号差", "Signed");
@@ -343,9 +369,15 @@ public sealed partial class PreviewWindow : Window
         MenuExportChaptersItem.Header = L.T("导出 OGM 章节...", "Export OGM Chapters...");
         MenuRenameChapterItem.Header = L.T("重命名当前章节...", "Rename Current Chapter...");
         MenuRemoveChapterItem.Header = L.T("删除当前章节", "Remove Current Chapter");
+        ToolTip.SetTip(FirstFrameBtn, L.T("第一帧 (Home)", "First frame (Home)"));
+        ToolTip.SetTip(StepBackBtn, L.T("上一帧 (←)", "Step back (Left)"));
+        ToolTip.SetTip(PlayPauseButton, L.T("播放 / 暂停 (Space)", "Play / Pause (Space)"));
+        ToolTip.SetTip(StepForwardBtn, L.T("下一帧 (→)", "Step forward (Right)"));
+        ToolTip.SetTip(LastFrameBtn, L.T("最后一帧 (End)", "Last frame (End)"));
         ToolTip.SetTip(PlaybackSpeedDropDown, L.T("播放倍速与实时丢帧追赶", "Playback speed & real-time frame drop"));
         UpdatePlaybackDropFramesMenuText();
 
+        ToolTip.SetTip(CompareModeDropDown, L.T("A/B 对比模式", "A/B Comparison mode"));
         MenuCompareSingle.Header = L.T("单视图", "Single");
         MenuCompareWipe.Header = L.T("卷帘分割", "Wipe (Split)");
         MenuCompareSbs.Header = L.T("并排对比", "Side-by-Side");
@@ -447,7 +479,7 @@ public sealed partial class PreviewWindow : Window
         if (outputs.Count == 0)
         {
             _activeOutput = null;
-            StatusText.Text = "Script evaluated with 0 video outputs.";
+            StatusText.Text = L.T("脚本求值完成，但没有视频输出。", "Script evaluated with 0 video outputs.");
             return;
         }
 
@@ -463,7 +495,16 @@ public sealed partial class PreviewWindow : Window
         _lastDirtyEdgeReport = null;
         CropApplyRepairButton.IsVisible = false;
         AlphaBannerBorder.IsVisible = _activeOutput.HasAlpha && !_isFullscreen;
-        if (!_activeOutput.HasAlpha) SetAlphaMode("none");
+        if (!_activeOutput.HasAlpha)
+        {
+            SetAlphaMode("none");
+            if (Equals((PlaneComboBox.SelectedItem as ComboBoxItem)?.Tag, "alpha"))
+            {
+                _suppressUiEvents = true;
+                try { PlaneComboBox.SelectedIndex = 0; }
+                finally { _suppressUiEvents = false; }
+            }
+        }
         Title = string.IsNullOrWhiteSpace(titleHint)
             ? $"[{_activeOutput.Index}] {_activeOutput.Name} — VSScope Preview"
             : $"{titleHint} — VSScope Preview";
@@ -493,8 +534,21 @@ public sealed partial class PreviewWindow : Window
             }
             UpdateCompareUiVisibility();
         }
+        else if (outputs.Count < 2 && _compareMode != "single" && !_hasPinnedSnapshot)
+        {
+            SetCompareMode("single");
+            _blinkTimer.Stop();
+            BlinkAutoToggle.IsChecked = false;
+            UpdateCompareUiVisibility();
+        }
+        else
+        {
+            UpdateCompareUiVisibility();
+        }
 
-        StatusText.Text = $"[{_activeOutput.Index}] {_activeOutput.Name} ({outputs.Count} output{(outputs.Count == 1 ? "" : "s")})";
+        StatusText.Text = L.T(
+            $"[{_activeOutput.Index}] {_activeOutput.Name}（共 {outputs.Count} 路输出）",
+            $"[{_activeOutput.Index}] {_activeOutput.Name} ({outputs.Count} output{(outputs.Count == 1 ? "" : "s")})");
         ScheduleActiveFrameRender();
     }
 
@@ -515,7 +569,7 @@ public sealed partial class PreviewWindow : Window
         WorstFramesListPanel.Children.Clear();
         WorstFramesScroll.IsVisible = false;
         PreviewHost.ResetSurface();
-        StatusText.Text = "Worker restarting...";
+        StatusText.Text = L.T("正在重启 Worker...", "Worker restarting...");
     }
 
     public void SeekToFrame(uint frame) => SeekToFrameCore(frame, fromPlayback: false);
@@ -551,7 +605,7 @@ public sealed partial class PreviewWindow : Window
         if (paths.Count > 0) FilesDropRequested?.Invoke(paths);
     }
 
-    private async void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
@@ -590,7 +644,7 @@ public sealed partial class PreviewWindow : Window
         if (ctrl && e.Key == Key.C && e.Source is not TextBox)
         {
             e.Handled = true;
-            await CopyCurrentFrameImageToClipboardAsync();
+            RunSafe(CopyCurrentFrameImageToClipboardAsync, L.T("复制当前帧失败", "Copy frame failed"));
             return;
         }
         if (ctrl && e.Key is Key.D0 or Key.NumPad0 && e.Source is not TextBox)
@@ -606,66 +660,76 @@ public sealed partial class PreviewWindow : Window
             return;
         }
 
-        if (FrameNumberBox.IsKeyboardFocusWithin || StepSizeBox.IsKeyboardFocusWithin || e.Source is TextBox)
+        if (FrameNumberBox.IsKeyboardFocusWithin
+            || StepSizeBox.IsKeyboardFocusWithin
+            || CompareOffsetBBox.IsKeyboardFocusWithin
+            || CropLeftBox.IsKeyboardFocusWithin
+            || CropRightBox.IsKeyboardFocusWithin
+            || CropTopBox.IsKeyboardFocusWithin
+            || CropBottomBox.IsKeyboardFocusWithin
+            || ChapterRenameBox.IsKeyboardFocusWithin
+            || PropsSearchBox.IsKeyboardFocusWithin
+            || e.Source is TextBox)
         {
             return;
         }
 
+        var noMods = !ctrl && !alt && !shift;
         switch (e.Key)
         {
-            case Key.Space:
+            case Key.Space when noMods:
                 e.Handled = true;
                 TogglePlayback();
                 break;
             case Key.Left when shift && !ctrl && !alt:
                 e.Handled = true;
-                await JumpToMarkerAsync(-1, "keyframe");
+                RunSafe(() => JumpToMarkerAsync(-1, "keyframe"), L.T("关键帧跳转失败", "Keyframe jump failed"));
                 break;
             case Key.Right when shift && !ctrl && !alt:
                 e.Handled = true;
-                await JumpToMarkerAsync(1, "keyframe");
+                RunSafe(() => JumpToMarkerAsync(1, "keyframe"), L.T("关键帧跳转失败", "Keyframe jump failed"));
                 break;
             case Key.Left when alt && !ctrl && !shift:
                 e.Handled = true;
-                await JumpToMarkerAsync(-1, "scene");
+                RunSafe(() => JumpToMarkerAsync(-1, "scene"), L.T("场景切点跳转失败", "Scene cut jump failed"));
                 break;
             case Key.Right when alt && !ctrl && !shift:
                 e.Handled = true;
-                await JumpToMarkerAsync(1, "scene");
+                RunSafe(() => JumpToMarkerAsync(1, "scene"), L.T("场景切点跳转失败", "Scene cut jump failed"));
                 break;
-            case Key.Left:
+            case Key.Left when noMods:
                 e.Handled = true;
                 StepFrame(-(int)GetStepSize());
                 break;
-            case Key.Right:
+            case Key.Right when noMods:
                 e.Handled = true;
                 StepFrame((int)GetStepSize());
                 break;
-            case Key.Home:
+            case Key.Home when noMods:
                 e.Handled = true;
                 SeekToFrame(0);
                 break;
-            case Key.End when _activeOutput is { NumFrames: > 0 }:
+            case Key.End when noMods && _activeOutput is { NumFrames: > 0 }:
                 e.Handled = true;
                 SeekToFrame(_activeOutput.NumFrames - 1);
                 break;
-            case Key.S when !ctrl:
+            case Key.S when noMods:
                 e.Handled = true;
-                await ExportCurrentFramePngAsync();
+                RunSafe(ExportCurrentFramePngAsync, L.T("导出 PNG 失败", "PNG export failed"));
                 break;
-            case Key.B when !ctrl:
+            case Key.B when noMods:
                 e.Handled = true;
                 BookmarkCurrentFrame();
                 break;
-            case Key.OemOpenBrackets when !ctrl:
+            case Key.OemOpenBrackets when noMods:
                 e.Handled = true;
                 JumpToPreviousChapter();
                 break;
-            case Key.OemCloseBrackets when !ctrl:
+            case Key.OemCloseBrackets when noMods:
                 e.Handled = true;
                 JumpToNextChapter();
                 break;
-            case >= Key.D0 and <= Key.D9 when !ctrl:
+            case >= Key.D0 and <= Key.D9 when noMods && _compareMode == "single":
                 if (SelectOutputByIndex(e.Key - Key.D0)) e.Handled = true;
                 break;
         }
@@ -804,7 +868,16 @@ public sealed partial class PreviewWindow : Window
         _activeOutput = found;
         ActiveOutputChanged?.Invoke(found.Index);
         AlphaBannerBorder.IsVisible = found.HasAlpha && !_isFullscreen;
-        if (!found.HasAlpha) SetAlphaMode("none");
+        if (!found.HasAlpha)
+        {
+            SetAlphaMode("none");
+            if (Equals((PlaneComboBox.SelectedItem as ComboBoxItem)?.Tag, "alpha"))
+            {
+                _suppressUiEvents = true;
+                try { PlaneComboBox.SelectedIndex = 0; }
+                finally { _suppressUiEvents = false; }
+            }
+        }
         PopulateOutputSelector();
         ConfigureTimelineBounds(found);
         ScheduleActiveFrameRender();
@@ -871,10 +944,10 @@ public sealed partial class PreviewWindow : Window
 
     private void OnPrevChapterClicked(object? sender, RoutedEventArgs e) => JumpToPreviousChapter();
     private void OnNextChapterClicked(object? sender, RoutedEventArgs e) => JumpToNextChapter();
-    private async void OnPrevKeyframeClicked(object? sender, RoutedEventArgs e) => await JumpToMarkerAsync(-1, "keyframe");
-    private async void OnNextKeyframeClicked(object? sender, RoutedEventArgs e) => await JumpToMarkerAsync(1, "keyframe");
-    private async void OnPrevSceneClicked(object? sender, RoutedEventArgs e) => await JumpToMarkerAsync(-1, "scene");
-    private async void OnNextSceneClicked(object? sender, RoutedEventArgs e) => await JumpToMarkerAsync(1, "scene");
+    private void OnPrevKeyframeClicked(object? sender, RoutedEventArgs e) => RunSafe(() => JumpToMarkerAsync(-1, "keyframe"), L.T("关键帧跳转失败", "Keyframe jump failed"));
+    private void OnNextKeyframeClicked(object? sender, RoutedEventArgs e) => RunSafe(() => JumpToMarkerAsync(1, "keyframe"), L.T("关键帧跳转失败", "Keyframe jump failed"));
+    private void OnPrevSceneClicked(object? sender, RoutedEventArgs e) => RunSafe(() => JumpToMarkerAsync(-1, "scene"), L.T("场景切点跳转失败", "Scene cut jump failed"));
+    private void OnNextSceneClicked(object? sender, RoutedEventArgs e) => RunSafe(() => JumpToMarkerAsync(1, "scene"), L.T("场景切点跳转失败", "Scene cut jump failed"));
 
     private async Task JumpToMarkerAsync(int direction, string mode)
     {
@@ -910,7 +983,7 @@ public sealed partial class PreviewWindow : Window
         }
         catch (Exception ex)
         {
-            ReportError("Marker jump failed", ex.Message);
+            ReportError(L.T("标记跳转失败", "Marker jump failed"), ex.Message);
         }
         finally
         {
@@ -987,7 +1060,7 @@ public sealed partial class PreviewWindow : Window
         ChapterHelper.Upsert(_chapters, _currentFrame);
         UpdateChapterUi();
         PersistCurrentSession();
-        StatusText.Text = $"Added chapter at frame #{_currentFrame} ({_chapters.Count} total).";
+        StatusText.Text = L.T($"已在 #{_currentFrame} 添加章节（共 {_chapters.Count} 个）。", $"Added chapter at frame #{_currentFrame} ({_chapters.Count} total).");
     }
 
     private void OnRemoveChapterClicked(object? sender, RoutedEventArgs e)
@@ -1001,7 +1074,7 @@ public sealed partial class PreviewWindow : Window
         {
             UpdateChapterUi();
             PersistCurrentSession();
-            StatusText.Text = $"Removed chapter ({_chapters.Count} remaining).";
+            StatusText.Text = L.T($"已删除章节（剩余 {_chapters.Count} 个）。", $"Removed chapter ({_chapters.Count} remaining).");
         }
     }
 
@@ -1014,7 +1087,7 @@ public sealed partial class PreviewWindow : Window
         }
         if (target is null)
         {
-            StatusText.Text = "No chapter selected to rename.";
+            StatusText.Text = L.T("没有选中可重命名的章节。", "No chapter selected to rename.");
             return;
         }
         _renamingChapterFrame = target.FrameNumber;
@@ -1037,10 +1110,11 @@ public sealed partial class PreviewWindow : Window
     {
         if (_renamingChapterFrame is { } frame && !string.IsNullOrWhiteSpace(ChapterRenameBox.Text))
         {
-            ChapterHelper.Upsert(_chapters, frame, ChapterRenameBox.Text.Trim());
+            var newName = ChapterRenameBox.Text.Trim();
+            ChapterHelper.Upsert(_chapters, frame, newName);
             UpdateChapterUi();
             PersistCurrentSession();
-            StatusText.Text = $"Renamed chapter at #{frame} to '{ChapterRenameBox.Text.Trim()}'.";
+            StatusText.Text = L.T($"已将 #{frame} 章节重命名为 '{newName}'。", $"Renamed chapter at #{frame} to '{newName}'.");
         }
         CancelChapterRename();
     }
@@ -1051,70 +1125,56 @@ public sealed partial class PreviewWindow : Window
         ChapterRenamePanel.IsVisible = false;
     }
 
-    private async void OnImportChaptersClicked(object? sender, RoutedEventArgs e)
+    private void OnImportChaptersClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Import OGM Chapters",
+            Title = L.T("导入 OGM 章节", "Import OGM Chapters"),
             AllowMultiple = false,
             FileTypeFilter =
             [
-                new FilePickerFileType("OGM Chapter File") { Patterns = ["*.txt"] },
+                new FilePickerFileType(L.T("OGM 章节文件", "OGM Chapter File")) { Patterns = ["*.txt"] },
                 FilePickerFileTypes.All
             ]
         });
         var path = files.FirstOrDefault()?.TryGetLocalPath();
         if (string.IsNullOrWhiteSpace(path)) return;
 
-        try
-        {
-            var text = await File.ReadAllTextAsync(path);
-            var fpsNum = _activeOutput?.FpsNum ?? 24000;
-            var fpsDen = _activeOutput?.FpsDen ?? 1001;
-            var maxFrame = _activeOutput is { NumFrames: > 0 } ? _activeOutput.NumFrames - 1 : uint.MaxValue;
-            var parsed = ChapterHelper.ParseOgmChapters(text, fpsNum, fpsDen, maxFrame);
-            _chapters.Clear();
-            _chapters.AddRange(parsed);
-            UpdateChapterUi();
-            PersistCurrentSession();
-            StatusText.Text = $"Imported {_chapters.Count} chapter(s) from {Path.GetFileName(path)}.";
-        }
-        catch (Exception ex)
-        {
-            ReportError("Import chapters failed", ex.Message);
-        }
-    }
+        var text = await File.ReadAllTextAsync(path);
+        var fpsNum = _activeOutput?.FpsNum ?? 24000;
+        var fpsDen = _activeOutput?.FpsDen ?? 1001;
+        var maxFrame = _activeOutput is { NumFrames: > 0 } ? _activeOutput.NumFrames - 1 : uint.MaxValue;
+        var parsed = ChapterHelper.ParseOgmChapters(text, fpsNum, fpsDen, maxFrame);
+        _chapters.Clear();
+        _chapters.AddRange(parsed);
+        UpdateChapterUi();
+        PersistCurrentSession();
+        StatusText.Text = L.T($"已从 {Path.GetFileName(path)} 导入 {_chapters.Count} 个章节。", $"Imported {_chapters.Count} chapter(s) from {Path.GetFileName(path)}.");
+    }, L.T("导入章节失败", "Import chapters failed"));
 
-    private async void OnExportChaptersClicked(object? sender, RoutedEventArgs e)
+    private void OnExportChaptersClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         if (_chapters.Count == 0)
         {
-            StatusText.Text = "No chapters to export.";
+            StatusText.Text = L.T("没有可导出的章节。", "No chapters to export.");
             return;
         }
         var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Export OGM Chapters",
+            Title = L.T("导出 OGM 章节", "Export OGM Chapters"),
             SuggestedFileName = "chapters.txt",
             DefaultExtension = "txt",
-            FileTypeChoices = [new FilePickerFileType("OGM Chapter File") { Patterns = ["*.txt"] }]
+            FileTypeChoices = [new FilePickerFileType(L.T("OGM 章节文件", "OGM Chapter File")) { Patterns = ["*.txt"] }]
         });
         var path = picked?.TryGetLocalPath();
         if (string.IsNullOrWhiteSpace(path)) return;
 
-        try
-        {
-            var fpsNum = _activeOutput?.FpsNum ?? 24000;
-            var fpsDen = _activeOutput?.FpsDen ?? 1001;
-            var ogm = ChapterHelper.ExportOgmChapters(_chapters, fpsNum, fpsDen);
-            await File.WriteAllTextAsync(path, ogm);
-            StatusText.Text = $"Exported {_chapters.Count} chapter(s) to {path}.";
-        }
-        catch (Exception ex)
-        {
-            ReportError("Export chapters failed", ex.Message);
-        }
-    }
+        var fpsNum = _activeOutput?.FpsNum ?? 24000;
+        var fpsDen = _activeOutput?.FpsDen ?? 1001;
+        var ogm = ChapterHelper.ExportOgmChapters(_chapters, fpsNum, fpsDen);
+        await File.WriteAllTextAsync(path, ogm);
+        StatusText.Text = L.T($"已导出 {_chapters.Count} 个章节到 {path}。", $"Exported {_chapters.Count} chapter(s) to {path}.");
+    }, L.T("导出章节失败", "Export chapters failed"));
 
     private void UpdateChapterUi()
     {
@@ -1338,20 +1398,29 @@ public sealed partial class PreviewWindow : Window
             : L.T("应用 CropRel", "Insert CropRel");
     }
 
+    private (uint Width, uint Height) EffectiveActiveDimensions()
+    {
+        if (_activeOutput is null) return (0, 0);
+        var w = _activeOutput.Width > 0 ? _activeOutput.Width : _lastRenderedWidth;
+        var h = _activeOutput.Height > 0 ? _activeOutput.Height : _lastRenderedHeight;
+        return (w, h);
+    }
+
     private void UpdateCropOverlayVisual(Rect displayRect)
     {
         if (_activeOutput is null) return;
+        var (w, h) = EffectiveActiveDimensions();
         var crop = CurrentCropRect();
-        var check = CropHelper.Validate(crop, _activeOutput.Width, _activeOutput.Height, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
+        var check = CropHelper.Validate(crop, w, h, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
         CropStatusText.Text = check.IsValid
             ? (check.Warning is null
                 ? $"{check.ResultWidth}×{check.ResultHeight} (mod{check.ModX}/mod{check.ModY} OK)"
                 : $"{check.ResultWidth}×{check.ResultHeight} · ⚠ {check.Warning}")
             : $"⚠ {check.Warning}";
-        CropOverlay.UpdateState(displayRect, _activeOutput.Width, _activeOutput.Height, crop, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
+        CropOverlay.UpdateState(displayRect, w, h, crop, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
     }
 
-    private async void OnCropAutoDetectClicked(object? sender, RoutedEventArgs e)
+    private void OnCropAutoDetectClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         if (_activeOutput is null || !_worker.IsRunning) return;
         CropAutoDetectButton.IsEnabled = false;
@@ -1363,6 +1432,7 @@ public sealed partial class PreviewWindow : Window
             if (_isClosing) return;
             SetCropBoxes(detected.Crop);
             UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+            PersistCurrentSession();
             StatusText.Text = L.T(
                 $"黑边检测完成 ({detected.SampledFrames} 帧, {detected.ElapsedMs:F1} ms): L={detected.Crop.Left} R={detected.Crop.Right} T={detected.Crop.Top} B={detected.Crop.Bottom}",
                 $"Auto-crop ({detected.SampledFrames} frames in {detected.ElapsedMs:F1} ms): L={detected.Crop.Left} R={detected.Crop.Right} T={detected.Crop.Top} B={detected.Crop.Bottom}");
@@ -1373,16 +1443,16 @@ public sealed partial class PreviewWindow : Window
         }
         catch (Exception ex)
         {
-            ReportError("Auto-crop failed", ex.Message);
+            ReportError(L.T("黑边检测失败", "Auto-crop failed"), ex.Message);
         }
         finally
         {
             EndOperation(cts);
             CropAutoDetectButton.IsEnabled = true;
         }
-    }
+    }, L.T("黑边检测失败", "Auto-crop failed"));
 
-    private async void OnScanDirtyEdgesClicked(object? sender, RoutedEventArgs e)
+    private void OnScanDirtyEdgesClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         if (_activeOutput is null || !_worker.IsRunning) return;
         CropScanEdgesButton.IsEnabled = false;
@@ -1397,6 +1467,7 @@ public sealed partial class PreviewWindow : Window
             {
                 SetCropBoxes(res.Report.Crop);
                 UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+                PersistCurrentSession();
             }
             CropApplyRepairButton.IsVisible = RepairScriptBuilder.HasRepairableFindings(res.Report);
             StatusText.Text = L.T(
@@ -1409,36 +1480,39 @@ public sealed partial class PreviewWindow : Window
         }
         catch (Exception ex)
         {
-            ReportError("Dirty-edge scan failed", ex.Message);
+            ReportError(L.T("脏边扫描失败", "Dirty-edge scan failed"), ex.Message);
         }
         finally
         {
             EndOperation(cts);
             CropScanEdgesButton.IsEnabled = true;
         }
-    }
+    }, L.T("脏边扫描失败", "Dirty-edge scan failed"));
 
     private void OnApplyDirtyEdgeRepairClicked(object? sender, RoutedEventArgs e)
     {
         if (_activeOutput is null || _lastDirtyEdgeReport is null) return;
         SmartRepairRequested?.Invoke(_activeOutput.Index, _lastDirtyEdgeReport);
         CropApplyRepairButton.IsVisible = false;
-        StatusText.Text = $"Applied repair ({_lastDirtyEdgeReport.Summary}) to script.";
+        StatusText.Text = L.T($"已将脏边修复 ({_lastDirtyEdgeReport.Summary}) 写入脚本。", $"Applied repair ({_lastDirtyEdgeReport.Summary}) to script.");
     }
 
     private void OnCropAlignClicked(object? sender, RoutedEventArgs e)
     {
         if (_activeOutput is null) return;
+        var (w, h) = EffectiveActiveDimensions();
         var aligned = CropHelper.AlignToSubsampling(
-            CurrentCropRect(), _activeOutput.Width, _activeOutput.Height, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
+            CurrentCropRect(), w, h, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
         SetCropBoxes(aligned);
         UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+        PersistCurrentSession();
     }
 
     private void OnCropResetClicked(object? sender, RoutedEventArgs e)
     {
         SetCropBoxes(new CropRect(0, 0, 0, 0));
         UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+        PersistCurrentSession();
     }
 
     private void SetCropBoxes(CropRect crop)
@@ -1460,8 +1534,9 @@ public sealed partial class PreviewWindow : Window
     private void OnInsertCropClicked(object? sender, RoutedEventArgs e)
     {
         if (_activeOutput is null) return;
+        var (w, h) = EffectiveActiveDimensions();
         var crop = CurrentCropRect();
-        var check = CropHelper.Validate(crop, _activeOutput.Width, _activeOutput.Height, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
+        var check = CropHelper.Validate(crop, w, h, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
         if (!check.IsValid || crop.IsEmpty)
         {
             StatusText.Text = crop.IsEmpty ? L.T("四边裁切量均为 0。", "Crop is 0 on all sides.") : (check.Warning ?? L.T("裁切参数无效。", "Invalid crop."));
@@ -1470,7 +1545,7 @@ public sealed partial class PreviewWindow : Window
         var isAbsolute = CropModeComboBox.SelectedIndex == 1;
         if (SmartCropRequested is not null)
         {
-            SmartCropRequested.Invoke(_activeOutput.Index, crop, isAbsolute, _activeOutput.Width, _activeOutput.Height);
+            SmartCropRequested.Invoke(_activeOutput.Index, crop, isAbsolute, w, h);
         }
         else
         {
@@ -1505,7 +1580,7 @@ public sealed partial class PreviewWindow : Window
         {
             RebuildBasketList();
             PersistCurrentSession();
-            BasketStatusText.Text = $"Bookmarked frame #{_currentFrame} ({_basket.Items.Count} total).";
+            BasketStatusText.Text = L.T($"已收藏帧 #{_currentFrame}（共 {_basket.Items.Count} 帧）。", $"Bookmarked frame #{_currentFrame} ({_basket.Items.Count} total).");
             StatusText.Text = BasketStatusText.Text;
         }
     }
@@ -1517,14 +1592,14 @@ public sealed partial class PreviewWindow : Window
         PersistCurrentSession();
         SlowPicsResultPanel.IsVisible = false;
         _lastSlowPicsUrl = null;
-        BasketStatusText.Text = "Basket cleared.";
+        BasketStatusText.Text = L.T("已清空对比篮。", "Basket cleared.");
     }
 
-    private async void OnSmartSampleClicked(object? sender, RoutedEventArgs e)
+    private void OnSmartSampleClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         if (_activeOutput is null || !_worker.IsRunning || _activeOutput.NumFrames == 0)
         {
-            BasketStatusText.Text = "Evaluate a clip first to run Smart Frame Sampling.";
+            BasketStatusText.Text = L.T("请先求值一个片段以运行智能抽帧。", "Evaluate a clip first to run Smart Frame Sampling.");
             return;
         }
 
@@ -1537,8 +1612,8 @@ public sealed partial class PreviewWindow : Window
         try
         {
             BasketStatusText.Text = L.T("正在智能抽帧...", "Sampling frames...");
-            var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
-            var outBIdx = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : -1;
+            var offsetB = _compareMode != "single" && CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
+            var outBIdx = _compareMode != "single" && (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : -1;
             var targets = _outputs.Select(o => new SampleTarget(o.Index, o.Index == outBIdx ? offsetB : 0)).ToArray();
 
             var res = await _worker.SampleComparisonFramesAsync(
@@ -1563,6 +1638,7 @@ public sealed partial class PreviewWindow : Window
                 if (_basket.Add(f.FrameNumber, tc, tag)) added++;
             }
             RebuildBasketList();
+            PersistCurrentSession();
             BasketStatusText.Text = L.T(
                 $"已抽取 {added} 帧 (探测 {res.ProbedCount} 帧, {res.ElapsedMs:F1} ms)。",
                 $"Sampled {added} frame(s) (probed {res.ProbedCount} in {res.ElapsedMs:F1} ms).");
@@ -1575,20 +1651,20 @@ public sealed partial class PreviewWindow : Window
         }
         catch (Exception ex)
         {
-            ReportError("Smart frame sampling failed", ex.Message);
+            ReportError(L.T("智能抽帧失败", "Smart frame sampling failed"), ex.Message);
         }
         finally
         {
             EndOperation(cts);
             SmartSampleButton.IsEnabled = true;
         }
-    }
+    }, L.T("智能抽帧失败", "Smart frame sampling failed"));
 
-    private async void OnOpenComparisonExportClicked(object? sender, RoutedEventArgs e)
+    private void OnOpenComparisonExportClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         if (_activeOutput is null || !_worker.IsRunning || _basket.Items.Count == 0)
         {
-            BasketStatusText.Text = "Add or sample at least one frame into the Basket first.";
+            BasketStatusText.Text = L.T("请先收藏或抽取至少一帧到对比篮。", "Add or sample at least one frame into the Basket first.");
             return;
         }
 
@@ -1613,16 +1689,16 @@ public sealed partial class PreviewWindow : Window
                 await UploadBasketToSlowPicsAsync(req);
                 break;
         }
-    }
+    }, L.T("对比导出失败", "Comparison export failed"));
 
-    private async void OnCopySlowPicsUrlClicked(object? sender, RoutedEventArgs e)
+    private void OnCopySlowPicsUrlClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         if (Clipboard is not null && !string.IsNullOrWhiteSpace(_lastSlowPicsUrl))
         {
             await Clipboard.SetTextAsync(_lastSlowPicsUrl);
-            BasketStatusText.Text = $"Copied {_lastSlowPicsUrl}";
+            BasketStatusText.Text = L.T($"已复制链接：{_lastSlowPicsUrl}", $"Copied {_lastSlowPicsUrl}");
         }
-    }
+    }, L.T("复制链接失败", "Failed to copy URL"));
 
     private void OnOpenSlowPicsUrlClicked(object? sender, RoutedEventArgs e)
     {
@@ -1633,7 +1709,7 @@ public sealed partial class PreviewWindow : Window
         }
         catch (Exception ex)
         {
-            ReportError("Open URL failed", ex.Message);
+            ReportError(L.T("打开链接失败", "Open URL failed"), ex.Message);
         }
     }
 
@@ -1643,11 +1719,11 @@ public sealed partial class PreviewWindow : Window
         WorstFramesScroll.IsVisible = false;
     }
 
-    private async void OnScanWorstFramesClicked(object? sender, RoutedEventArgs e)
+    private void OnScanWorstFramesClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         if (!_worker.IsRunning || _outputs.Count < 2)
         {
-            BasketStatusText.Text = "Need at least 2 outputs to scan worst frames (A vs B).";
+            BasketStatusText.Text = L.T("需要至少 2 路输出才能扫描最差帧 (A vs B)。", "Need at least 2 outputs to scan worst frames (A vs B).");
             return;
         }
         var outAIdx = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag is int ia ? ia : _outputs[0].Index;
@@ -1657,7 +1733,7 @@ public sealed partial class PreviewWindow : Window
             outAIdx = _outputs[0].Index;
             outBIdx = _outputs[1].Index;
         }
-        var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
+        var offsetB = _compareMode != "single" && CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
 
         ScanWorstButton.IsEnabled = false;
         var cts = BeginOperation();
@@ -1691,6 +1767,7 @@ public sealed partial class PreviewWindow : Window
                     if (_basket.Add(frameNum, VideoMetrics.FormatTimecode(frameNum, fpsNum, fpsDen)))
                     {
                         RebuildBasketList();
+                        PersistCurrentSession();
                     }
                 };
                 Grid.SetColumn(addBtn, 1);
@@ -1711,14 +1788,14 @@ public sealed partial class PreviewWindow : Window
         }
         catch (Exception ex)
         {
-            ReportError("Worst-frame scan failed", ex.Message);
+            ReportError(L.T("最差帧扫描失败", "Worst-frame scan failed"), ex.Message);
         }
         finally
         {
             EndOperation(cts);
             ScanWorstButton.IsEnabled = true;
         }
-    }
+    }, L.T("最差帧扫描失败", "Worst-frame scan failed"));
 
     private void RebuildBasketList()
     {
@@ -1750,13 +1827,13 @@ public sealed partial class PreviewWindow : Window
         }
     }
 
-    private async void OnSavePngClicked(object? sender, RoutedEventArgs e) => await ExportCurrentFramePngAsync();
-    private async void OnCopyFrameImageClicked(object? sender, RoutedEventArgs e) => await CopyCurrentFrameImageToClipboardAsync();
+    private void OnSavePngClicked(object? sender, RoutedEventArgs e) => RunSafe(ExportCurrentFramePngAsync, L.T("导出 PNG 失败", "PNG export failed"));
+    private void OnCopyFrameImageClicked(object? sender, RoutedEventArgs e) => RunSafe(CopyCurrentFrameImageToClipboardAsync, L.T("复制帧图像失败", "Copy frame failed"));
 
     private void OnInsertFrameNumberClicked(object? sender, RoutedEventArgs e)
     {
         InsertFrameNumberRequested?.Invoke(_currentFrame);
-        StatusText.Text = $"Inserted frame #{_currentFrame} into editor.";
+        StatusText.Text = L.T($"已插入帧号 #{_currentFrame} 到编辑器。", $"Inserted frame #{_currentFrame} into editor.");
     }
 
     private async Task CopyCurrentFrameImageToClipboardAsync()
@@ -1768,19 +1845,23 @@ public sealed partial class PreviewWindow : Window
             CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
             var res = await _worker.ExportPngAsync(_activeOutput.Index, _currentFrame, tmpPath, crop);
             var bytes = await File.ReadAllBytesAsync(tmpPath);
-            if (ClipboardImageHelper.TryCopyPngBytes(bytes))
+            if (await ClipboardImageHelper.TryCopyPngBytesAsync(bytes))
             {
-                StatusText.Text = $"Copied frame #{_currentFrame} ({res.Width}×{res.Height} PNG) to clipboard in {res.ElapsedMs:F1} ms.";
+                StatusText.Text = L.T(
+                    $"已复制帧 #{_currentFrame} ({res.Width}×{res.Height} PNG) 到剪贴板（{res.ElapsedMs:F1} ms）。",
+                    $"Copied frame #{_currentFrame} ({res.Width}×{res.Height} PNG) to clipboard in {res.ElapsedMs:F1} ms.");
             }
             else if (Clipboard is not null)
             {
                 await Clipboard.SetTextAsync(_currentFrame.ToString());
-                StatusText.Text = $"Image clipboard helper unavailable — copied frame #{_currentFrame} number.";
+                StatusText.Text = L.T(
+                    $"系统图像剪贴板工具不可用 — 已复制帧号 #{_currentFrame}。",
+                    $"Image clipboard helper unavailable — copied frame #{_currentFrame} number.");
             }
         }
         catch (Exception ex)
         {
-            ReportError("Copy frame failed", ex.Message);
+            ReportError(L.T("复制当前帧失败", "Copy frame failed"), ex.Message);
         }
         finally
         {
@@ -1794,10 +1875,10 @@ public sealed partial class PreviewWindow : Window
         var suggested = $"{SanitizeFileName(_activeOutput.Name)}_f{_currentFrame:000000}.png";
         var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Export Reference PNG (zimg)",
+            Title = L.T("导出参考 PNG (zimg)", "Export Reference PNG (zimg)"),
             SuggestedFileName = suggested,
             DefaultExtension = "png",
-            FileTypeChoices = [new FilePickerFileType("PNG Image") { Patterns = ["*.png"] }]
+            FileTypeChoices = [new FilePickerFileType(L.T("PNG 图像", "PNG Image")) { Patterns = ["*.png"] }]
         });
         var path = picked?.TryGetLocalPath();
         if (string.IsNullOrWhiteSpace(path)) return;
@@ -1806,27 +1887,29 @@ public sealed partial class PreviewWindow : Window
         {
             CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
             var res = await _worker.ExportPngAsync(_activeOutput.Index, _currentFrame, path, crop);
-            StatusText.Text = $"Exported zimg reference PNG ({res.Width}×{res.Height}) in {res.ElapsedMs:F1} ms -> {res.Path}";
+            StatusText.Text = L.T(
+                $"已导出 zimg 参考 PNG ({res.Width}×{res.Height}，{res.ElapsedMs:F1} ms) -> {res.Path}",
+                $"Exported zimg reference PNG ({res.Width}×{res.Height}) in {res.ElapsedMs:F1} ms -> {res.Path}");
         }
         catch (Exception ex)
         {
-            ReportError("PNG export failed", ex.Message);
+            ReportError(L.T("导出 PNG 失败", "PNG export failed"), ex.Message);
         }
     }
 
-    private async void OnExportBasketClicked(object? sender, RoutedEventArgs e) =>
-        await ExportBasketPngPackAsync(_namingOptions);
+    private void OnExportBasketClicked(object? sender, RoutedEventArgs e) =>
+        RunSafe(() => ExportBasketPngPackAsync(_namingOptions), L.T("批量导出 PNG 失败", "Basket export failed"));
 
     private async Task ExportBasketPngPackAsync(ComparisonNamingOptions naming)
     {
         if (_activeOutput is null || !_worker.IsRunning || _basket.Items.Count == 0)
         {
-            BasketStatusText.Text = "Add at least one frame to the basket first.";
+            BasketStatusText.Text = L.T("请先收藏至少一帧到对比篮。", "Add at least one frame to the basket first.");
             return;
         }
         var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
-            Title = "Select Folder for Basket PNG Export",
+            Title = L.T("选择对比篮 PNG 导出目录", "Select Folder for Basket PNG Export"),
             AllowMultiple = false
         });
         var dir = folders.FirstOrDefault()?.TryGetLocalPath();
@@ -1846,7 +1929,7 @@ public sealed partial class PreviewWindow : Window
         }
         catch (Exception ex)
         {
-            ReportError("Basket export failed", ex.Message);
+            ReportError(L.T("批量导出失败", "Basket export failed"), ex.Message);
         }
         finally
         {
@@ -1865,10 +1948,10 @@ public sealed partial class PreviewWindow : Window
         {
             var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Save Self-Contained Offline Comparison HTML",
+                Title = L.T("保存独立离线对比 HTML", "Save Self-Contained Offline Comparison HTML"),
                 SuggestedFileName = $"{SanitizeFileName(defaultTitle)}_comparison.html",
                 DefaultExtension = "html",
-                FileTypeChoices = [new FilePickerFileType("HTML Document") { Patterns = ["*.html"] }]
+                FileTypeChoices = [new FilePickerFileType(L.T("HTML 文档", "HTML Document")) { Patterns = ["*.html"] }]
             });
             var htmlPath = picked?.TryGetLocalPath();
             if (string.IsNullOrWhiteSpace(htmlPath)) return;
@@ -1891,7 +1974,7 @@ public sealed partial class PreviewWindow : Window
             }
             catch (Exception ex)
             {
-                ReportError("Offline HTML export failed", ex.Message);
+                ReportError(L.T("离线 HTML 导出失败", "Offline HTML export failed"), ex.Message);
             }
             finally
             {
@@ -1903,7 +1986,7 @@ public sealed partial class PreviewWindow : Window
         {
             var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
             {
-                Title = "Select Folder for Linked Offline HTML Package",
+                Title = L.T("选择外链离线 HTML 包导出目录", "Select Folder for Linked Offline HTML Package"),
                 AllowMultiple = false
             });
             var dir = folders.FirstOrDefault()?.TryGetLocalPath();
@@ -1928,7 +2011,7 @@ public sealed partial class PreviewWindow : Window
             }
             catch (Exception ex)
             {
-                ReportError("Offline HTML export failed", ex.Message);
+                ReportError(L.T("离线 HTML 导出失败", "Offline HTML export failed"), ex.Message);
             }
             finally
             {
@@ -1981,7 +2064,7 @@ public sealed partial class PreviewWindow : Window
         }
         catch (Exception ex)
         {
-            ReportError("slow.pics upload failed", ex.Message);
+            ReportError(L.T("slow.pics 上传失败", "slow.pics upload failed"), ex.Message);
         }
         finally
         {
@@ -2008,8 +2091,8 @@ public sealed partial class PreviewWindow : Window
         var encodeName = _outputs.Count > 1 ? _outputs[1].Name : null;
         var rule = new ComparisonNamingRule(naming, _documentTitle, sourceName, encodeName);
 
-        var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
-        var outBIdx = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : -1;
+        var offsetB = _compareMode != "single" && CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
+        var outBIdx = _compareMode != "single" && (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : -1;
 
         var htmlGroups = new List<ComparisonHtmlGroup>(_basket.Items.Count);
         var perSource = _outputs.Select(o => new List<SlowPicsImageItem>(_basket.Items.Count)).ToArray();
@@ -2070,7 +2153,7 @@ public sealed partial class PreviewWindow : Window
     {
         if (_activeOutput is null) return;
         _pendingSceneIn = _currentFrame;
-        PendingSceneInText.Text = $"In: #{_currentFrame} (seek and click Mark Out)";
+        PendingSceneInText.Text = L.T($"起点 In: #{_currentFrame}（跳转到终点后点击“终点 Out”）", $"In: #{_currentFrame} (seek and click Mark Out)");
         PendingSceneInText.IsVisible = true;
     }
 
@@ -2138,23 +2221,23 @@ public sealed partial class PreviewWindow : Window
             if (string.IsNullOrWhiteSpace(snippet)) return;
             SnippetInsertRequested?.Invoke(snippet);
         }
-        StatusText.Text = "Applied replace_ranges to script.";
+        StatusText.Text = L.T("已将 replace_ranges 写入脚本。", "Applied replace_ranges to script.");
     }
 
-    private async void OnCopyReplaceRangesClicked(object? sender, RoutedEventArgs e) =>
-        await CopySnippetAsync(SceneRangeHelper.BuildReplaceRangesSnippet(_sceneRanges));
+    private void OnCopyReplaceRangesClicked(object? sender, RoutedEventArgs e) =>
+        RunSafe(() => CopySnippetAsync(SceneRangeHelper.BuildReplaceRangesSnippet(_sceneRanges)), L.T("复制失败", "Copy failed"));
 
-    private async void OnCopyZonesClicked(object? sender, RoutedEventArgs e) =>
-        await CopySnippetAsync(SceneRangeHelper.BuildEncoderZones(_sceneRanges));
+    private void OnCopyZonesClicked(object? sender, RoutedEventArgs e) =>
+        RunSafe(() => CopySnippetAsync(SceneRangeHelper.BuildEncoderZones(_sceneRanges)), L.T("复制失败", "Copy failed"));
 
-    private async void OnCopyAv1anZonesClicked(object? sender, RoutedEventArgs e) =>
-        await CopySnippetAsync(SceneRangeHelper.BuildAv1anZones(_sceneRanges));
+    private void OnCopyAv1anZonesClicked(object? sender, RoutedEventArgs e) =>
+        RunSafe(() => CopySnippetAsync(SceneRangeHelper.BuildAv1anZones(_sceneRanges)), L.T("复制失败", "Copy failed"));
 
     private async Task CopySnippetAsync(string text)
     {
         if (Clipboard is null || string.IsNullOrWhiteSpace(text)) return;
         await Clipboard.SetTextAsync(text);
-        StatusText.Text = "Copied to clipboard.";
+        StatusText.Text = L.T("已复制到剪贴板。", "Copied to clipboard.");
     }
 
     private void OnPropsToggled(object? sender, RoutedEventArgs e)
@@ -2231,7 +2314,7 @@ public sealed partial class PreviewWindow : Window
     private void OnPropsFilterChanged(object? sender, TextChangedEventArgs e) => RefreshPropsDisplay();
     private void OnPropsOnlyDiffsToggled(object? sender, RoutedEventArgs e) => RefreshPropsDisplay();
 
-    private async void OnCopyFramePropsClicked(object? sender, RoutedEventArgs e)
+    private void OnCopyFramePropsClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         if (Clipboard is null) return;
         var lines = FramePropsHelper.BuildDisplayLines(
@@ -2241,8 +2324,8 @@ public sealed partial class PreviewWindow : Window
             searchQuery: PropsSearchBox.Text);
         if (lines.Count == 0) return;
         await Clipboard.SetTextAsync(string.Join(Environment.NewLine, lines));
-        StatusText.Text = $"Copied {lines.Count} frame property line(s).";
-    }
+        StatusText.Text = L.T($"已复制 {lines.Count} 条帧属性。", $"Copied {lines.Count} frame property line(s).");
+    }, L.T("复制帧属性失败", "Failed to copy frame properties"));
 
     private void RefreshPropsDisplay()
     {
@@ -2257,6 +2340,7 @@ public sealed partial class PreviewWindow : Window
         try
         {
             ToneMapComboBox.SelectedIndex = 0;
+            CompareSlotAHdrComboBox.SelectedIndex = 0;
             PlaneComboBox.SelectedIndex = 0;
             FilterComboBox.SelectedIndex = 0;
             FilterGainSlider.Value = 1.0;
@@ -2311,39 +2395,32 @@ public sealed partial class PreviewWindow : Window
             FilterGain: gain);
     }
 
-    private async void OnPinSnapshotClicked(object? sender, RoutedEventArgs e)
+    private void OnPinSnapshotClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         if (_activeOutput is null || !_worker.IsRunning) return;
+        var pinned = await _worker.PinSnapshotAsync(_activeOutput.Index, _currentFrame, CurrentViewParams());
+        _hasPinnedSnapshot = true;
+        _pinnedWidth = pinned.Width;
+        _pinnedHeight = pinned.Height;
+        _pinnedLabel = $"{_activeOutput.Name} #{_currentFrame}";
+        PopulateOutputSelector();
+        _suppressUiEvents = true;
         try
         {
-            var pinned = await _worker.PinSnapshotAsync(_activeOutput.Index, _currentFrame, CurrentViewParams());
-            _hasPinnedSnapshot = true;
-            _pinnedWidth = pinned.Width;
-            _pinnedHeight = pinned.Height;
-            _pinnedLabel = $"{_activeOutput.Name} #{_currentFrame}";
-            PopulateOutputSelector();
-            _suppressUiEvents = true;
-            try
+            SelectComboByTag(CompareOutputAComboBox, "pinned", 0);
+            if (_compareMode == "single")
             {
-                SelectComboByTag(CompareOutputAComboBox, "pinned", 0);
-                if (_compareMode == "single")
-                {
-                    SetCompareMode("wipe");
-                }
+                SetCompareMode("wipe");
             }
-            finally
-            {
-                _suppressUiEvents = false;
-            }
-            UpdateCompareUiVisibility();
-            StatusText.Text = $"Pinned VRAM snapshot ({pinned.Width}×{pinned.Height}) as Slot A.";
-            ScheduleActiveFrameRender();
         }
-        catch (Exception ex)
+        finally
         {
-            ReportError("Pin snapshot failed", ex.Message);
+            _suppressUiEvents = false;
         }
-    }
+        UpdateCompareUiVisibility();
+        StatusText.Text = L.T($"已钉选显存快照 ({pinned.Width}×{pinned.Height}) 到 Slot A。", $"Pinned VRAM snapshot ({pinned.Width}×{pinned.Height}) as Slot A.");
+        ScheduleActiveFrameRender();
+    }, L.T("钉选快照失败", "Pin snapshot failed"));
 
     private void OnCompareModeMenuClicked(object? sender, RoutedEventArgs e)
     {
@@ -2376,7 +2453,14 @@ public sealed partial class PreviewWindow : Window
     private void OnCompareOptionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_suppressUiEvents) return;
+        UpdateSwapButtonState();
         ScheduleActiveFrameRender();
+    }
+
+    private void UpdateSwapButtonState()
+    {
+        var tagA = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag;
+        SwapCompareBtn.IsEnabled = !Equals(tagA, "pinned");
     }
 
     private void OnCompareOffsetChanged(object? sender, NumericUpDownValueChangedEventArgs e)
@@ -2410,20 +2494,22 @@ public sealed partial class PreviewWindow : Window
         CompareApplyShiftButton.IsVisible = false;
 
         SmartAlignmentRequested?.Invoke(outBIdx, offsetB, sx, sy);
-        StatusText.Text = $"Applied alignment (ΔB={offsetB}, shift={sx:0.##},{sy:0.##}) to output [{outBIdx}] and reset live offset.";
+        StatusText.Text = L.T(
+            $"已向输出 [{outBIdx}] 应用对齐 (ΔB={offsetB}, shift={sx:0.##},{sy:0.##}) 并归零实时偏移。",
+            $"Applied alignment (ΔB={offsetB}, shift={sx:0.##},{sy:0.##}) to output [{outBIdx}] and reset live offset.");
     }
 
-    private async void OnCompareAlignClicked(object? sender, RoutedEventArgs e)
+    private void OnCompareAlignClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         if (!_worker.IsRunning || _outputs.Count < 2)
         {
-            StatusText.Text = "Need 2 live outputs (A and B) to run spatiotemporal alignment.";
+            StatusText.Text = L.T("需要 2 路实时输出 (A 与 B) 才能运行自动时空对齐。", "Need 2 live outputs (A and B) to run spatiotemporal alignment.");
             return;
         }
         if ((CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag is not int outAIdx
             || (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is not int outBIdx)
         {
-            StatusText.Text = "Select two live outputs (not pinned snapshot) to align.";
+            StatusText.Text = L.T("请选择两路实时输出（非钉选快照）进行自动对齐。", "Select two live outputs (not pinned snapshot) to align.");
             return;
         }
 
@@ -2456,14 +2542,14 @@ public sealed partial class PreviewWindow : Window
         }
         catch (Exception ex)
         {
-            ReportError("Clip alignment failed", ex.Message);
+            ReportError(L.T("自动对齐失败", "Clip alignment failed"), ex.Message);
         }
         finally
         {
             EndOperation(cts);
             CompareAlignButton.IsEnabled = true;
         }
-    }
+    }, L.T("自动对齐失败", "Clip alignment failed"));
 
     private void OnCompareResetShiftClicked(object? sender, RoutedEventArgs e)
     {
@@ -2530,6 +2616,11 @@ public sealed partial class PreviewWindow : Window
         e.Handled = true;
     }
 
+    private void OnWipeHandleCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        _draggingWipe = false;
+    }
+
     private void OnBlinkManualFlipClicked(object? sender, RoutedEventArgs e)
     {
         _blinkShowB = !_blinkShowB;
@@ -2558,6 +2649,7 @@ public sealed partial class PreviewWindow : Window
         WipeDividerHandle.IsVisible = _compareMode == "wipe";
         DiffControlsPanel.IsVisible = _compareMode == "difference";
         BlinkControlsPanel.IsVisible = _compareMode == "blink";
+        UpdateSwapButtonState();
         UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
     }
 
@@ -2632,8 +2724,12 @@ public sealed partial class PreviewWindow : Window
         var output = req.Output;
         if (!_worker.IsRunning) return;
 
-        await Dispatcher.UIThread.InvokeAsync(EnsureGpuInteropReadyAsync);
-        var useZeroCopy = _workerSupportsZeroCopy() && PreviewHost.SupportsZeroCopy;
+        var (useZeroCopy, resetExt) = await Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            await EnsureGpuInteropReadyAsync();
+            var zc = _workerSupportsZeroCopy() && PreviewHost.SupportsZeroCopy;
+            return (zc, zc && PreviewHost.NeedsExternalSurfaceReset);
+        });
 
         SharedFrameBuffer? shmArg = null;
         if (!useZeroCopy)
@@ -2651,14 +2747,14 @@ public sealed partial class PreviewWindow : Window
                 cmp.SlotAPinned, cmp.OutputA, cmp.FrameA, cmp.ViewA,
                 cmp.OutputB.Index, cmp.FrameB, cmp.ViewB, cmp.Params,
                 useExternalSurface: useZeroCopy, shm: shmArg,
-                includeAllProps: req.IncludeAllProps, ct: ct).ConfigureAwait(false);
+                includeAllProps: req.IncludeAllProps, resetExternalSurface: resetExt, ct: ct).ConfigureAwait(false);
         }
         else
         {
             rendered = await _worker.RenderFrameAsync(
                 output.Index, req.FrameNumber, req.View,
                 useExternalSurface: useZeroCopy, shm: shmArg,
-                includeAllProps: req.IncludeAllProps, ct: ct).ConfigureAwait(false);
+                includeAllProps: req.IncludeAllProps, resetExternalSurface: resetExt, ct: ct).ConfigureAwait(false);
         }
 
         if (_isClosing) return;
@@ -2674,8 +2770,18 @@ public sealed partial class PreviewWindow : Window
 
             if (rendered.ExternalSurface is { } ext)
             {
-                await PreviewHost.PresentExternalSurfaceAsync(ext);
-                ViewportPlaceholder.IsVisible = false;
+                try
+                {
+                    await PreviewHost.PresentExternalSurfaceAsync(ext);
+                    ViewportPlaceholder.IsVisible = false;
+                }
+                catch (Exception ex)
+                {
+                    PreviewHost.DisableZeroCopyFallback();
+                    ReportError(L.T("零拷贝导入失败，已自动回退 SHM", "Zero-copy import failed — switched to SHM"), ex.Message);
+                    ScheduleActiveFrameRender();
+                    return;
+                }
             }
             else if (rendered.ShmBytesWritten == w * h * 4)
             {
@@ -2691,11 +2797,11 @@ public sealed partial class PreviewWindow : Window
             }
             UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
             UpdateGridOverlayVisual(PreviewHost.CurrentDisplayRect);
-            UpdatePreviewMetrics(output, rendered, req.View);
+            UpdatePreviewMetrics(output, rendered, req.View, req.Compare);
         });
     }
 
-    private void UpdatePreviewMetrics(OutputDescriptor output, FrameRenderResult rendered, RenderViewParams view)
+    private void UpdatePreviewMetrics(OutputDescriptor output, FrameRenderResult rendered, RenderViewParams view, CompareRenderSpec? compare)
     {
         var sar = VideoMetrics.ComputeSarRatio(rendered.Color.SarNum, rendered.Color.SarDen);
         PreviewHost.SetSar(SarToggleButton.IsChecked == true, sar);
@@ -2714,22 +2820,54 @@ public sealed partial class PreviewWindow : Window
         LatencyText.Text = $"{PreviewHost.ActiveTransportLabel} · GPU {rendered.GpuRenderMs:F2} ms / {rendered.TotalMs:F2} ms";
         FullscreenHudText.Text = $"#{rendered.FrameNumber} · {tc} · {rendered.Width}×{rendered.Height} · {colorSummary} · {PreviewHost.ActiveTransportLabel}";
 
-        var badges = new List<string>(5);
-        if (view.ToneMapMode != "passthrough") badges.Add($"HDR:{view.ToneMapMode.ToUpperInvariant()}({view.TargetPeakNits:0}nit)");
-        if (view.PlaneMode != "color") badges.Add($"Plane:{view.PlaneMode}");
-        if (view.AlphaMode != "none") badges.Add($"Alpha:{view.AlphaMode}");
+        var badges = new List<string>(6);
+        var hasResettable = false;
+        if (view.ToneMapMode != "passthrough")
+        {
+            badges.Add($"HDR:{FormatToneMapBadge(view.ToneMapMode)}({view.TargetPeakNits:0}nit)");
+            hasResettable = true;
+        }
+        if (compare is { } cmp && cmp.ViewA.ToneMapMode != "passthrough" && cmp.ViewA.ToneMapMode != view.ToneMapMode)
+        {
+            badges.Add($"A:HDR:{FormatToneMapBadge(cmp.ViewA.ToneMapMode)}({cmp.ViewA.TargetPeakNits:0}nit)");
+            hasResettable = true;
+        }
+        if (view.PlaneMode != "color")
+        {
+            badges.Add($"Plane:{FormatPlaneBadge(view.PlaneMode)}");
+            hasResettable = true;
+        }
+        if (view.AlphaMode != "none")
+        {
+            badges.Add($"Alpha:{FormatAlphaBadge(view.AlphaMode)}");
+            hasResettable = true;
+        }
         if (view.DisplayFilter != "none")
         {
+            var flt = FormatFilterBadge(view.DisplayFilter);
             badges.Add(view.DisplayFilter is "shadow_boost" or "edge_highlight" && view.FilterGain > 1.05f
-                ? $"Filter:{view.DisplayFilter}({view.FilterGain:0.#}×)"
-                : $"Filter:{view.DisplayFilter}");
+                ? $"Filter:{flt}({view.FilterGain:0.#}×)"
+                : $"Filter:{flt}");
+            hasResettable = true;
         }
-        if (_gridSize > 0) badges.Add($"Grid:{_gridSize}×{_gridSize}");
-        if (view.SeparateFields) badges.Add("SeparateFields");
-        if (VideoMetrics.IsDolbyVisionProfile5Likely(rendered.Color)) badges.Add("DV Profile 5 (IPTPQc2)");
+        if (_gridSize > 0)
+        {
+            badges.Add($"Grid:{_gridSize}×{_gridSize}");
+            hasResettable = true;
+        }
+        if (view.SeparateFields)
+        {
+            badges.Add(L.T("隔行分场", "SeparateFields"));
+            hasResettable = true;
+        }
+        if (VideoMetrics.IsDolbyVisionProfile5Likely(rendered.Color))
+        {
+            badges.Add("DV Profile 5 (IPTPQc2)");
+        }
 
         DiagnosticBadgeBorder.IsVisible = badges.Count > 0;
         DiagnosticBadgeText.Text = string.Join(" · ", badges);
+        ResetWysiwygBannerBtn.IsVisible = hasResettable;
 
         if (PropsToggleButton.IsChecked == true)
         {
@@ -2739,6 +2877,42 @@ public sealed partial class PreviewWindow : Window
             RefreshPropsDisplay();
         }
     }
+
+    private static string FormatToneMapBadge(string mode) => mode switch
+    {
+        "nit_heatmap" => "NitMap",
+        "bt2390" => "BT.2390",
+        "mobius" => "Mobius",
+        "reinhard" => "Reinhard",
+        "clip" => "Clip",
+        _ => mode
+    };
+
+    private static string FormatPlaneBadge(string mode) => mode switch
+    {
+        "plane0" => "Plane0",
+        "plane1" => "Plane1",
+        "plane2" => "Plane2",
+        "alpha" => "Alpha",
+        _ => mode
+    };
+
+    private static string FormatAlphaBadge(string mode) => mode switch
+    {
+        "checkerboard" => "Checker",
+        "mask_tint" => "MaskTint",
+        "alpha_plane" => "AlphaPlane",
+        _ => mode
+    };
+
+    private static string FormatFilterBadge(string filter) => filter switch
+    {
+        "legal_range_alert" => "LegalAlert",
+        "shadow_boost" => "ShadowBoost",
+        "edge_highlight" => "EdgeHighlight",
+        "solar" => "Solar",
+        _ => filter
+    };
 
     private void OnViewportPixelHovered(uint? x, uint? y)
     {
@@ -2768,33 +2942,73 @@ public sealed partial class PreviewWindow : Window
 
         var tagA = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag;
         var tagB = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag;
+        var slotAPinned = Equals(tagA, "pinned") && _hasPinnedSnapshot;
         var outA = tagA is int ia ? _outputs.FirstOrDefault(o => o.Index == ia) : null;
-        var outB = tagB is int ib ? _outputs.FirstOrDefault(o => o.Index == ib) : _activeOutput;
-        var target = outB ?? _activeOutput;
-        var px = x.Value;
-        var py = y.Value;
+        var outB = tagB is int ib ? _outputs.FirstOrDefault(o => o.Index == ib) ?? _activeOutput : _activeOutput;
 
-        if (_compareMode == "side_by_side" && outA is not null && outB is not null)
+        var aW = slotAPinned ? _pinnedWidth : (outA?.Width ?? _activeOutput.Width);
+        var aH = slotAPinned ? _pinnedHeight : (outA?.Height ?? _activeOutput.Height);
+        var bW = outB.Width;
+        var bH = outB.Height;
+        var maxW = Math.Max(1u, Math.Max(aW, bW));
+        var maxH = Math.Max(1u, Math.Max(aH, bH));
+
+        var localX = x.Value;
+        var localY = y.Value;
+        var isSlotA = false;
+
+        if (_compareMode == "side_by_side")
         {
-            var halfW = Math.Max(outA.Width, outB.Width);
-            if (px < halfW)
+            if (localX < maxW)
             {
-                target = outA;
-                px = Math.Min(px, Math.Max(1u, outA.Width) - 1);
+                isSlotA = true;
             }
             else
             {
-                target = outB;
-                px = Math.Min(px - halfW, Math.Max(1u, outB.Width) - 1);
+                isSlotA = false;
+                localX -= maxW;
             }
         }
-        else if (_compareMode == "wipe" && outA is not null && outB is not null)
+        else if (_compareMode == "wipe")
         {
-            var maxW = Math.Max(outA.Width, outB.Width);
-            if (px < (uint)Math.Round(_wipeSplitRatio * maxW)) target = outA;
+            isSlotA = localX < (uint)Math.Round(_wipeSplitRatio * maxW);
+        }
+        else if (_compareMode == "blink")
+        {
+            isSlotA = !_blinkShowB;
         }
 
-        var frame = target.NumFrames > 0 ? Math.Min(_currentFrame, target.NumFrames - 1) : 0u;
+        if (isSlotA && slotAPinned)
+        {
+            _pipetteScheduler.ClearPending();
+            PipetteHudText.Text = L.T(
+                $"({localX}, {localY}) 已钉选快照（不支持原始像素采样）",
+                $"({localX}, {localY}) Pinned snapshot (raw sampling unavailable)");
+            PipetteHudBorder.IsVisible = true;
+            return;
+        }
+
+        var target = isSlotA ? (outA ?? _activeOutput) : outB;
+        var tW = Math.Max(1u, target.Width);
+        var tH = Math.Max(1u, target.Height);
+        var px = tW == maxW
+            ? Math.Min(localX, tW - 1)
+            : Math.Min((uint)((ulong)localX * tW / maxW), tW - 1);
+        var py = tH == maxH
+            ? Math.Min(localY, tH - 1)
+            : Math.Min((uint)((ulong)localY * tH / maxH), tH - 1);
+
+        uint frame;
+        if (isSlotA)
+        {
+            frame = target.NumFrames > 0 ? Math.Min(_currentFrame, target.NumFrames - 1) : 0u;
+        }
+        else
+        {
+            var offsetB = CompareOffsetBBox.Value is { } ob ? (long)ob : 0L;
+            frame = (uint)Math.Clamp((long)_currentFrame + offsetB, 0, Math.Max(0, (long)target.NumFrames - 1));
+        }
+
         _pipetteScheduler.Schedule(new PipetteRequest(target.Index, frame, px, py));
     }
 

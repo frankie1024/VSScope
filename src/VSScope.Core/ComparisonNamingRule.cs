@@ -195,14 +195,16 @@ public sealed partial class ComparisonNamingRule
         return fileName;
     }
 
+    private static readonly HashSet<char> CrossPlatformInvalidChars =
+        new(Path.GetInvalidFileNameChars().Concat(['/', '\\', ':', '*', '?', '"', '<', '>', '|', '\0']));
+
     public static string SanitizeSegment(string? raw, string fallback)
     {
         var src = string.IsNullOrWhiteSpace(raw) ? fallback : raw.Trim();
-        var invalid = Path.GetInvalidFileNameChars();
         var sb = new StringBuilder(src.Length);
         foreach (var ch in src)
         {
-            sb.Append(invalid.Contains(ch) ? '_' : ch);
+            sb.Append(CrossPlatformInvalidChars.Contains(ch) || char.IsControl(ch) ? '_' : ch);
         }
         var cleaned = sb.ToString().Trim().Trim('.');
         return string.IsNullOrWhiteSpace(cleaned) ? fallback : cleaned;
@@ -214,7 +216,7 @@ public sealed partial class ComparisonNamingRule
     private static string StripRolePrefix(string displayName)
     {
         var trimmed = (displayName ?? string.Empty).Trim();
-        if (trimmed.StartsWith("A: ", StringComparison.Ordinal) || trimmed.StartsWith("B: ", StringComparison.Ordinal))
+        if (trimmed.Length >= 3 && char.IsAsciiLetterUpper(trimmed[0]) && trimmed[1] == ':' && trimmed[2] == ' ')
         {
             return trimmed[3..].Trim();
         }
@@ -225,11 +227,21 @@ public sealed partial class ComparisonNamingRule
 
     private static string WithSuffix(string stem, string suffix)
     {
-        var maxLen = MaximumNameLength - Extension.Length - suffix.Length;
-        if (stem.Length > maxLen)
+        var maxBytes = Math.Max(1, MaximumNameLength - Encoding.UTF8.GetByteCount(Extension) - Encoding.UTF8.GetByteCount(suffix));
+        if (Encoding.UTF8.GetByteCount(stem) > maxBytes)
         {
-            var len = char.IsHighSurrogate(stem[maxLen - 1]) ? maxLen - 1 : maxLen;
-            stem = stem[..len].TrimEnd(' ', '.');
+            var sb = new StringBuilder(stem.Length);
+            var used = 0;
+            for (var i = 0; i < stem.Length; i++)
+            {
+                var step = char.IsHighSurrogate(stem[i]) && i + 1 < stem.Length ? 2 : 1;
+                var segBytes = Encoding.UTF8.GetByteCount(stem.AsSpan(i, step));
+                if (used + segBytes > maxBytes) break;
+                sb.Append(stem, i, step);
+                used += segBytes;
+                if (step == 2) i++;
+            }
+            stem = sb.ToString().TrimEnd(' ', '.');
         }
         return stem + suffix + Extension;
     }
