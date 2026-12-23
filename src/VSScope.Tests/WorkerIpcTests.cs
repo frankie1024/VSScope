@@ -249,6 +249,10 @@ public sealed partial class WorkerIpcTests
         Assert.Equal(3, sampled.Frames.Count);
         Assert.True(sampled.ProbedCount >= 3);
 
+        var dirtyScan = await client.ScanDirtyEdgesAsync(0, sampleCount: 6, maxEdgeLines: 4);
+        Assert.True(dirtyScan.Report.SampledFrames >= 4);
+        Assert.Equal(0u, dirtyScan.Report.DirtyLeft);
+
         var diagBad = await client.DiagnoseScriptAsync("import vapoursynth as vs\ncore = vs.core\nc = core.std.NoSuchFunc()\nc.set_output(0)\n", "diag.vpy");
         Assert.Contains(diagBad.Diagnostics, d => d.Severity == "warning" && d.Message.Contains("NoSuchFunc"));
 

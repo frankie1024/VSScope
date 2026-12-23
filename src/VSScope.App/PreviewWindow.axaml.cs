@@ -75,12 +75,19 @@ public sealed partial class PreviewWindow : Window
     private string _documentTitle = "script.vpy";
     private ComparisonNamingOptions _namingOptions = new(ComparisonNamingRule.DefaultTemplate);
     private string? _lastSlowPicsUrl;
+    private string _alphaMode = "none";
+    private DirtyEdgeReport? _lastDirtyEdgeReport;
+    private IReadOnlyList<FramePropertyEntry> _lastPropsB = [];
+    private IReadOnlyList<FramePropertyEntry> _lastPropsA = [];
+    private uint? _renamingChapterFrame;
 
     public event Action? ReloadRequested;
     public event Action? FocusEditorRequested;
     public event Action? SettingsRequested;
     public event Action<string>? SnippetInsertRequested;
+    public event Action<uint>? InsertFrameNumberRequested;
     public event Action<int, CropRect>? SmartCropRequested;
+    public event Action<int, DirtyEdgeReport>? SmartRepairRequested;
     public event Action<int, IReadOnlyList<SceneRange>>? SmartRangesRequested;
     public event Action<int, int, float, float>? SmartAlignmentRequested;
     public event Action<ComparisonNamingOptions>? NamingOptionsChanged;
@@ -199,6 +206,10 @@ public sealed partial class PreviewWindow : Window
         _activeOutput = outputs.FirstOrDefault(o => o.Index == preferredOutputIndex) ?? outputs[0];
         _currentFrame = preferredFrame;
         _documentTitle = string.IsNullOrWhiteSpace(titleHint) ? _activeOutput.Name : titleHint;
+        _lastDirtyEdgeReport = null;
+        CropApplyRepairButton.IsVisible = false;
+        AlphaBannerBorder.IsVisible = _activeOutput.HasAlpha && !_isFullscreen;
+        if (!_activeOutput.HasAlpha) SetAlphaMode("none");
         Title = string.IsNullOrWhiteSpace(titleHint)
             ? $"[{_activeOutput.Index}] {_activeOutput.Name} — VSScope Preview"
             : $"{titleHint} — VSScope Preview";
@@ -312,6 +323,12 @@ public sealed partial class PreviewWindow : Window
             SettingsRequested?.Invoke();
             return;
         }
+        if (ctrl && e.Key == Key.C && e.Source is not TextBox)
+        {
+            e.Handled = true;
+            await CopyCurrentFrameImageToClipboardAsync();
+            return;
+        }
 
         if (FrameNumberBox.IsKeyboardFocusWithin || StepSizeBox.IsKeyboardFocusWithin || e.Source is TextBox)
         {
@@ -377,6 +394,7 @@ public sealed partial class PreviewWindow : Window
             ControlCardBorder.IsVisible = false;
             CropBarBorder.IsVisible = false;
             CompareBarBorder.IsVisible = false;
+            AlphaBannerBorder.IsVisible = false;
             InspectorBorder.IsVisible = false;
             PreviewContentGrid.ColumnDefinitions[1].Width = new GridLength(0);
             FullscreenHudBar.IsVisible = true;
@@ -395,6 +413,7 @@ public sealed partial class PreviewWindow : Window
             ControlCardBorder.IsVisible = true;
             CropBarBorder.IsVisible = CropToggleButton.IsChecked == true;
             CompareBarBorder.IsVisible = _compareMode != "single";
+            AlphaBannerBorder.IsVisible = _activeOutput?.HasAlpha == true;
             var showInspector = PropsToggleButton.IsChecked == true;
             InspectorBorder.IsVisible = showInspector;
             PreviewContentGrid.ColumnDefinitions[1].Width = showInspector ? new GridLength(290) : new GridLength(0);
@@ -492,6 +511,8 @@ public sealed partial class PreviewWindow : Window
         if (found is null) return false;
         _activeOutput = found;
         ActiveOutputChanged?.Invoke(found.Index);
+        AlphaBannerBorder.IsVisible = found.HasAlpha && !_isFullscreen;
+        if (!found.HasAlpha) SetAlphaMode("none");
         PopulateOutputSelector();
         ConfigureTimelineBounds(found);
         ScheduleActiveFrameRender();
@@ -589,6 +610,51 @@ public sealed partial class PreviewWindow : Window
             UpdateChapterUi();
             StatusText.Text = $"Removed chapter ({_chapters.Count} remaining).";
         }
+    }
+
+    private void OnStartRenameChapterClicked(object? sender, RoutedEventArgs e)
+    {
+        var target = _chapters.FirstOrDefault(c => c.FrameNumber == _currentFrame);
+        if (target is null && ChapterComboBox.SelectedItem is ComboBoxItem { Tag: uint selFrame })
+        {
+            target = _chapters.FirstOrDefault(c => c.FrameNumber == selFrame);
+        }
+        if (target is null)
+        {
+            StatusText.Text = "No chapter selected to rename.";
+            return;
+        }
+        _renamingChapterFrame = target.FrameNumber;
+        ChapterRenameBox.Text = target.Name;
+        ChapterRenamePanel.IsVisible = true;
+        ChapterRenameBox.Focus();
+        ChapterRenameBox.SelectAll();
+    }
+
+    private void OnChapterRenameKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) { e.Handled = true; CommitChapterRename(); }
+        else if (e.Key == Key.Escape) { e.Handled = true; CancelChapterRename(); }
+    }
+
+    private void OnConfirmRenameChapterClicked(object? sender, RoutedEventArgs e) => CommitChapterRename();
+    private void OnCancelRenameChapterClicked(object? sender, RoutedEventArgs e) => CancelChapterRename();
+
+    private void CommitChapterRename()
+    {
+        if (_renamingChapterFrame is { } frame && !string.IsNullOrWhiteSpace(ChapterRenameBox.Text))
+        {
+            ChapterHelper.Upsert(_chapters, frame, ChapterRenameBox.Text.Trim());
+            UpdateChapterUi();
+            StatusText.Text = $"Renamed chapter at #{frame} to '{ChapterRenameBox.Text.Trim()}'.";
+        }
+        CancelChapterRename();
+    }
+
+    private void CancelChapterRename()
+    {
+        _renamingChapterFrame = null;
+        ChapterRenamePanel.IsVisible = false;
     }
 
     private async void OnImportChaptersClicked(object? sender, RoutedEventArgs e)
@@ -845,6 +911,42 @@ public sealed partial class PreviewWindow : Window
         {
             CropAutoDetectButton.IsEnabled = true;
         }
+    }
+
+    private async void OnScanDirtyEdgesClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOutput is null || !_worker.IsRunning) return;
+        CropScanEdgesButton.IsEnabled = false;
+        try
+        {
+            StatusText.Text = "Scanning black bars and dirty border lines...";
+            var res = await _worker.ScanDirtyEdgesAsync(_activeOutput.Index, sampleCount: 12, maxEdgeLines: 4);
+            if (_isClosing) return;
+            _lastDirtyEdgeReport = res.Report;
+            if (!res.Report.Crop.IsEmpty)
+            {
+                SetCropBoxes(res.Report.Crop);
+                UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+            }
+            CropApplyRepairButton.IsVisible = RepairScriptBuilder.HasRepairableFindings(res.Report);
+            StatusText.Text = $"Edge scan ({res.Report.SampledFrames} frames in {res.ElapsedMs:F1} ms): {res.Report.Summary}";
+        }
+        catch (Exception ex)
+        {
+            ReportError("Dirty-edge scan failed", ex.Message);
+        }
+        finally
+        {
+            CropScanEdgesButton.IsEnabled = true;
+        }
+    }
+
+    private void OnApplyDirtyEdgeRepairClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOutput is null || _lastDirtyEdgeReport is null) return;
+        SmartRepairRequested?.Invoke(_activeOutput.Index, _lastDirtyEdgeReport);
+        CropApplyRepairButton.IsVisible = false;
+        StatusText.Text = $"Applied repair ({_lastDirtyEdgeReport.Summary}) to script.";
     }
 
     private void OnCropAlignClicked(object? sender, RoutedEventArgs e)
@@ -1147,6 +1249,42 @@ public sealed partial class PreviewWindow : Window
     }
 
     private async void OnSavePngClicked(object? sender, RoutedEventArgs e) => await ExportCurrentFramePngAsync();
+    private async void OnCopyFrameImageClicked(object? sender, RoutedEventArgs e) => await CopyCurrentFrameImageToClipboardAsync();
+
+    private void OnInsertFrameNumberClicked(object? sender, RoutedEventArgs e)
+    {
+        InsertFrameNumberRequested?.Invoke(_currentFrame);
+        StatusText.Text = $"Inserted frame #{_currentFrame} into editor.";
+    }
+
+    private async Task CopyCurrentFrameImageToClipboardAsync()
+    {
+        if (_activeOutput is null || !_worker.IsRunning) return;
+        var tmpPath = Path.Combine(Path.GetTempPath(), $"vsscope_clip_{Guid.NewGuid():N}.png");
+        try
+        {
+            CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
+            var res = await _worker.ExportPngAsync(_activeOutput.Index, _currentFrame, tmpPath, crop);
+            var bytes = await File.ReadAllBytesAsync(tmpPath);
+            if (ClipboardImageHelper.TryCopyPngBytes(bytes))
+            {
+                StatusText.Text = $"Copied frame #{_currentFrame} ({res.Width}×{res.Height} PNG) to clipboard in {res.ElapsedMs:F1} ms.";
+            }
+            else if (Clipboard is not null)
+            {
+                await Clipboard.SetTextAsync(_currentFrame.ToString());
+                StatusText.Text = $"Image clipboard helper unavailable — copied frame #{_currentFrame} number.";
+            }
+        }
+        catch (Exception ex)
+        {
+            ReportError("Copy frame failed", ex.Message);
+        }
+        finally
+        {
+            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+        }
+    }
 
     private async Task ExportCurrentFramePngAsync()
     {
@@ -1501,6 +1639,47 @@ public sealed partial class PreviewWindow : Window
         ScheduleActiveFrameRender();
     }
 
+    private void OnAlphaModeButtonClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleButton { Tag: string mode })
+        {
+            SetAlphaMode(mode);
+            ScheduleActiveFrameRender();
+        }
+    }
+
+    private void SetAlphaMode(string mode)
+    {
+        _alphaMode = mode;
+        AlphaOffBtn.IsChecked = mode == "none";
+        AlphaCheckerBtn.IsChecked = mode == "checkerboard";
+        AlphaTintBtn.IsChecked = mode == "mask_tint";
+        AlphaPlaneBtn.IsChecked = mode == "alpha_plane";
+    }
+
+    private void OnPropsFilterChanged(object? sender, TextChangedEventArgs e) => RefreshPropsDisplay();
+    private void OnPropsOnlyDiffsToggled(object? sender, RoutedEventArgs e) => RefreshPropsDisplay();
+
+    private async void OnCopyFramePropsClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Clipboard is null) return;
+        var lines = FramePropsHelper.BuildDisplayLines(
+            _lastPropsB,
+            _lastPropsA,
+            onlyDiffs: _compareMode != "single" && PropsOnlyDiffsToggle.IsChecked == true,
+            searchQuery: PropsSearchBox.Text);
+        if (lines.Count == 0) return;
+        await Clipboard.SetTextAsync(string.Join(Environment.NewLine, lines));
+        StatusText.Text = $"Copied {lines.Count} frame property line(s).";
+    }
+
+    private void RefreshPropsDisplay()
+    {
+        var onlyDiffs = _compareMode != "single" && PropsOnlyDiffsToggle.IsChecked == true;
+        var lines = FramePropsHelper.BuildDisplayLines(_lastPropsB, _lastPropsA, onlyDiffs, PropsSearchBox.Text);
+        FramePropsList.ItemsSource = lines;
+    }
+
     private void OnResetWysiwygClicked(object? sender, RoutedEventArgs e)
     {
         _suppressUiEvents = true;
@@ -1510,6 +1689,7 @@ public sealed partial class PreviewWindow : Window
             PlaneComboBox.SelectedIndex = 0;
             FilterComboBox.SelectedIndex = 0;
             FieldsToggleButton.IsChecked = false;
+            SetAlphaMode("none");
             UpdateNitsVisibility();
         }
         finally
@@ -1541,7 +1721,8 @@ public sealed partial class PreviewWindow : Window
             PlaneMode: plane,
             DisplayFilter: filter,
             DitherMode: _ditherMode,
-            SeparateFields: fields);
+            SeparateFields: fields,
+            AlphaMode: _alphaMode);
     }
 
     private async void OnPinSnapshotClicked(object? sender, RoutedEventArgs e)
@@ -1773,6 +1954,8 @@ public sealed partial class PreviewWindow : Window
         var comparing = _compareMode != "single";
         CompareBarBorder.IsVisible = comparing && !_isFullscreen;
         CompareOverlayLayer.IsVisible = comparing;
+        PropsOnlyDiffsToggle.IsVisible = comparing;
+        if (!comparing) PropsOnlyDiffsToggle.IsChecked = false;
         WipeControlsPanel.IsVisible = _compareMode == "wipe";
         WipeDividerHandle.IsVisible = _compareMode == "wipe";
         DiffControlsPanel.IsVisible = _compareMode == "difference";
@@ -1839,7 +2022,7 @@ public sealed partial class PreviewWindow : Window
             outB,
             frameB,
             viewB,
-            IncludeAllProps: false,
+            IncludeAllProps: PropsToggleButton.IsChecked == true,
             Compare: new CompareRenderSpec(
                 slotAPinned, outA.Index, frameA, viewA,
                 outB, frameB, viewB, cmpParams,
@@ -1869,7 +2052,8 @@ public sealed partial class PreviewWindow : Window
             rendered = await _worker.RenderCompareAsync(
                 cmp.SlotAPinned, cmp.OutputA, cmp.FrameA, cmp.ViewA,
                 cmp.OutputB.Index, cmp.FrameB, cmp.ViewB, cmp.Params,
-                useExternalSurface: useZeroCopy, shm: shmArg, ct: ct).ConfigureAwait(false);
+                useExternalSurface: useZeroCopy, shm: shmArg,
+                includeAllProps: req.IncludeAllProps, ct: ct).ConfigureAwait(false);
         }
         else
         {
@@ -1932,6 +2116,7 @@ public sealed partial class PreviewWindow : Window
         var badges = new List<string>(5);
         if (view.ToneMapMode != "passthrough") badges.Add($"HDR:{view.ToneMapMode.ToUpperInvariant()}({view.TargetPeakNits:0}nit)");
         if (view.PlaneMode != "color") badges.Add($"Plane:{view.PlaneMode}");
+        if (view.AlphaMode != "none") badges.Add($"Alpha:{view.AlphaMode}");
         if (view.DisplayFilter != "none") badges.Add($"Filter:{view.DisplayFilter}");
         if (view.SeparateFields) badges.Add("SeparateFields");
         if (VideoMetrics.IsDolbyVisionProfile5Likely(rendered.Color)) badges.Add("DV Profile 5 (IPTPQc2)");
@@ -1942,7 +2127,9 @@ public sealed partial class PreviewWindow : Window
         if (PropsToggleButton.IsChecked == true)
         {
             InspectorColorSummary.Text = colorSummary;
-            FramePropsList.ItemsSource = rendered.Properties.Select(p => $"{p.Key} = {p.Value}").ToArray();
+            _lastPropsB = rendered.Properties;
+            _lastPropsA = rendered.PropertiesA ?? [];
+            RefreshPropsDisplay();
         }
     }
 

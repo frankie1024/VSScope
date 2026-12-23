@@ -584,4 +584,30 @@ public sealed class WorkbenchCoreTests
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void RepairScriptBuilder_And_FramePropsHelper_WorkAsExpected()
+    {
+        const string script = "import vapoursynth as vs\ncore = vs.core\nsrc = core.std.BlankClip()\nsrc.set_output()";
+        var report = new DirtyEdgeReport(new CropRect(0, 0, 8, 8), 2, 0, 1, 0, 0.95, 12, "Crop+Dirty");
+        Assert.True(RepairScriptBuilder.HasRepairableFindings(report));
+
+        var withFb = RepairScriptBuilder.ApplyRepair(script, 0, report, useFillBorders: true);
+        Assert.Contains("core.std.CropRel(src, left=0, right=0, top=8, bottom=8)", withFb.UpdatedScript);
+        Assert.Contains("core.fb.FillBorders(repaired, left=2, right=0, top=1, bottom=0, mode=\"fixborders\")", withFb.UpdatedScript);
+        Assert.Contains("repaired.set_output()", withFb.UpdatedScript);
+
+        var withoutFb = RepairScriptBuilder.ApplyRepair(script, 0, report, useFillBorders: false);
+        Assert.Contains("core.std.CropRel(repaired, left=2, right=0, top=1, bottom=0)", withoutFb.UpdatedScript);
+
+        FramePropertyEntry[] propsA = [new("_Matrix", "1"), new("_PictType", "I"), new("_Range", "0")];
+        FramePropertyEntry[] propsB = [new("_Matrix", "1"), new("_PictType", "B"), new("_Transfer", "1")];
+        var diffs = FramePropsHelper.BuildDisplayLines(propsB, propsA, onlyDiffs: true, searchQuery: null);
+        Assert.Equal(3, diffs.Count);
+        Assert.Contains(diffs, l => l.Contains("_PictType: I") && l.Contains("B"));
+        Assert.DoesNotContain(diffs, l => l.Contains("_Matrix"));
+
+        var filtered = FramePropsHelper.BuildDisplayLines(propsB, propsA, onlyDiffs: true, searchQuery: "pict");
+        Assert.Single(filtered);
+    }
 }

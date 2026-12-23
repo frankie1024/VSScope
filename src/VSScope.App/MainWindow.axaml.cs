@@ -207,6 +207,18 @@ public sealed partial class MainWindow : Window
                 ApplySmartEditResult(res, res.UpdatedInPlace ? $"Updated crop on '{res.ResolvedVariableName}'." : $"Applied crop -> '{res.ResolvedVariableName}'.");
                 if (_previewWindow is not null) await EvaluateAndRenderAsync();
             };
+            win.SmartRepairRequested += async (outputIdx, report) =>
+            {
+                var hasFb = _pluginCatalog.Any(p => string.Equals(p.Namespace, "fb", StringComparison.OrdinalIgnoreCase));
+                var res = RepairScriptBuilder.ApplyRepair(_activeDoc.Content, outputIdx, report, useFillBorders: hasFb);
+                ApplySmartEditResult(res, $"Applied dirty-edge repair -> '{res.ResolvedVariableName}'.");
+                if (_previewWindow is not null) await EvaluateAndRenderAsync();
+            };
+            win.InsertFrameNumberRequested += frameNum =>
+            {
+                ScriptEditor.Document.Insert(ScriptEditor.CaretOffset, frameNum.ToString());
+                StatusText.Text = $"Inserted frame number {frameNum}.";
+            };
             win.SmartRangesRequested += async (outputIdx, ranges) =>
             {
                 var res = SmartScriptEditor.ApplyReplaceRanges(_activeDoc.Content, outputIdx, ranges);

@@ -18,15 +18,15 @@ struct RenderUniforms {
     display_filter: u32,   // 0=None, 1=ShadowBoost, 2=Solar, 3=EdgeHighlight, 4=LegalRangeAlert
     dither_mode: u32,      // 0=None, 1=Ordered
     separate_fields: u32,
-    _pad0: u32,
+    alpha_mode: u32,       // 0=None, 1=Checkerboard, 2=MaskTint, 3=AlphaPlane
     raw_scale: f32,        // 255.0 for R8_UNORM, 65535.0 for R16_UNORM, 1.0 for float textures
     target_peak_nits: f32,
     source_peak_nits: f32,
     subpixel_x: f32,
     subpixel_y: f32,
-    _pad1: f32,
-    _pad2: f32,
-    _pad3: f32,
+    alpha_raw_scale: f32,
+    alpha_max_int: f32,
+    alpha_sample_type: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: RenderUniforms;
@@ -34,6 +34,7 @@ struct RenderUniforms {
 @group(0) @binding(2) var plane1: texture_2d<f32>;
 @group(0) @binding(3) var plane2: texture_2d<f32>;
 @group(0) @binding(4) var out_img: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(5) var alpha_tex: texture_2d<f32>;
 
 // 12x12 shared chroma tile covers an entire 16x16 luma workgroup for 4:2:0 4x4 Bicubic ([-2..+9]).
 var<workgroup> wg_u: array<f32, 144>;
@@ -548,6 +549,22 @@ fn main(
         let gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
         let edge = clamp(sqrt(gx * gx + gy * gy) * 2.5, 0.0, 1.0);
         rgb = mix(rgb * 0.45, vec3<f32>(0.25, 0.95, 1.0), edge);
+    }
+
+    if (u.alpha_mode != 0u) {
+        let adim = textureDimensions(alpha_tex);
+        let ax = clamp(i32(gid.x * adim.x / max(u.width, 1u)), 0, i32(adim.x) - 1);
+        let ay = clamp(i32(u32(src_y_int) * adim.y / max(u.height, 1u)), 0, i32(adim.y) - 1);
+        let a_raw = textureLoad(alpha_tex, vec2<i32>(ax, ay), 0).r * u.alpha_raw_scale;
+        let a_norm = clamp(select(a_raw / max(u.alpha_max_int, 1.0), a_raw, u.alpha_sample_type == 1u), 0.0, 1.0);
+        if (u.alpha_mode == 1u) {
+            let checker = select(0.22, 0.36, (((gid.x >> 3u) + (gid.y >> 3u)) & 1u) == 0u);
+            rgb = mix(vec3<f32>(checker, checker, checker), clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), a_norm);
+        } else if (u.alpha_mode == 2u) {
+            rgb = mix(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.95, 0.25, 0.72), a_norm * 0.55);
+        } else if (u.alpha_mode == 3u) {
+            rgb = vec3<f32>(a_norm, a_norm, a_norm);
+        }
     }
 
     if (u.dither_mode == 1u) {

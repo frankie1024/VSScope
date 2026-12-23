@@ -160,6 +160,7 @@ public sealed class WorkerClient : IAsyncDisposable
         CompareParams compare,
         bool useExternalSurface = false,
         SharedFrameBuffer? shm = null,
+        bool includeAllProps = false,
         CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);
@@ -177,7 +178,8 @@ public sealed class WorkerClient : IAsyncDisposable
                 compare,
                 useExternalSurface,
                 shm?.Name,
-                shm?.Capacity),
+                shm?.Capacity,
+                includeAllProps),
             WorkerJsonContext.Default.WorkerRenderCompareRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
@@ -192,6 +194,9 @@ public sealed class WorkerClient : IAsyncDisposable
         var props = JsonSerializer.Deserialize(
             root.GetProperty("properties").GetRawText(),
             WorkerJsonContext.Default.FramePropertyEntryArray) ?? [];
+        var propsA = root.TryGetProperty("properties_a", out var pa) && pa.ValueKind == JsonValueKind.Array
+            ? JsonSerializer.Deserialize(pa.GetRawText(), WorkerJsonContext.Default.FramePropertyEntryArray) ?? []
+            : [];
         SharedSurfaceInfo? extSurface = root.TryGetProperty("external_surface", out var es) && es.ValueKind == JsonValueKind.Object
             ? JsonSerializer.Deserialize(es.GetRawText(), WorkerJsonContext.Default.SharedSurfaceInfo)
             : null;
@@ -211,7 +216,8 @@ public sealed class WorkerClient : IAsyncDisposable
             extSurface,
             shmWritten,
             color,
-            props);
+            props,
+            propsA);
     }
 
     public async Task<PixelSample> SamplePixelAsync(
@@ -383,6 +389,25 @@ public sealed class WorkerClient : IAsyncDisposable
             root.GetProperty("probed_count").GetUInt32(),
             root.GetProperty("elapsed_ms").GetDouble(),
             frames);
+    }
+
+    public async Task<DirtyEdgesScannedResult> ScanDirtyEdgesAsync(
+        int outputIndex,
+        uint sampleCount = 12,
+        uint maxEdgeLines = 4,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerScanDirtyEdgesRequest("scan_dirty_edges", reqId, outputIndex, sampleCount, maxEdgeLines),
+            WorkerJsonContext.Default.WorkerScanDirtyEdgesRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "dirty_edges_scanned");
+        var report = JsonSerializer.Deserialize(
+            root.GetProperty("report").GetRawText(),
+            WorkerJsonContext.Default.DirtyEdgeReport)!;
+        return new DirtyEdgesScannedResult(root.GetProperty("elapsed_ms").GetDouble(), report);
     }
 
     public async Task<PluginsIntrospectedResult> IntrospectPluginsAsync(CancellationToken ct = default)

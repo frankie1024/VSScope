@@ -3,6 +3,7 @@ mod autocrop;
 mod bench_m0;
 mod diagnostics;
 mod export;
+mod repair;
 mod shm;
 
 use std::collections::{HashMap, VecDeque};
@@ -12,7 +13,8 @@ use std::time::Instant;
 
 use vsscope_gpu::{CompareSlotInput, VulkanVideoPipeline};
 use vsscope_proto::{
-    PlaneViewMode, PluginDescriptor, PluginFunctionDescriptor, WorkerRequest, WorkerResponse,
+    AlphaMode, PlaneViewMode, PluginDescriptor, PluginFunctionDescriptor, WorkerRequest,
+    WorkerResponse,
 };
 use vsscope_vs_sys::{VsFrameRef, VsRuntime, VsScriptSession};
 
@@ -244,23 +246,33 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     continue;
                 };
 
-                let alpha_frame = if view.plane_mode == PlaneViewMode::Alpha {
+                let want_alpha = view.plane_mode == PlaneViewMode::Alpha || view.alpha_mode != AlphaMode::None;
+                let alpha_frame = if want_alpha {
                     session.get_alpha_frame(output_index, frame_number).ok().flatten()
                 } else {
                     None
                 };
-                let target_frame = alpha_frame.as_ref().unwrap_or(&frame);
+                let (target_frame, overlay_alpha, effective_view) = if view.plane_mode == PlaneViewMode::Alpha {
+                    if let Some(af) = alpha_frame.as_ref() {
+                        (af, None, view.clone())
+                    } else {
+                        (&frame, None, view.clone())
+                    }
+                } else {
+                    (&frame, alpha_frame.as_ref(), view.clone())
+                };
                 let width = target_frame.width(0);
                 let height = target_frame.height(0);
 
                 let use_ext = use_external_surface && pipe.supports_zero_copy_surface();
                 let need_shm = !use_ext && shm_name.is_some() && shm_capacity.is_some();
 
-                match pipe.render_frame(
+                match pipe.render_frame_with_alpha(
                     target_frame,
+                    overlay_alpha,
                     Some((generation, output_index as u32, frame_number)),
                     &color,
-                    &view,
+                    &effective_view,
                     use_ext,
                     need_shm,
                 ) {
@@ -297,6 +309,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                             shm_bytes_written,
                             color,
                             properties,
+                            properties_a: Vec::new(),
                         })?;
                     }
                     Err(e) => {
@@ -356,6 +369,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 use_external_surface,
                 shm_name,
                 shm_capacity,
+                include_all_props,
             } => {
                 let t_all = Instant::now();
                 let t_vs = Instant::now();
@@ -388,6 +402,16 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 let cache_hit = hit_b && frame_a_res.as_ref().is_none_or(|(_, h)| *h);
                 let color_a = frame_a_res.as_ref().map(|(f, _)| f.color_props());
                 let color_b = frame_b_ref.color_props();
+                let properties_a = if include_all_props {
+                    frame_a_res.as_ref().map(|(f, _)| f.all_props()).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let properties_b = if include_all_props {
+                    frame_b_ref.all_props()
+                } else {
+                    Vec::new()
+                };
 
                 let Some(pipe) = gpu.as_mut() else {
                     emit(&WorkerResponse::Error {
@@ -455,7 +479,8 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                             external_surface: timings.external_surface,
                             shm_bytes_written,
                             color: color_b,
-                            properties: Vec::new(),
+                            properties: properties_b,
+                            properties_a,
                         })?;
                     }
                     Err(e) => emit(&WorkerResponse::Error {
@@ -663,6 +688,25 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                         probed_count: res.probed_count,
                         elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
                         frames: res.frames,
+                    })?,
+                    Err(e) => emit(&WorkerResponse::Error {
+                        request_id,
+                        message: e.to_string(),
+                    })?,
+                }
+            }
+            WorkerRequest::ScanDirtyEdges {
+                request_id,
+                output_index,
+                sample_count,
+                max_edge_lines,
+            } => {
+                let t0 = Instant::now();
+                match repair::scan_dirty_edges(&session, output_index, sample_count, max_edge_lines) {
+                    Ok(report) => emit(&WorkerResponse::DirtyEdgesScanned {
+                        request_id,
+                        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                        report,
                     })?,
                     Err(e) => emit(&WorkerResponse::Error {
                         request_id,
@@ -1075,5 +1119,68 @@ clip.set_output(1)
         assert_eq!(res.frames.iter().filter(|f| f.category == "normal").count(), 2);
         assert_eq!(res.frames.iter().filter(|f| f.category == "light").count(), 2);
         assert!(res.frames.iter().all(|f| f.frame_number < 30));
+    }
+
+    #[test]
+    fn dirty_edge_scan_and_gpu_alpha_modes_all_gpus() {
+        let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+inner = core.std.BlankClip(width=120, height=80, format=vs.YUV420P8, length=8, color=[160, 128, 128])
+# Add 2px darkened dirty lines on left & top, then 8px black letterbox on top & bottom
+dirty = inner.std.AddBorders(left=2, top=2, color=[90, 128, 128])
+dirty = dirty.std.AddBorders(top=8, bottom=8, color=[16, 128, 128])
+dirty.set_output(0)
+
+# Alpha test clip: red RGB24 with left half opaque (255) and right half transparent (0)
+rgb = core.std.BlankClip(width=64, height=64, format=vs.RGB24, length=2, color=[220, 40, 40])
+a_left = core.std.BlankClip(width=32, height=64, format=vs.GRAY8, length=2, color=[255])
+a_right = core.std.BlankClip(width=32, height=64, format=vs.GRAY8, length=2, color=[0])
+alpha = core.std.StackHorizontal([a_left, a_right])
+rgb.set_output(1, alpha=alpha)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "repair_alpha.vpy", None, false)
+            .expect("eval");
+        let rep = repair::scan_dirty_edges(&sess, 0, 6, 4).expect("dirty edge scan");
+        assert_eq!(rep.crop.top, 8);
+        assert_eq!(rep.crop.bottom, 8);
+        assert_eq!(rep.dirty_left, 2);
+        assert_eq!(rep.dirty_top, 2);
+        assert_eq!(rep.dirty_right, 0);
+        assert_eq!(rep.dirty_bottom, 0);
+
+        let f_rgb = sess.get_frame(1, 0).expect("rgb");
+        let f_alpha = sess.get_alpha_frame(1, 0).expect("alpha").expect("has alpha");
+        let color = f_rgb.color_props();
+        let adapters = VulkanVideoPipeline::enumerate_gpus().expect("enum gpus");
+        assert!(!adapters.is_empty());
+        for adapter in adapters {
+            let mut pipe = VulkanVideoPipeline::new_for_adapter_index(adapter.index).expect("vk init");
+
+            // Checkerboard: left (opaque) stays red ~(220,40,40), right (transparent) becomes gray checker
+            let view_chk = vsscope_proto::RenderViewParams {
+                alpha_mode: vsscope_proto::AlphaMode::Checkerboard,
+                dither_mode: vsscope_proto::DitherMode::None,
+                ..Default::default()
+            };
+            pipe.render_frame_with_alpha(&f_rgb, Some(&f_alpha), None, &color, &view_chk, false, true)
+                .expect("checkerboard render");
+            let rgba = pipe.output_rgba_slice(64, 64);
+            assert!((rgba[4 * 4] as i32 - 220).abs() <= 1, "opaque pixel on {}", adapter.name);
+            assert!((rgba[48 * 4] as i32 - rgba[48 * 4 + 1] as i32).abs() <= 1, "checker gray on {}", adapter.name);
+
+            // AlphaPlane: left=255, right=0
+            let view_ap = vsscope_proto::RenderViewParams {
+                alpha_mode: vsscope_proto::AlphaMode::AlphaPlane,
+                dither_mode: vsscope_proto::DitherMode::None,
+                ..Default::default()
+            };
+            pipe.render_frame_with_alpha(&f_rgb, Some(&f_alpha), None, &color, &view_ap, false, true)
+                .expect("alpha plane render");
+            let rgba_ap = pipe.output_rgba_slice(64, 64);
+            assert_eq!(rgba_ap[4 * 4], 255);
+            assert_eq!(rgba_ap[48 * 4], 0);
+        }
     }
 }

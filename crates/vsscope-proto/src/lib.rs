@@ -120,6 +120,16 @@ pub enum DitherMode {
     Ordered,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlphaMode {
+    #[default]
+    None,
+    Checkerboard,
+    MaskTint,
+    AlphaPlane,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RenderViewParams {
     pub chroma_kernel: ChromaKernel,
@@ -131,6 +141,8 @@ pub struct RenderViewParams {
     pub separate_fields: bool,
     pub subpixel_offset_x: f32,
     pub subpixel_offset_y: f32,
+    #[serde(default)]
+    pub alpha_mode: AlphaMode,
 }
 
 impl Default for RenderViewParams {
@@ -145,6 +157,7 @@ impl Default for RenderViewParams {
             separate_fields: false,
             subpixel_offset_x: 0.0,
             subpixel_offset_y: 0.0,
+            alpha_mode: AlphaMode::None,
         }
     }
 }
@@ -279,6 +292,18 @@ pub struct SampledComparisonFrame {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirtyEdgeReport {
+    pub crop: CropRect,
+    pub dirty_left: u32,
+    pub dirty_right: u32,
+    pub dirty_top: u32,
+    pub dirty_bottom: u32,
+    pub confidence: f64,
+    pub sampled_frames: u32,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScriptDiagnostic {
     pub line: u32,
     pub column: u32,
@@ -341,6 +366,8 @@ pub enum WorkerRequest {
         use_external_surface: bool,
         shm_name: Option<String>,
         shm_capacity: Option<usize>,
+        #[serde(default)]
+        include_all_props: bool,
     },
     SamplePixel {
         request_id: u64,
@@ -396,6 +423,12 @@ pub enum WorkerRequest {
         require_same_pict_type: bool,
         skip_combed: bool,
     },
+    ScanDirtyEdges {
+        request_id: u64,
+        output_index: i32,
+        sample_count: u32,
+        max_edge_lines: u32,
+    },
     IntrospectPlugins {
         request_id: u64,
     },
@@ -437,6 +470,8 @@ pub enum WorkerResponse {
         shm_bytes_written: Option<usize>,
         color: FrameColorProps,
         properties: Vec<FramePropertyEntry>,
+        #[serde(default)]
+        properties_a: Vec<FramePropertyEntry>,
     },
     PixelSampled {
         request_id: u64,
@@ -487,6 +522,11 @@ pub enum WorkerResponse {
         probed_count: u32,
         elapsed_ms: f64,
         frames: Vec<SampledComparisonFrame>,
+    },
+    DirtyEdgesScanned {
+        request_id: u64,
+        elapsed_ms: f64,
+        report: DirtyEdgeReport,
     },
     PluginsIntrospected {
         request_id: u64,

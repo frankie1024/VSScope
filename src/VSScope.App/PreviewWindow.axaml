@@ -99,6 +99,26 @@
             </Grid>
           </Grid>
 
+          <!-- Conditional Alpha 4-Mode Pill (shown only when clip has alpha plane) -->
+          <Border x:Name="AlphaBannerBorder"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Bottom"
+                  Margin="0,0,0,10"
+                  Padding="8,4"
+                  Background="#D8161A20"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="6"
+                  IsVisible="False">
+            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <TextBlock Text="Alpha" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="#FFD0D6E0" VerticalAlignment="Center" Margin="0,0,4,0" />
+              <ToggleButton x:Name="AlphaOffBtn" Classes="subtle" Content="Off" IsChecked="True" Padding="6,2" FontSize="11" Foreground="White" Tag="none" Click="OnAlphaModeButtonClicked" />
+              <ToggleButton x:Name="AlphaCheckerBtn" Classes="subtle" Content="Checker" Padding="6,2" FontSize="11" Foreground="White" Tag="checkerboard" Click="OnAlphaModeButtonClicked" />
+              <ToggleButton x:Name="AlphaTintBtn" Classes="subtle" Content="Mask Tint" Padding="6,2" FontSize="11" Foreground="White" Tag="mask_tint" Click="OnAlphaModeButtonClicked" />
+              <ToggleButton x:Name="AlphaPlaneBtn" Classes="subtle" Content="Alpha Plane" Padding="6,2" FontSize="11" Foreground="White" Tag="alpha_plane" Click="OnAlphaModeButtonClicked" />
+            </StackPanel>
+          </Border>
+
           <!-- Active Non-WYSIWYG / HDR / DV Diagnostic Badge Strip -->
           <Border x:Name="DiagnosticBadgeBorder"
                   HorizontalAlignment="Center"
@@ -208,7 +228,7 @@
           </Border>
 
           <!-- Props Panel -->
-          <Grid x:Name="InspectorPropsPanel" Grid.Row="1" RowDefinitions="Auto,*">
+          <Grid x:Name="InspectorPropsPanel" Grid.Row="1" RowDefinitions="Auto,Auto,*">
             <Border Grid.Row="0"
                     Padding="10,6"
                     BorderBrush="{DynamicResource CardBorderBrush}"
@@ -219,8 +239,13 @@
                          Foreground="{DynamicResource SubtleTextBrush}"
                          TextWrapping="Wrap" />
             </Border>
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" Margin="8,6,8,4" ColumnSpacing="4">
+              <TextBox x:Name="PropsSearchBox" Watermark="Filter props..." FontSize="11.5" TextChanged="OnPropsFilterChanged" />
+              <ToggleButton x:Name="PropsOnlyDiffsToggle" Grid.Column="1" Classes="subtle" Content="Diffs" Padding="6,3" FontSize="11" IsVisible="False" Click="OnPropsOnlyDiffsToggled" ToolTip.Tip="Show only property differences between Slot A and Slot B" />
+              <Button Grid.Column="2" Classes="subtle" Content="Copy" Padding="6,3" FontSize="11" Click="OnCopyFramePropsClicked" ToolTip.Tip="Copy visible frame properties" />
+            </Grid>
             <ListBox x:Name="FramePropsList"
-                     Grid.Row="1"
+                     Grid.Row="2"
                      Background="Transparent"
                      BorderThickness="0"
                      FontFamily="{StaticResource AppMonoFont}"
@@ -304,6 +329,8 @@
           <NumericUpDown x:Name="CropBottomBox" Width="76" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
         </StackPanel>
         <Button x:Name="CropAutoDetectButton" Classes="subtle" Content="Auto Detect" Margin="0,0,4,0" Click="OnCropAutoDetectClicked" ToolTip.Tip="Detect black letterbox/pillarbox borders" />
+        <Button x:Name="CropScanEdgesButton" Classes="subtle" Content="Scan Edges" Margin="0,0,4,0" Click="OnScanDirtyEdgesClicked" ToolTip.Tip="Scan black bars + dirty/darkened border lines for FillBorders repair" />
+        <Button x:Name="CropApplyRepairButton" Classes="accentSubtle" Content="Apply Repair" Margin="0,0,4,0" IsVisible="False" Click="OnApplyDirtyEdgeRepairClicked" ToolTip.Tip="Insert CropRel + FillBorders repair into script" />
         <Button Classes="subtle" Content="Align Mod" Margin="0,0,4,0" Click="OnCropAlignClicked" />
         <Button Classes="subtle" Content="Reset" Margin="0,0,4,0" Click="OnCropResetClicked" />
         <Button Classes="accentSubtle" Content="Insert std.Crop" Margin="0,0,8,0" Click="OnInsertCropClicked" />
@@ -379,7 +406,7 @@
             BorderThickness="{StaticResource AppCardBorderThickness}"
             CornerRadius="{StaticResource AppCardCornerRadius}"
             Padding="10,7">
-      <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="5">
+      <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="5">
         <!-- Sub-Row 1: Output / Frame / Zoom + FE Borderless Icon Command Bar -->
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
           <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -421,6 +448,8 @@
                   <MenuItem Header="Save Reference PNG (zimg)" InputGesture="S" Click="OnSavePngClicked">
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Camera" FontSize="14" /></MenuItem.Icon>
                   </MenuItem>
+                  <MenuItem Header="Copy Frame Image (PNG)" InputGesture="Ctrl+C" Click="OnCopyFrameImageClicked" />
+                  <MenuItem Header="Insert Frame # into Editor" Click="OnInsertFrameNumberClicked" />
                   <MenuItem Header="Bookmark Frame to Basket" InputGesture="B" Click="OnBasketAddClicked">
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Add" FontSize="14" /></MenuItem.Icon>
                   </MenuItem>
@@ -530,6 +559,7 @@
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Save" FontSize="13" /></MenuItem.Icon>
                   </MenuItem>
                   <Separator />
+                  <MenuItem Header="Rename Current Chapter..." Click="OnStartRenameChapterClicked" />
                   <MenuItem Header="Remove Current Chapter" Click="OnRemoveChapterClicked">
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Delete" FontSize="13" /></MenuItem.Icon>
                   </MenuItem>
@@ -630,6 +660,13 @@
               </Flyout>
             </DropDownButton.Flyout>
           </DropDownButton>
+        </Grid>
+        <!-- Sub-Row 4: Conditional Inline Chapter Rename Strip -->
+        <Grid x:Name="ChapterRenamePanel" Grid.Row="3" ColumnDefinitions="Auto,220,Auto,Auto,*" ColumnSpacing="6" IsVisible="False">
+          <TextBlock Text="Rename Chapter" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+          <TextBox x:Name="ChapterRenameBox" Grid.Column="1" FontSize="12" KeyDown="OnChapterRenameKeyDown" />
+          <Button Grid.Column="2" Classes="accentSubtle" Content="Save" Padding="8,2" FontSize="11.5" Click="OnConfirmRenameChapterClicked" />
+          <Button Grid.Column="3" Classes="subtle" Content="Cancel" Padding="8,2" FontSize="11.5" Click="OnCancelRenameChapterClicked" />
         </Grid>
       </Grid>
     </Border>

@@ -10,7 +10,7 @@ use ash::vk;
 use bytemuck::{Pod, Zeroable};
 use thiserror::Error;
 use vsscope_proto::{
-    ChromaKernel, CompareMode, CompareParams, DiffStyle, DisplayFilter, DitherMode,
+    AlphaMode, ChromaKernel, CompareMode, CompareParams, DiffStyle, DisplayFilter, DitherMode,
     FrameColorProps, PlaneViewMode, RenderViewParams, SharedSurfaceInfo, ToneMapMode,
 };
 use vsscope_vs_sys::VsFrameRef;
@@ -65,15 +65,15 @@ struct RenderUniforms {
     display_filter: u32,
     dither_mode: u32,
     separate_fields: u32,
-    _pad0: u32,
+    alpha_mode: u32,
     raw_scale: f32,
     target_peak_nits: f32,
     source_peak_nits: f32,
     subpixel_x: f32,
     subpixel_y: f32,
-    _pad1: f32,
-    _pad2: f32,
-    _pad3: f32,
+    alpha_raw_scale: f32,
+    alpha_max_int: f32,
+    alpha_sample_type: u32,
 }
 
 #[repr(C)]
@@ -319,6 +319,7 @@ pub struct VulkanVideoPipeline {
     staging_buf: HostBuffer,
     readback_buf: HostBuffer,
     plane_imgs: [DeviceImage2D; 3],
+    alpha_img: DeviceImage2D,
     out_img: DeviceImage2D,
     slot_a_img: DeviceImage2D,
     slot_b_img: DeviceImage2D,
@@ -338,7 +339,7 @@ pub struct VulkanVideoPipeline {
     pub gpu_luid: Option<[u8; 8]>,
     pub external_memory_supported: bool,
     pub validation_enabled: bool,
-    last_uploaded_key: Option<(u64, u32, u32, bool)>,
+    last_uploaded_key: Option<(u64, u32, u32, u8)>,
     last_out_is_external: bool,
     last_out_dims: (u32, u32),
 }
@@ -551,6 +552,7 @@ impl VulkanVideoPipeline {
             vk::DescriptorType::SAMPLED_IMAGE,
             vk::DescriptorType::SAMPLED_IMAGE,
             vk::DescriptorType::STORAGE_IMAGE,
+            vk::DescriptorType::SAMPLED_IMAGE,
         ];
         let bindings: Vec<_> = binding_types
             .iter()
@@ -647,7 +649,7 @@ impl VulkanVideoPipeline {
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::SAMPLED_IMAGE,
-                descriptor_count: 5,
+                descriptor_count: 6,
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::STORAGE_IMAGE,
@@ -745,6 +747,16 @@ impl VulkanVideoPipeline {
                 vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
             )?
         };
+        let alpha_img = unsafe {
+            DeviceImage2D::create(
+                &device,
+                &mem_props,
+                16,
+                16,
+                vk::Format::R8_UNORM,
+                vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+            )?
+        };
         let out_img = unsafe {
             DeviceImage2D::create(
                 &device,
@@ -802,6 +814,7 @@ impl VulkanVideoPipeline {
             staging_buf,
             readback_buf,
             plane_imgs: [p0, p1, p2],
+            alpha_img,
             out_img,
             slot_a_img,
             slot_b_img,
@@ -856,6 +869,9 @@ impl VulkanVideoPipeline {
         let out_info = vk::DescriptorImageInfo::default()
             .image_view(out_view)
             .image_layout(vk::ImageLayout::GENERAL);
+        let alpha_info = vk::DescriptorImageInfo::default()
+            .image_view(self.alpha_img.view)
+            .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
 
         let writes = [
             vk::WriteDescriptorSet::default()
@@ -883,15 +899,22 @@ impl VulkanVideoPipeline {
                 .dst_binding(4)
                 .descriptor_type(vk::DescriptorType::STORAGE_IMAGE)
                 .image_info(std::slice::from_ref(&out_info)),
+            vk::WriteDescriptorSet::default()
+                .dst_set(self.desc_set)
+                .dst_binding(5)
+                .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                .image_info(std::slice::from_ref(&alpha_info)),
         ];
         unsafe { self.device.update_descriptor_sets(&writes, &[]) };
         self.bound_out_view = out_view;
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn ensure_resources(
         &mut self,
         plane_dims: [(u32, u32); 3],
         plane_fmt: vk::Format,
+        alpha_spec: Option<((u32, u32), vk::Format)>,
         out_dims: (u32, u32),
         staging_needed: u64,
         need_readback: bool,
@@ -947,6 +970,24 @@ impl VulkanVideoPipeline {
                 desc_dirty = true;
                 self.last_uploaded_key = None;
             }
+        }
+
+        if let Some(((aw, ah), afmt)) = alpha_spec
+            && !self.alpha_img.matches(aw, ah, afmt)
+        {
+            unsafe { self.alpha_img.destroy(&self.device) };
+            self.alpha_img = unsafe {
+                DeviceImage2D::create(
+                    &self.device,
+                    &self.mem_props,
+                    aw,
+                    ah,
+                    afmt,
+                    vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
+                )?
+            };
+            desc_dirty = true;
+            self.last_uploaded_key = None;
         }
 
         #[allow(unused_mut)]
@@ -1023,6 +1064,28 @@ impl VulkanVideoPipeline {
         use_external_surface: bool,
         need_readback: bool,
     ) -> Result<GpuRenderTimings, GpuError> {
+        self.render_frame_with_alpha(
+            frame,
+            None,
+            cache_key,
+            color,
+            view,
+            use_external_surface,
+            need_readback,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_frame_with_alpha(
+        &mut self,
+        frame: &VsFrameRef,
+        alpha_frame: Option<&VsFrameRef>,
+        cache_key: Option<(u64, u32, u32)>,
+        color: &FrameColorProps,
+        view: &RenderViewParams,
+        use_external_surface: bool,
+        need_readback: bool,
+    ) -> Result<GpuRenderTimings, GpuError> {
         let t_total0 = Instant::now();
         let fmt = frame.format();
         let width = frame.width(0);
@@ -1054,17 +1117,54 @@ impl VulkanVideoPipeline {
             total_staging += (frame.height(p) as u64) * (frame.stride(p) as u64);
         }
 
+        let active_alpha_mode = if alpha_frame.is_some() {
+            match view.alpha_mode {
+                AlphaMode::None => 0u32,
+                AlphaMode::Checkerboard => 1u32,
+                AlphaMode::MaskTint => 2u32,
+                AlphaMode::AlphaPlane => 3u32,
+            }
+        } else {
+            0u32
+        };
+
+        let mut alpha_staging_off = 0u64;
+        let mut alpha_raw_scale = 255.0f32;
+        let mut alpha_max_int = 255.0f32;
+        let mut alpha_sample_type = 0u32;
+        let mut alpha_bps = 1usize;
+        let mut alpha_spec: Option<((u32, u32), vk::Format)> = None;
+        if let Some(af) = alpha_frame
+            && active_alpha_mode != 0
+        {
+            let afmt = af.format();
+            alpha_bps = afmt.bytesPerSample.max(1) as usize;
+            let (avk, ascale) = plane_vk_format(afmt.sampleType, alpha_bps)?;
+            alpha_raw_scale = ascale;
+            alpha_sample_type = afmt.sampleType as u32;
+            alpha_max_int = ((1u64 << afmt.bitsPerSample.clamp(8, 16)) - 1) as f32;
+            let aw = af.width(0).max(1);
+            let ah = af.height(0).max(1);
+            alpha_spec = Some(((aw, ah), avk));
+            total_staging = (total_staging + 15) & !15;
+            alpha_staging_off = total_staging;
+            total_staging += (ah as u64) * (af.stride(0) as u64);
+        }
+
         let using_external = self.ensure_resources(
             plane_dims,
             plane_fmt,
+            alpha_spec,
             (width, height),
             total_staging.max(256),
             need_readback,
             use_external_surface,
         )?;
 
-        let is_alpha_view = view.plane_mode == PlaneViewMode::Alpha;
-        let full_key = cache_key.map(|(g, o, f)| (g, o, f, is_alpha_view));
+        let has_alpha_upload = alpha_spec.is_some();
+        let upload_tag = (u8::from(view.plane_mode == PlaneViewMode::Alpha) << 1)
+            | u8::from(has_alpha_upload);
+        let full_key = cache_key.map(|(g, o, f)| (g, o, f, upload_tag));
         let need_upload = full_key.is_none() || full_key != self.last_uploaded_key;
 
         let t_up0 = Instant::now();
@@ -1078,6 +1178,18 @@ impl VulkanVideoPipeline {
                             bytes.len(),
                         );
                     }
+                }
+            }
+            if has_alpha_upload
+                && let Some(af) = alpha_frame
+                && let Some(abytes) = af.plane_bytes(0)
+            {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        abytes.as_ptr(),
+                        self.staging_buf.mapped.add(alpha_staging_off as usize),
+                        abytes.len(),
+                    );
                 }
             }
             self.last_uploaded_key = full_key;
@@ -1132,7 +1244,7 @@ impl VulkanVideoPipeline {
                 DitherMode::Ordered => 1,
             },
             separate_fields: u32::from(view.separate_fields),
-            _pad0: 0,
+            alpha_mode: active_alpha_mode,
             raw_scale,
             target_peak_nits: view.target_peak_nits,
             source_peak_nits: color
@@ -1141,9 +1253,9 @@ impl VulkanVideoPipeline {
                 .unwrap_or(1000.0),
             subpixel_x: view.subpixel_offset_x,
             subpixel_y: view.subpixel_offset_y,
-            _pad1: 0.0,
-            _pad2: 0.0,
-            _pad3: 0.0,
+            alpha_raw_scale,
+            alpha_max_int,
+            alpha_sample_type,
         };
         let u_bytes = bytemuck::bytes_of(&uniforms);
         unsafe {
@@ -1165,10 +1277,19 @@ impl VulkanVideoPipeline {
 
             // Transition plane images & DMA copy from staging buffer when frame changed.
             if need_upload {
-                let mut to_dst = Vec::with_capacity(num_planes);
+                let mut to_dst = Vec::with_capacity(num_planes + 1);
                 for img in self.plane_imgs.iter().take(num_planes) {
                     to_dst.push(image_barrier(
                         img.image,
+                        vk::ImageLayout::UNDEFINED,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        vk::AccessFlags::empty(),
+                        vk::AccessFlags::TRANSFER_WRITE,
+                    ));
+                }
+                if has_alpha_upload {
+                    to_dst.push(image_barrier(
+                        self.alpha_img.image,
                         vk::ImageLayout::UNDEFINED,
                         vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                         vk::AccessFlags::empty(),
@@ -1210,7 +1331,32 @@ impl VulkanVideoPipeline {
                     );
                 }
 
-                let mut to_read = Vec::with_capacity(3);
+                if let (Some(af), Some(((aw, ah), _))) = (alpha_frame, alpha_spec) {
+                    let region = vk::BufferImageCopy::default()
+                        .buffer_offset(alpha_staging_off)
+                        .buffer_row_length((af.stride(0) / alpha_bps) as u32)
+                        .buffer_image_height(ah)
+                        .image_subresource(vk::ImageSubresourceLayers {
+                            aspect_mask: vk::ImageAspectFlags::COLOR,
+                            mip_level: 0,
+                            base_array_layer: 0,
+                            layer_count: 1,
+                        })
+                        .image_extent(vk::Extent3D {
+                            width: aw,
+                            height: ah,
+                            depth: 1,
+                        });
+                    self.device.cmd_copy_buffer_to_image(
+                        self.command_buffer,
+                        self.staging_buf.buffer,
+                        self.alpha_img.image,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        &[region],
+                    );
+                }
+
+                let mut to_read = Vec::with_capacity(4);
                 for (p, img) in self.plane_imgs.iter_mut().enumerate() {
                     let old = if p < num_planes {
                         vk::ImageLayout::TRANSFER_DST_OPTIMAL
@@ -1232,6 +1378,24 @@ impl VulkanVideoPipeline {
                     ));
                     img.layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
                 }
+                if has_alpha_upload || self.alpha_img.layout != vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL {
+                    to_read.push(image_barrier(
+                        self.alpha_img.image,
+                        if has_alpha_upload {
+                            vk::ImageLayout::TRANSFER_DST_OPTIMAL
+                        } else {
+                            vk::ImageLayout::UNDEFINED
+                        },
+                        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                        if has_alpha_upload {
+                            vk::AccessFlags::TRANSFER_WRITE
+                        } else {
+                            vk::AccessFlags::empty()
+                        },
+                        vk::AccessFlags::SHADER_READ,
+                    ));
+                    self.alpha_img.layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+                }
                 if !to_read.is_empty() {
                     self.device.cmd_pipeline_barrier(
                         self.command_buffer,
@@ -1243,6 +1407,24 @@ impl VulkanVideoPipeline {
                         &to_read,
                     );
                 }
+            } else if self.alpha_img.layout != vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL {
+                let b = image_barrier(
+                    self.alpha_img.image,
+                    vk::ImageLayout::UNDEFINED,
+                    vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                    vk::AccessFlags::empty(),
+                    vk::AccessFlags::SHADER_READ,
+                );
+                self.device.cmd_pipeline_barrier(
+                    self.command_buffer,
+                    vk::PipelineStageFlags::TOP_OF_PIPE,
+                    vk::PipelineStageFlags::COMPUTE_SHADER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[b],
+                );
+                self.alpha_img.layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
             }
 
             // Transition output image into GENERAL for storage write.
@@ -2315,6 +2497,7 @@ impl Drop for VulkanVideoPipeline {
             for img in &mut self.plane_imgs {
                 img.destroy(&self.device);
             }
+            self.alpha_img.destroy(&self.device);
             self.out_img.destroy(&self.device);
             self.slot_a_img.destroy(&self.device);
             self.slot_b_img.destroy(&self.device);

@@ -58,7 +58,8 @@ public sealed record RenderViewParams(
     [property: JsonPropertyName("dither_mode")] string DitherMode = "ordered",
     [property: JsonPropertyName("separate_fields")] bool SeparateFields = false,
     [property: JsonPropertyName("subpixel_offset_x")] float SubpixelOffsetX = 0.0f,
-    [property: JsonPropertyName("subpixel_offset_y")] float SubpixelOffsetY = 0.0f);
+    [property: JsonPropertyName("subpixel_offset_y")] float SubpixelOffsetY = 0.0f,
+    [property: JsonPropertyName("alpha_mode")] string AlphaMode = "none");
 
 public sealed record CompareParams(
     [property: JsonPropertyName("mode")] string Mode = "wipe",
@@ -156,6 +157,20 @@ public sealed record ComparisonFramesSampledResult(
     double ElapsedMs,
     IReadOnlyList<SampledComparisonFrame> Frames);
 
+public sealed record DirtyEdgeReport(
+    [property: JsonPropertyName("crop")] CropRect Crop,
+    [property: JsonPropertyName("dirty_left")] uint DirtyLeft,
+    [property: JsonPropertyName("dirty_right")] uint DirtyRight,
+    [property: JsonPropertyName("dirty_top")] uint DirtyTop,
+    [property: JsonPropertyName("dirty_bottom")] uint DirtyBottom,
+    [property: JsonPropertyName("confidence")] double Confidence,
+    [property: JsonPropertyName("sampled_frames")] uint SampledFrames,
+    [property: JsonPropertyName("summary")] string Summary);
+
+public sealed record DirtyEdgesScannedResult(
+    double ElapsedMs,
+    DirtyEdgeReport Report);
+
 public sealed record ScriptEvalResult(
     double EvalMs,
     IReadOnlyList<OutputDescriptor> Outputs);
@@ -172,7 +187,8 @@ public sealed record FrameRenderResult(
     SharedSurfaceInfo? ExternalSurface,
     int? ShmBytesWritten,
     FrameColorProps Color,
-    IReadOnlyList<FramePropertyEntry> Properties);
+    IReadOnlyList<FramePropertyEntry> Properties,
+    IReadOnlyList<FramePropertyEntry>? PropertiesA = null);
 
 internal sealed record WorkerInitRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
@@ -218,7 +234,8 @@ internal sealed record WorkerRenderCompareRequest(
     [property: JsonPropertyName("compare")] CompareParams Compare,
     [property: JsonPropertyName("use_external_surface")] bool UseExternalSurface,
     [property: JsonPropertyName("shm_name")] string? ShmName,
-    [property: JsonPropertyName("shm_capacity")] int? ShmCapacity);
+    [property: JsonPropertyName("shm_capacity")] int? ShmCapacity,
+    [property: JsonPropertyName("include_all_props")] bool IncludeAllProps = false);
 
 internal sealed record WorkerSamplePixelRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
@@ -281,6 +298,13 @@ internal sealed record WorkerSampleComparisonFramesRequest(
     [property: JsonPropertyName("require_same_pict_type")] bool RequireSamePictType,
     [property: JsonPropertyName("skip_combed")] bool SkipCombed);
 
+internal sealed record WorkerScanDirtyEdgesRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("output_index")] int OutputIndex,
+    [property: JsonPropertyName("sample_count")] uint SampleCount,
+    [property: JsonPropertyName("max_edge_lines")] uint MaxEdgeLines);
+
 internal sealed record WorkerIntrospectPluginsRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
     [property: JsonPropertyName("request_id")] long RequestId);
@@ -304,9 +328,11 @@ internal sealed record WorkerDiagnoseScriptRequest(
 [JsonSerializable(typeof(WorkerScanWorstFramesRequest))]
 [JsonSerializable(typeof(WorkerAlignClipsRequest))]
 [JsonSerializable(typeof(WorkerSampleComparisonFramesRequest))]
+[JsonSerializable(typeof(WorkerScanDirtyEdgesRequest))]
 [JsonSerializable(typeof(WorkerIntrospectPluginsRequest))]
 [JsonSerializable(typeof(WorkerDiagnoseScriptRequest))]
 [JsonSerializable(typeof(CropRect))]
+[JsonSerializable(typeof(DirtyEdgeReport))]
 [JsonSerializable(typeof(SampleTarget[]))]
 [JsonSerializable(typeof(SampledComparisonFrame[]))]
 [JsonSerializable(typeof(OutputDescriptor[]))]

@@ -1,0 +1,303 @@
+use vsscope_proto::{CropRect, DirtyEdgeReport};
+use vsscope_vs_sys::ffi::{ST_FLOAT, ST_INTEGER};
+use vsscope_vs_sys::{VsError, VsFrameRef, VsScriptSession};
+
+use crate::autocrop;
+
+/// Detects black borders (via autocrop) followed by dirty/darkened/brightened edge lines
+/// immediately inside the active picture area across evenly spaced frames.
+pub fn scan_dirty_edges(
+    session: &VsScriptSession,
+    output_index: i32,
+    sample_count: u32,
+    max_edge_lines: u32,
+) -> Result<DirtyEdgeReport, VsError> {
+    let outputs = session.outputs();
+    let out = outputs
+        .iter()
+        .find(|o| o.index == output_index)
+        .ok_or(VsError::OutputNotFound(output_index))?;
+    if out.num_frames == 0 || out.width < 32 || out.height < 32 {
+        return Ok(DirtyEdgeReport {
+            crop: CropRect::default(),
+            dirty_left: 0,
+            dirty_right: 0,
+            dirty_top: 0,
+            dirty_bottom: 0,
+            confidence: 0.0,
+            sampled_frames: 0,
+            summary: "Clip too small or empty".into(),
+        });
+    }
+
+    let (crop, _) = autocrop::detect_auto_crop(session, output_index, sample_count.clamp(4, 24))?;
+    let active_w = out.width.saturating_sub(crop.left + crop.right) as usize;
+    let active_h = out.height.saturating_sub(crop.top + crop.bottom) as usize;
+    let max_lines = max_edge_lines.clamp(1, 6) as usize;
+    if active_w < max_lines * 4 + 16 || active_h < max_lines * 4 + 16 {
+        return Ok(DirtyEdgeReport {
+            crop,
+            dirty_left: 0,
+            dirty_right: 0,
+            dirty_top: 0,
+            dirty_bottom: 0,
+            confidence: 0.0,
+            sampled_frames: 0,
+            summary: format_summary(crop, 0, 0, 0, 0),
+        });
+    }
+
+    let count = sample_count.clamp(4, 24).min(out.num_frames);
+    let mut votes = [[0u32; 6]; 4];
+    let mut eligible = [0u32; 4];
+
+    for i in 0..count {
+        let frame_num = if count == 1 {
+            out.num_frames / 2
+        } else {
+            (((out.num_frames - 1) as u64 * i as u64) / (count as u64 - 1)) as u32
+        };
+        let frame = session.get_frame(output_index, frame_num)?;
+        let Some(plane) = PlaneLuma::from_frame(&frame) else {
+            continue;
+        };
+
+        let x0 = crop.left as usize;
+        let x1 = (out.width - crop.right) as usize;
+        let y0 = crop.top as usize;
+        let y1 = (out.height - crop.bottom) as usize;
+
+        // 0=Left, 1=Right, 2=Top, 3=Bottom
+        analyze_vertical_side(&plane, x0, y0, y1, 1, max_lines, &mut votes[0], &mut eligible[0]);
+        analyze_vertical_side(&plane, x1 - 1, y0, y1, -1, max_lines, &mut votes[1], &mut eligible[1]);
+        analyze_horizontal_side(&plane, y0, x0, x1, 1, max_lines, &mut votes[2], &mut eligible[2]);
+        analyze_horizontal_side(&plane, y1 - 1, x0, x1, -1, max_lines, &mut votes[3], &mut eligible[3]);
+    }
+
+    let mut dirty = [0u32; 4];
+    let mut conf_sum = 0.0f64;
+    let mut conf_n = 0u32;
+    for side in 0..4 {
+        let denom = eligible[side];
+        if denom == 0 {
+            continue;
+        }
+        let mut band = 0u32;
+        for (d, &vote_count) in votes[side].iter().enumerate().take(max_lines) {
+            let ratio = vote_count as f64 / denom as f64;
+            if ratio >= 0.65 {
+                band = (d + 1) as u32;
+                conf_sum += ratio;
+                conf_n += 1;
+            } else {
+                break;
+            }
+        }
+        dirty[side] = band;
+    }
+
+    let confidence = if conf_n > 0 {
+        (conf_sum / conf_n as f64 * 100.0).round() / 100.0
+    } else {
+        1.0
+    };
+
+    Ok(DirtyEdgeReport {
+        crop,
+        dirty_left: dirty[0],
+        dirty_right: dirty[1],
+        dirty_top: dirty[2],
+        dirty_bottom: dirty[3],
+        confidence,
+        sampled_frames: count,
+        summary: format_summary(crop, dirty[0], dirty[1], dirty[2], dirty[3]),
+    })
+}
+
+fn format_summary(crop: CropRect, dl: u32, dr: u32, dt: u32, db: u32) -> String {
+    let has_crop = crop.left > 0 || crop.right > 0 || crop.top > 0 || crop.bottom > 0;
+    let has_dirty = dl > 0 || dr > 0 || dt > 0 || db > 0;
+    match (has_crop, has_dirty) {
+        (false, false) => "No black bars or dirty edges detected".into(),
+        (true, false) => format!(
+            "Crop L={} R={} T={} B={} · edges clean",
+            crop.left, crop.right, crop.top, crop.bottom
+        ),
+        (false, true) => format!("Dirty edges L={dl} R={dr} T={dt} B={db}"),
+        (true, true) => format!(
+            "Crop L={} R={} T={} B={} + Dirty L={dl} R={dr} T={dt} B={db}",
+            crop.left, crop.right, crop.top, crop.bottom
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analyze_vertical_side(
+    p: &PlaneLuma<'_>,
+    edge_x: usize,
+    y0: usize,
+    y1: usize,
+    dir: isize,
+    max_lines: usize,
+    votes: &mut [u32; 6],
+    eligible: &mut u32,
+) {
+    let margin = ((y1 - y0) / 10).max(2);
+    let sy0 = y0 + margin;
+    let sy1 = y1.saturating_sub(margin);
+    if sy1 <= sy0 + 8 {
+        return;
+    }
+    let step = ((sy1 - sy0) / 128).max(1);
+    let ref_x1 = (edge_x as isize + dir * max_lines as isize) as usize;
+    let ref_x2 = (edge_x as isize + dir * (max_lines as isize + 1)) as usize;
+
+    let mut flat_ys = Vec::new();
+    let mut y = sy0;
+    while y < sy1 {
+        let r1 = p.read_255(ref_x1, y);
+        let r2 = p.read_255(ref_x2, y);
+        if (r1 - r2).abs() <= 10.0 {
+            flat_ys.push((y, 0.5 * (r1 + r2)));
+        }
+        y += step;
+    }
+    if flat_ys.len() < 8 {
+        return;
+    }
+    *eligible += 1;
+
+    for (d, vote_slot) in votes.iter_mut().enumerate().take(max_lines) {
+        let x = (edge_x as isize + dir * d as isize) as usize;
+        let mut dark_hits = 0usize;
+        let mut bright_hits = 0usize;
+        for &(yy, ref_val) in &flat_ys {
+            let delta = p.read_255(x, yy) - ref_val;
+            if delta < -6.0 {
+                dark_hits += 1;
+            } else if delta > 6.0 {
+                bright_hits += 1;
+            }
+        }
+        let thresh = (flat_ys.len() * 65) / 100;
+        if dark_hits >= thresh || bright_hits >= thresh {
+            *vote_slot += 1;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analyze_horizontal_side(
+    p: &PlaneLuma<'_>,
+    edge_y: usize,
+    x0: usize,
+    x1: usize,
+    dir: isize,
+    max_lines: usize,
+    votes: &mut [u32; 6],
+    eligible: &mut u32,
+) {
+    let margin = ((x1 - x0) / 10).max(2);
+    let sx0 = x0 + margin;
+    let sx1 = x1.saturating_sub(margin);
+    if sx1 <= sx0 + 8 {
+        return;
+    }
+    let step = ((sx1 - sx0) / 128).max(1);
+    let ref_y1 = (edge_y as isize + dir * max_lines as isize) as usize;
+    let ref_y2 = (edge_y as isize + dir * (max_lines as isize + 1)) as usize;
+
+    let mut flat_xs = Vec::new();
+    let mut x = sx0;
+    while x < sx1 {
+        let r1 = p.read_255(x, ref_y1);
+        let r2 = p.read_255(x, ref_y2);
+        if (r1 - r2).abs() <= 10.0 {
+            flat_xs.push((x, 0.5 * (r1 + r2)));
+        }
+        x += step;
+    }
+    if flat_xs.len() < 8 {
+        return;
+    }
+    *eligible += 1;
+
+    for (d, vote_slot) in votes.iter_mut().enumerate().take(max_lines) {
+        let y = (edge_y as isize + dir * d as isize) as usize;
+        let mut dark_hits = 0usize;
+        let mut bright_hits = 0usize;
+        for &(xx, ref_val) in &flat_xs {
+            let delta = p.read_255(xx, y) - ref_val;
+            if delta < -6.0 {
+                dark_hits += 1;
+            } else if delta > 6.0 {
+                bright_hits += 1;
+            }
+        }
+        let thresh = (flat_xs.len() * 65) / 100;
+        if dark_hits >= thresh || bright_hits >= thresh {
+            *vote_slot += 1;
+        }
+    }
+}
+
+struct PlaneLuma<'a> {
+    bytes: &'a [u8],
+    stride: usize,
+    sample_type: i32,
+    bps: usize,
+    scale: f64,
+}
+
+impl<'a> PlaneLuma<'a> {
+    fn from_frame(frame: &'a VsFrameRef) -> Option<Self> {
+        let fmt = frame.format();
+        let bytes = frame.plane_bytes(0)?;
+        let scale = if fmt.sampleType == ST_FLOAT {
+            255.0
+        } else {
+            255.0 / ((1u64 << fmt.bitsPerSample.clamp(8, 16)) - 1) as f64
+        };
+        Some(Self {
+            bytes,
+            stride: frame.stride(0),
+            sample_type: fmt.sampleType,
+            bps: fmt.bytesPerSample as usize,
+            scale,
+        })
+    }
+
+    #[inline]
+    fn read_255(&self, x: usize, y: usize) -> f64 {
+        let off = y * self.stride + x * self.bps;
+        let raw = match (self.sample_type, self.bps) {
+            (ST_INTEGER, 1) => self.bytes.get(off).copied().unwrap_or(0) as f64,
+            (ST_INTEGER, 2) if off + 2 <= self.bytes.len() => {
+                u16::from_le_bytes([self.bytes[off], self.bytes[off + 1]]) as f64
+            }
+            (ST_FLOAT, 2) if off + 2 <= self.bytes.len() => {
+                f16_to_f64(u16::from_le_bytes([self.bytes[off], self.bytes[off + 1]])).clamp(0.0, 1.0)
+            }
+            (ST_FLOAT, 4) if off + 4 <= self.bytes.len() => (f32::from_le_bytes([
+                self.bytes[off],
+                self.bytes[off + 1],
+                self.bytes[off + 2],
+                self.bytes[off + 3],
+            ]) as f64)
+                .clamp(0.0, 1.0),
+            _ => 0.0,
+        };
+        raw * self.scale
+    }
+}
+
+fn f16_to_f64(bits: u16) -> f64 {
+    let sign = if (bits & 0x8000) != 0 { -1.0 } else { 1.0 };
+    let exp = ((bits >> 10) & 0x1F) as i32;
+    let frac = (bits & 0x03FF) as f64;
+    match exp {
+        0 => sign * frac * (2.0f64).powi(-24),
+        31 => if frac == 0.0 { sign * f64::INFINITY } else { f64::NAN },
+        _ => sign * (1.0 + frac / 1024.0) * (2.0f64).powi(exp - 15),
+    }
+}
