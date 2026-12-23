@@ -8,7 +8,9 @@
         MinHeight="480"
         CanResize="False"
         WindowStartupLocation="CenterOwner"
-        Background="{DynamicResource WindowBackgroundBrush}">
+        TransparencyLevelHint="Mica,AcrylicBlur,None"
+        TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
+        Background="Transparent">
   <Grid RowDefinitions="*,Auto" Margin="14" RowSpacing="12">
     <ScrollViewer Grid.Row="0">
       <StackPanel Spacing="12">

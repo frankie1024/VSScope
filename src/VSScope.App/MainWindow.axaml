@@ -1,133 +1,196 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ae="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
+        xmlns:ui="using:FluentAvalonia.UI.Controls"
         x:Class="VSScope.App.MainWindow"
         Title="VSScope"
-        Width="1040"
+        Width="1060"
         Height="740"
         MinWidth="760"
         MinHeight="500"
         WindowStartupLocation="CenterScreen"
         DragDrop.AllowDrop="True"
-        Background="{DynamicResource WindowBackgroundBrush}">
-  <Grid RowDefinitions="Auto,*,Auto" Margin="8" RowSpacing="8">
-    <!-- Top Editor Workbench Bar (Clean single-row Fluent 2 card) -->
-    <Border Grid.Row="0"
-            Background="{DynamicResource CardBrush}"
-            BorderBrush="{DynamicResource CardBorderBrush}"
-            BorderThickness="{StaticResource AppCardBorderThickness}"
-            CornerRadius="{StaticResource AppCardCornerRadius}"
-            Padding="10,6">
-      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-          <TextBlock Text="VSScope" FontWeight="SemiBold" FontSize="15" Margin="2,0,6,0" VerticalAlignment="Center" />
-          <Button Content="File ▾" Padding="10,4">
-            <Button.Flyout>
-              <MenuFlyout Placement="BottomEdgeAlignedLeft">
-                <MenuItem Header="New Script" InputGesture="Ctrl+N" Click="OnNewTabClicked" />
-                <MenuItem Header="Open Script or Video..." InputGesture="Ctrl+O" Click="OnOpenClicked" />
-                <Separator />
-                <MenuItem Header="Save" InputGesture="Ctrl+S" Click="OnSaveClicked" />
-                <MenuItem Header="Save As..." InputGesture="Ctrl+Shift+S" Click="OnSaveAsClicked" />
-                <Separator />
-                <MenuItem Header="Restart Isolated Worker" Click="OnRestartWorkerClicked" />
-              </MenuFlyout>
-            </Button.Flyout>
+        TransparencyLevelHint="Mica,AcrylicBlur,None"
+        TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
+        Background="Transparent">
+  <!-- Single cohesive FE-style Fluent 2 Workspace Card -->
+  <Border Margin="10"
+          Background="{DynamicResource CardBrush}"
+          BorderBrush="{DynamicResource CardBorderBrush}"
+          BorderThickness="{StaticResource AppCardBorderThickness}"
+          CornerRadius="{StaticResource AppCardCornerRadius}"
+          ClipToBounds="True">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto">
+      <!-- Row 0: FE-style Transparent Borderless Command Bar -->
+      <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="10,6,10,4">
+        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+          <Button Classes="subtle" Click="OnOpenClicked" ToolTip.Tip="Open .vpy/.py or video (Ctrl+O)">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <ui:SymbolIcon Symbol="OpenFile" FontSize="15" />
+              <TextBlock Text="Open" FontSize="12.5" VerticalAlignment="Center" />
+            </StackPanel>
           </Button>
-          <ToggleButton x:Name="SplitEditorToggle" Content="Split" Padding="10,4" Click="OnSplitEditorToggled" ToolTip.Tip="Toggle split editor (Ctrl+\)" />
-          <ToggleButton x:Name="PluginsDrawerToggle" Content="Plugins" Padding="10,4" Click="OnPluginsDrawerToggled" ToolTip.Tip="Toggle native VSAPI plugin browser" />
+
+          <SplitButton Classes="subtle" Click="OnSaveClicked" ToolTip.Tip="Save script (Ctrl+S)">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <ui:SymbolIcon Symbol="Save" FontSize="15" />
+              <TextBlock Text="Save" FontSize="12.5" VerticalAlignment="Center" />
+            </StackPanel>
+            <SplitButton.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                <MenuItem Header="Save As..." InputGesture="Ctrl+Shift+S" Click="OnSaveAsClicked">
+                  <MenuItem.Icon><ui:SymbolIcon Symbol="SaveLocal" FontSize="14" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="New Script" InputGesture="Ctrl+N" Click="OnNewTabClicked">
+                  <MenuItem.Icon><ui:SymbolIcon Symbol="Add" FontSize="14" /></MenuItem.Icon>
+                </MenuItem>
+                <Separator />
+                <MenuItem Header="Restart Isolated Worker" Click="OnRestartWorkerClicked">
+                  <MenuItem.Icon><ui:SymbolIcon Symbol="Refresh" FontSize="14" /></MenuItem.Icon>
+                </MenuItem>
+              </MenuFlyout>
+            </SplitButton.Flyout>
+          </SplitButton>
+
+          <Border Width="1" Height="18" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
+
+          <Button Classes="iconBtn" Click="OnUndoClicked" ToolTip.Tip="Undo (Ctrl+Z)">
+            <ui:SymbolIcon Symbol="Undo" FontSize="15" />
+          </Button>
+          <Button Classes="iconBtn" Click="OnRedoClicked" ToolTip.Tip="Redo (Ctrl+Y)">
+            <ui:SymbolIcon Symbol="Redo" FontSize="15" />
+          </Button>
+
+          <Border Width="1" Height="18" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
+
+          <ToggleButton x:Name="SplitEditorToggle" Classes="subtle" Click="OnSplitEditorToggled" ToolTip.Tip="Toggle split editor (Ctrl+\)">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <ui:SymbolIcon Symbol="TwoPage" FontSize="15" />
+              <TextBlock Text="Split" FontSize="12.5" VerticalAlignment="Center" />
+            </StackPanel>
+          </ToggleButton>
+
+          <ToggleButton x:Name="PluginsDrawerToggle" Classes="subtle" Click="OnPluginsDrawerToggled" ToolTip.Tip="Toggle native VSAPI plugin browser">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <ui:SymbolIcon Symbol="Library" FontSize="15" />
+              <TextBlock Text="Plugins" FontSize="12.5" VerticalAlignment="Center" />
+            </StackPanel>
+          </ToggleButton>
+
+          <Button Classes="subtle" Click="OnSettingsClicked" ToolTip.Tip="Settings (Ctrl+,)">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <ui:SymbolIcon Symbol="Setting" FontSize="15" />
+              <TextBlock Text="Settings" FontSize="12.5" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
         </StackPanel>
 
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-          <Button x:Name="SendToFeButton" Content="Send to FE (F9)" Padding="10,4" Click="OnSendToFeClicked" IsVisible="False" ToolTip.Tip="Clean preview helpers and send script to FlowEncode (F9)" />
-          <Button Content="Preview Win (F6)" Padding="10,4" Click="OnOpenPreviewWindowClicked" ToolTip.Tip="Open or focus separate preview window (F6)" />
-          <Button Content="Node (Shift+F5)" Padding="10,4" Click="OnPreviewNodeAtCursorClicked" ToolTip.Tip="Preview filter variable at cursor line (Shift+F5)" />
-          <Button Classes="accent" Content="Preview (F5)" Padding="12,4" Click="OnEvalClicked" ToolTip.Tip="Evaluate and hot-reload in separate preview window (F5)" />
-          <Button Content="Settings" Padding="10,4" Click="OnSettingsClicked" ToolTip.Tip="Open Settings (Ctrl+,)" />
+        <!-- Right: FE-style Accent Primary Actions -->
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <Button x:Name="SendToFeButton" Classes="accentSubtle" Click="OnSendToFeClicked" IsVisible="False" ToolTip.Tip="Clean preview helpers and send script to FlowEncode (F9)">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <ui:SymbolIcon Symbol="Video" FontSize="15" />
+              <TextBlock Text="Encode (F9)" FontSize="12.5" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="subtle" Click="OnOpenPreviewWindowClicked" ToolTip.Tip="Open or focus separate preview window (F6)">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <ui:SymbolIcon Symbol="NewWindow" FontSize="15" />
+              <TextBlock Text="Window" FontSize="12.5" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <Button Classes="accentSubtle" Click="OnEvalClicked" ToolTip.Tip="Evaluate and hot-reload in preview window (F5)">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <ui:SymbolIcon Symbol="Play" FontSize="15" />
+              <TextBlock Text="Preview" FontSize="12.5" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
         </StackPanel>
       </Grid>
-    </Border>
 
-    <!-- Dedicated Editor Workspace + Optional Collapsible Plugin Browser -->
-    <Grid Grid.Row="1" x:Name="EditorWorkspaceGrid" ColumnDefinitions="*,0">
-      <Border Grid.Column="0"
-              Background="{DynamicResource CardBrush}"
+      <!-- Row 1: Subtle Integrated Tab Strip -->
+      <Border Grid.Row="1" Padding="10,2,10,4">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="TabStripPanel" Orientation="Horizontal" Spacing="4" />
+          </ScrollViewer>
+          <Button Grid.Column="1" Classes="iconBtn" Width="28" Height="26" Click="OnNewTabClicked" ToolTip.Tip="New Tab (Ctrl+N)">
+            <ui:SymbolIcon Symbol="Add" FontSize="13" />
+          </Button>
+        </Grid>
+      </Border>
+
+      <!-- Row 2: FE-style Document Header Strip -->
+      <Border Grid.Row="2"
+              Padding="14,5"
+              Background="{DynamicResource CardAltBrush}"
               BorderBrush="{DynamicResource CardBorderBrush}"
-              BorderThickness="{StaticResource AppCardBorderThickness}"
-              CornerRadius="{StaticResource AppCardCornerRadius}"
-              ClipToBounds="True">
-        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
-          <!-- Tab Strip -->
-          <Border Grid.Row="0"
-                  Background="{DynamicResource CardAltBrush}"
-                  BorderBrush="{DynamicResource CardBorderBrush}"
-                  BorderThickness="0,0,0,1"
-                  Padding="6,4">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
-              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="TabStripPanel" Orientation="Horizontal" Spacing="4" />
-              </ScrollViewer>
-              <Button Grid.Column="1" Content="+" Padding="8,2" Click="OnNewTabClicked" ToolTip.Tip="New Tab (Ctrl+N)" />
-            </Grid>
-          </Border>
+              BorderThickness="0,1,0,1">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+          <TextBlock x:Name="DocumentPathText"
+                     FontFamily="{StaticResource AppMonoFont}"
+                     FontSize="11.5"
+                     Foreground="{DynamicResource SubtleTextBrush}"
+                     TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center" />
+          <Button x:Name="DiagnosticsBadgeButton"
+                  Grid.Column="1"
+                  Classes="subtle"
+                  Content="✓ OK"
+                  Padding="8,2"
+                  FontFamily="{StaticResource AppMonoFont}"
+                  FontSize="11"
+                  Click="OnDiagnosticsBadgeClicked"
+                  ToolTip.Tip="Click to jump to first syntax/plugin diagnostic" />
+          <TextBlock x:Name="CursorPosText"
+                     Grid.Column="2"
+                     FontFamily="{StaticResource AppMonoFont}"
+                     FontSize="11.5"
+                     Foreground="{DynamicResource SubtleTextBrush}"
+                     VerticalAlignment="Center"
+                     Text="Ln 1, Col 1" />
+        </Grid>
+      </Border>
 
-          <!-- Document Header Strip -->
-          <Border Grid.Row="1"
-                  Padding="10,4"
-                  BorderBrush="{DynamicResource CardBorderBrush}"
-                  BorderThickness="0,0,0,1">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-              <TextBlock x:Name="DocumentPathText"
-                         FontFamily="{StaticResource AppMonoFont}"
-                         FontSize="11.5"
-                         Foreground="{DynamicResource SubtleTextBrush}"
-                         TextTrimming="CharacterEllipsis"
-                         VerticalAlignment="Center" />
-              <Button x:Name="DiagnosticsBadgeButton"
-                      Grid.Column="1"
-                      Content="✓ 0 issues"
-                      Padding="7,1"
-                      FontFamily="{StaticResource AppMonoFont}"
-                      FontSize="11"
-                      Background="Transparent"
-                      BorderThickness="0"
-                      Click="OnDiagnosticsBadgeClicked"
-                      ToolTip.Tip="Click to jump to first syntax/plugin diagnostic" />
-              <TextBlock x:Name="CursorPosText"
-                         Grid.Column="2"
-                         FontFamily="{StaticResource AppMonoFont}"
-                         FontSize="11.5"
-                         Foreground="{DynamicResource SubtleTextBrush}"
-                         VerticalAlignment="Center"
-                         Text="Ln 1, Col 1" />
-            </Grid>
-          </Border>
+      <!-- Row 3: FE-style Filter Chain Node Strip -->
+      <Border x:Name="PipelineStripBorder"
+              Grid.Row="3"
+              Padding="14,4,10,4"
+              BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="0,0,0,1"
+              IsVisible="False">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+          <TextBlock Text="Nodes" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+          <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="PipelineNodesPanel" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
+          </ScrollViewer>
+          <Button Grid.Column="2"
+                  Classes="subtle"
+                  Padding="8,2"
+                  FontSize="11.5"
+                  Click="OnPreviewNodeAtCursorClicked"
+                  ToolTip.Tip="Preview filter variable at cursor line (Shift+F5)">
+            <StackPanel Orientation="Horizontal" Spacing="5">
+              <ui:SymbolIcon Symbol="Play" FontSize="12" />
+              <TextBlock Text="Node (Shift+F5)" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </Grid>
+      </Border>
 
-          <!-- Filter Chain Node Strip -->
-          <Border x:Name="PipelineStripBorder"
-                  Grid.Row="2"
-                  Padding="10,4"
-                  Background="{DynamicResource CardAltBrush}"
-                  BorderBrush="{DynamicResource CardBorderBrush}"
-                  BorderThickness="0,0,0,1"
-                  IsVisible="False">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-              <TextBlock Text="Nodes" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
-              <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="PipelineNodesPanel" Orientation="Horizontal" Spacing="4" />
-              </ScrollViewer>
-            </Grid>
-          </Border>
-
-          <!-- Single / Split Native AvaloniaEdit Surface -->
-          <Grid Grid.Row="3" x:Name="EditorSplitGrid" ColumnDefinitions="*,0,0">
+      <!-- Row 4: Elevated Charcoal-Slate Editor Surface + Optional Right Plugins Drawer -->
+      <Grid Grid.Row="4" x:Name="EditorWorkspaceGrid" ColumnDefinitions="*,0">
+        <Border Grid.Column="0" Background="{DynamicResource EditorSurfaceBrush}">
+          <Grid x:Name="EditorSplitGrid" ColumnDefinitions="*,0,0">
             <ae:TextEditor Grid.Column="0"
                            x:Name="ScriptEditor"
                            ShowLineNumbers="True"
                            FontFamily="{StaticResource AppMonoFont}"
                            FontSize="13"
                            Background="Transparent"
-                           Padding="6" />
+                           Padding="8,6" />
             <GridSplitter x:Name="EditorInnerSplitter" Grid.Column="1" Background="{DynamicResource CardBorderBrush}" IsVisible="False" />
             <ae:TextEditor Grid.Column="2"
                            x:Name="SecondaryEditor"
@@ -135,86 +198,85 @@
                            FontFamily="{StaticResource AppMonoFont}"
                            FontSize="13"
                            Background="Transparent"
-                           Padding="6"
+                           Padding="8,6"
                            IsVisible="False" />
           </Grid>
+        </Border>
 
-          <!-- Collapsible Log / Diagnostics Drawer -->
-          <Expander x:Name="LogExpander"
-                    Grid.Row="4"
-                    HorizontalAlignment="Stretch"
-                    Header="Log &amp; Diagnostics"
-                    IsExpanded="False"
-                    Padding="0">
-            <Grid RowDefinitions="Auto,130">
-              <Border Grid.Row="0"
-                      Background="{DynamicResource CardAltBrush}"
-                      BorderBrush="{DynamicResource CardBorderBrush}"
-                      BorderThickness="0,1,0,1"
-                      Padding="8,4">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="Double-click a line with 'line N' to jump in editor"
-                             FontSize="11.5"
-                             Foreground="{DynamicResource SubtleTextBrush}"
-                             VerticalAlignment="Center" />
-                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                    <Button Content="Copy" Padding="8,2" Click="OnCopyLogClicked" />
-                    <Button Content="Clear" Padding="8,2" Click="OnClearLogClicked" />
-                  </StackPanel>
-                </Grid>
-              </Border>
-              <TextBox x:Name="LogTextBox"
-                       Grid.Row="1"
-                       IsReadOnly="True"
-                       AcceptsReturn="True"
-                       TextWrapping="Wrap"
-                       BorderThickness="0"
-                       Background="Transparent"
-                       FontFamily="{StaticResource AppMonoFont}"
-                       FontSize="11.5"
-                       Padding="8,4"
-                       DoubleTapped="OnLogDoubleTapped" />
+        <!-- Collapsible Right Native VSAPI Plugin Browser Drawer -->
+        <Border x:Name="PluginsDrawerBorder"
+                Grid.Column="1"
+                Background="{DynamicResource CardBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="1,0,0,0"
+                IsVisible="False">
+          <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="10" RowSpacing="6">
+            <TextBox x:Name="PluginSearchBox" Watermark="Search plugin or function..." TextChanged="OnPluginSearchChanged" />
+            <TextBlock x:Name="PluginSummaryText" Grid.Row="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" Text="Loading plugins..." />
+            <ListBox x:Name="PluginFunctionsList"
+                     Grid.Row="2"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     FontFamily="{StaticResource AppMonoFont}"
+                     FontSize="11"
+                     DoubleTapped="OnPluginFunctionDoubleTapped" />
+            <Button Grid.Row="3" Classes="subtle" Content="Insert Selected Call" HorizontalAlignment="Stretch" Click="OnInsertPluginFunctionClicked" />
+          </Grid>
+        </Border>
+      </Grid>
+
+      <!-- Row 5: Collapsible Log / Diagnostics Drawer -->
+      <Expander x:Name="LogExpander"
+                Grid.Row="5"
+                HorizontalAlignment="Stretch"
+                Header="Log &amp; Diagnostics"
+                IsExpanded="False"
+                BorderThickness="0,1,0,0"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                Padding="0">
+        <Grid RowDefinitions="Auto,120">
+          <Border Grid.Row="0"
+                  Background="{DynamicResource CardAltBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="0,1,0,1"
+                  Padding="10,3">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="Double-click a line with 'line N' to jump in editor"
+                         FontSize="11.5"
+                         Foreground="{DynamicResource SubtleTextBrush}"
+                         VerticalAlignment="Center" />
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                <Button Classes="subtle" Padding="8,2" FontSize="11.5" Content="Copy" Click="OnCopyLogClicked" />
+                <Button Classes="subtle" Padding="8,2" FontSize="11.5" Content="Clear" Click="OnClearLogClicked" />
+              </StackPanel>
             </Grid>
-          </Expander>
-        </Grid>
-      </Border>
-
-      <!-- Collapsible Right Native VSAPI Plugin Browser Drawer -->
-      <Border x:Name="PluginsDrawerBorder"
-              Grid.Column="1"
-              Margin="8,0,0,0"
-              Background="{DynamicResource CardBrush}"
-              BorderBrush="{DynamicResource CardBorderBrush}"
-              BorderThickness="{StaticResource AppCardBorderThickness}"
-              CornerRadius="{StaticResource AppCardCornerRadius}"
-              IsVisible="False">
-        <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="8" RowSpacing="6">
-          <TextBox x:Name="PluginSearchBox" Watermark="Search plugin or function..." TextChanged="OnPluginSearchChanged" />
-          <TextBlock x:Name="PluginSummaryText" Grid.Row="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" Text="Loading plugins..." />
-          <ListBox x:Name="PluginFunctionsList"
-                   Grid.Row="2"
-                   Background="Transparent"
+          </Border>
+          <TextBox x:Name="LogTextBox"
+                   Grid.Row="1"
+                   IsReadOnly="True"
+                   AcceptsReturn="True"
+                   TextWrapping="Wrap"
                    BorderThickness="0"
+                   Background="Transparent"
                    FontFamily="{StaticResource AppMonoFont}"
-                   FontSize="11"
-                   DoubleTapped="OnPluginFunctionDoubleTapped" />
-          <Button Grid.Row="3" Content="Insert Selected Call" HorizontalAlignment="Stretch" Click="OnInsertPluginFunctionClicked" />
+                   FontSize="11.5"
+                   Padding="10,4"
+                   DoubleTapped="OnLogDoubleTapped" />
+        </Grid>
+      </Expander>
+
+      <!-- Row 6: Integrated Slim Status Line -->
+      <Border Grid.Row="6"
+              Background="{DynamicResource CardAltBrush}"
+              BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="0,1,0,0"
+              Padding="14,4">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="14">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="Ready — Press F5 to preview" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          <TextBlock x:Name="RuntimeBadge" Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="Initializing vsscope-worker..." TextTrimming="CharacterEllipsis" MaxWidth="420" VerticalAlignment="Center" />
+          <TextBlock x:Name="PreviewStateText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="Preview: Closed" VerticalAlignment="Center" />
         </Grid>
       </Border>
     </Grid>
-
-    <!-- Bottom Status Bar -->
-    <Border Grid.Row="2"
-            Background="{DynamicResource CardAltBrush}"
-            BorderBrush="{DynamicResource CardBorderBrush}"
-            BorderThickness="{StaticResource AppCardBorderThickness}"
-            CornerRadius="{StaticResource AppCardCornerRadius}"
-            Padding="10,4">
-      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="14">
-        <TextBlock x:Name="StatusText" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" Text="Ready — Press F5 to open preview window" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-        <TextBlock x:Name="RuntimeBadge" Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="Initializing vsscope-worker..." TextTrimming="CharacterEllipsis" MaxWidth="420" VerticalAlignment="Center" />
-        <TextBlock x:Name="PreviewStateText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="Preview: Closed" VerticalAlignment="Center" />
-      </Grid>
-    </Border>
-  </Grid>
+  </Border>
 </Window>

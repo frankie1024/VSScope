@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using FluentAvalonia.UI.Controls;
 using VSScope.Core;
 
 namespace VSScope.App;
@@ -198,8 +199,7 @@ public sealed partial class PreviewWindow : Window
             _suppressUiEvents = true;
             try
             {
-                _compareMode = "wipe";
-                CompareModeComboBox.SelectedIndex = 1;
+                SetCompareMode("wipe");
                 SelectComboByTag(CompareOutputAComboBox, outputs[0].Index, 0);
                 SelectComboByTag(CompareOutputBComboBox, outputs[1].Index, 1);
             }
@@ -363,10 +363,8 @@ public sealed partial class PreviewWindow : Window
             ViewportCardBorder.BorderThickness = new Thickness(0);
             ViewportCardBorder.CornerRadius = new CornerRadius(0);
             ControlCardBorder.IsVisible = false;
-            StatusBarBorder.IsVisible = false;
             CropBarBorder.IsVisible = false;
             CompareBarBorder.IsVisible = false;
-            ChapterBarBorder.IsVisible = false;
             InspectorBorder.IsVisible = false;
             PreviewContentGrid.ColumnDefinitions[1].Width = new GridLength(0);
             FullscreenHudBar.IsVisible = true;
@@ -383,10 +381,8 @@ public sealed partial class PreviewWindow : Window
             ViewportCardBorder.CornerRadius = new CornerRadius(8);
             FullscreenHudBar.IsVisible = false;
             ControlCardBorder.IsVisible = true;
-            StatusBarBorder.IsVisible = true;
             CropBarBorder.IsVisible = CropToggleButton.IsChecked == true;
             CompareBarBorder.IsVisible = _compareMode != "single";
-            ChapterBarBorder.IsVisible = ChaptersToggleButton.IsChecked == true;
             var showInspector = PropsToggleButton.IsChecked == true;
             InspectorBorder.IsVisible = showInspector;
             PreviewContentGrid.ColumnDefinitions[1].Width = showInspector ? new GridLength(290) : new GridLength(0);
@@ -398,9 +394,6 @@ public sealed partial class PreviewWindow : Window
     private void OnFocusEditorClicked(object? sender, RoutedEventArgs e) => FocusEditorRequested?.Invoke();
     private void OnReloadRequestedClicked(object? sender, RoutedEventArgs e) => ReloadRequested?.Invoke();
     private void OnSettingsClicked(object? sender, RoutedEventArgs e) => SettingsRequested?.Invoke();
-
-    private void OnChaptersBarToggled(object? sender, RoutedEventArgs e) =>
-        ChapterBarBorder.IsVisible = ChaptersToggleButton.IsChecked == true && !_isFullscreen;
 
     private void PopulateOutputSelector()
     {
@@ -610,11 +603,6 @@ public sealed partial class PreviewWindow : Window
             var parsed = ChapterHelper.ParseOgmChapters(text, fpsNum, fpsDen, maxFrame);
             _chapters.Clear();
             _chapters.AddRange(parsed);
-            if (_chapters.Count > 0)
-            {
-                ChaptersToggleButton.IsChecked = true;
-                ChapterBarBorder.IsVisible = !_isFullscreen;
-            }
             UpdateChapterUi();
             StatusText.Text = $"Imported {_chapters.Count} chapter(s) from {Path.GetFileName(path)}.";
         }
@@ -680,7 +668,6 @@ public sealed partial class PreviewWindow : Window
             _suppressUiEvents = false;
         }
 
-        ChapterStatusText.Text = _chapters.Count == 1 ? "1 chapter" : $"{_chapters.Count} chapters";
         ChapterTrack.UpdateState(_chapters, maxFrame, _currentFrame);
     }
 
@@ -719,7 +706,7 @@ public sealed partial class PreviewWindow : Window
             : 24.0;
         _playbackTimer.Interval = TimeSpan.FromSeconds(1.0 / Math.Clamp(fps, 1.0, 120.0));
         _isPlaying = true;
-        PlayPauseButton.Content = "Pause";
+        PlayPauseIcon.Symbol = Symbol.Pause;
         _playbackTimer.Start();
     }
 
@@ -727,7 +714,7 @@ public sealed partial class PreviewWindow : Window
     {
         _isPlaying = false;
         _playbackTimer.Stop();
-        PlayPauseButton.Content = "Play";
+        PlayPauseIcon.Symbol = Symbol.Play;
     }
 
     private void OnPlaybackTick(object? sender, EventArgs e)
@@ -758,7 +745,6 @@ public sealed partial class PreviewWindow : Window
 
     private void OnViewportZoomChanged(bool fit, double factor)
     {
-        ZoomStatusText.Text = fit ? "Zoom: Fit" : $"Zoom: {factor * 100.0:0.#}% (1:1 px)";
         _suppressUiEvents = true;
         try
         {
@@ -1279,8 +1265,7 @@ public sealed partial class PreviewWindow : Window
                 SelectComboByTag(CompareOutputAComboBox, "pinned", 0);
                 if (_compareMode == "single")
                 {
-                    _compareMode = "wipe";
-                    CompareModeComboBox.SelectedIndex = 1;
+                    SetCompareMode("wipe");
                 }
             }
             finally
@@ -1297,17 +1282,32 @@ public sealed partial class PreviewWindow : Window
         }
     }
 
-    private void OnCompareModeChanged(object? sender, SelectionChangedEventArgs e)
+    private void OnCompareModeMenuClicked(object? sender, RoutedEventArgs e)
     {
-        if (_suppressUiEvents) return;
-        _compareMode = (CompareModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "single";
-        if (_compareMode != "blink")
+        if (sender is MenuItem { Tag: string mode })
         {
-            _blinkTimer.Stop();
-            BlinkAutoToggle.IsChecked = false;
+            SetCompareMode(mode);
+            if (_compareMode != "blink")
+            {
+                _blinkTimer.Stop();
+                BlinkAutoToggle.IsChecked = false;
+            }
+            UpdateCompareUiVisibility();
+            ScheduleActiveFrameRender();
         }
-        UpdateCompareUiVisibility();
-        ScheduleActiveFrameRender();
+    }
+
+    private void SetCompareMode(string mode)
+    {
+        _compareMode = mode;
+        CompareModeDropDown.Content = mode switch
+        {
+            "wipe" => "Wipe",
+            "side_by_side" => "Side-by-Side",
+            "difference" => "Difference",
+            "blink" => "Blink",
+            _ => "Single"
+        };
     }
 
     private void OnCompareOptionChanged(object? sender, SelectionChangedEventArgs e)

@@ -329,13 +329,14 @@ public sealed partial class MainWindow : Window
             var tabBtn = new Button
             {
                 Content = header,
-                Padding = new Thickness(8, 3),
-                BorderThickness = new Thickness(1),
+                Padding = new Thickness(10, 4),
+                CornerRadius = new CornerRadius(5),
+                BorderThickness = isSelected ? new Thickness(1) : new Thickness(0),
                 BorderBrush = isSelected
-                    ? this.FindResource("CompareSlotABrush") as IBrush
-                    : this.FindResource("CardBorderBrush") as IBrush,
+                    ? this.FindResource("CardBorderBrush") as IBrush
+                    : Brushes.Transparent,
                 Background = isSelected
-                    ? this.FindResource("CardBrush") as IBrush
+                    ? this.FindResource("CardAltBrush") as IBrush
                     : Brushes.Transparent
             };
             tabBtn.Click += (_, _) => SwitchDocument(doc);
@@ -362,10 +363,10 @@ public sealed partial class MainWindow : Window
             var chip = new Button
             {
                 Content = $"{node.Name} (L{node.LineNumber})",
-                Padding = new Thickness(7, 2),
                 FontSize = 11.5,
                 FontFamily = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default
             };
+            chip.Classes.Add("chip");
             chip.Click += async (_, _) => await EvaluateNodeAsync(node);
             PipelineNodesPanel.Children.Add(chip);
         }
@@ -501,6 +502,9 @@ public sealed partial class MainWindow : Window
         SecondaryEditor.IsVisible = split;
         if (split) SecondaryEditor.Document = ScriptEditor.Document;
     }
+
+    private void OnUndoClicked(object? sender, RoutedEventArgs e) => ScriptEditor.Undo();
+    private void OnRedoClicked(object? sender, RoutedEventArgs e) => ScriptEditor.Redo();
 
     private void OnPluginsDrawerToggled(object? sender, RoutedEventArgs e)
     {

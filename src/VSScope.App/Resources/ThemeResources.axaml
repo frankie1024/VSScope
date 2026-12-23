@@ -10,8 +10,11 @@
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{DynamicResource SolidBackgroundFillColorBase}" />
       <SolidColorBrush x:Key="CardBrush" Color="{DynamicResource CardBackgroundFillColorDefault}" />
       <SolidColorBrush x:Key="CardAltBrush" Color="{DynamicResource SubtleFillColorSecondary}" />
+      <SolidColorBrush x:Key="EditorSurfaceBrush" Color="#FFFCFDFE" />
       <SolidColorBrush x:Key="CardBorderBrush" Color="{DynamicResource CardStrokeColorDefault}" />
       <SolidColorBrush x:Key="SubtleTextBrush" Color="{DynamicResource TextFillColorSecondary}" />
+      <SolidColorBrush x:Key="AppAccentBrush" Color="{DynamicResource SystemAccentColorDark1}" />
+      <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemAccentColorDark1}" Opacity="0.12" />
       <SolidColorBrush x:Key="AppWarningBrush" Color="{DynamicResource SystemFillColorCaution}" />
       <SolidColorBrush x:Key="AppWarningSoftBrush" Color="{DynamicResource SystemFillColorCautionBackground}" />
       <SolidColorBrush x:Key="AppSuccessBrush" Color="{DynamicResource SystemFillColorSuccess}" />
@@ -26,8 +29,11 @@
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{DynamicResource SolidBackgroundFillColorBase}" />
       <SolidColorBrush x:Key="CardBrush" Color="{DynamicResource CardBackgroundFillColorDefault}" />
       <SolidColorBrush x:Key="CardAltBrush" Color="{DynamicResource SubtleFillColorSecondary}" />
+      <SolidColorBrush x:Key="EditorSurfaceBrush" Color="#FF24272D" />
       <SolidColorBrush x:Key="CardBorderBrush" Color="{DynamicResource CardStrokeColorDefault}" />
       <SolidColorBrush x:Key="SubtleTextBrush" Color="{DynamicResource TextFillColorSecondary}" />
+      <SolidColorBrush x:Key="AppAccentBrush" Color="{DynamicResource SystemAccentColorLight2}" />
+      <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemAccentColorLight2}" Opacity="0.16" />
       <SolidColorBrush x:Key="AppWarningBrush" Color="{DynamicResource SystemFillColorCaution}" />
       <SolidColorBrush x:Key="AppWarningSoftBrush" Color="{DynamicResource SystemFillColorCautionBackground}" />
       <SolidColorBrush x:Key="AppSuccessBrush" Color="{DynamicResource SystemFillColorSuccess}" />
