@@ -25,6 +25,13 @@ public sealed partial class MainWindow : Window
         public override string ToString() => Display;
     }
 
+    private sealed record StickyPreviewTarget(
+        ScriptDocument Document,
+        string VariableName,
+        int LineNumber,
+        int OccurrenceIndex,
+        bool IsCompare);
+
     private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".mkv", ".mp4", ".m2ts", ".ts", ".mov", ".avi", ".webm", ".y4m", ".flv", ".wmv", ".mpg", ".mpeg"
@@ -69,6 +76,7 @@ public sealed partial class MainWindow : Window
     private bool _checkingUnsavedClose;
     private string? _fePipeName;
     private ScriptDocument? _previewBoundDoc;
+    private StickyPreviewTarget? _stickyPreviewTarget;
 
     public MainWindow() : this(null) { }
 
@@ -335,7 +343,7 @@ public sealed partial class MainWindow : Window
         if (_previewWindow is null)
         {
             var win = new PreviewWindow(_worker, _shm, () => _workerExternalMemorySupported, _settings);
-            win.ReloadRequested += async () => await EvaluateAndRenderAsync();
+            win.ReloadRequested += async () => await ReloadActivePreviewAsync();
             win.SettingsRequested += async () => await OpenSettingsDialogAsync(win);
             win.FocusEditorRequested += () =>
             {
@@ -412,6 +420,7 @@ public sealed partial class MainWindow : Window
                 {
                     _previewWindow = null;
                     _previewBoundDoc = null;
+                    _stickyPreviewTarget = null;
                     UpdatePreviewStateText();
                 }
             };
@@ -442,6 +451,13 @@ public sealed partial class MainWindow : Window
             PreviewStateText.Text = L.T(
                 $"预览：{_previewBoundDoc.DisplayTitle}（按 F5 同步当前标签）",
                 $"Preview: {_previewBoundDoc.DisplayTitle} (F5 to sync)");
+            return;
+        }
+        if (_stickyPreviewTarget is { } sticky && ReferenceEquals(sticky.Document, _activeDoc))
+        {
+            PreviewStateText.Text = sticky.IsCompare
+                ? L.T($"预览：节点对比 {sticky.VariableName}（F5 恢复完整）", $"Preview: Compare {sticky.VariableName} (F5 full)")
+                : L.T($"预览：节点 {sticky.VariableName}（F5 恢复完整）", $"Preview: Node {sticky.VariableName} (F5 full)");
             return;
         }
         PreviewStateText.Text = L.T($"预览：已打开 ({_outputs.Count} 路输出)", $"Preview: Open ({_outputs.Count} out)");
@@ -700,6 +716,8 @@ public sealed partial class MainWindow : Window
 
         var idx = _documents.IndexOf(doc);
         if (idx < 0) return false;
+        if (ReferenceEquals(_stickyPreviewTarget?.Document, doc)) _stickyPreviewTarget = null;
+        if (ReferenceEquals(_previewBoundDoc, doc)) _previewBoundDoc = null;
         _documents.RemoveAt(idx);
         if (ReferenceEquals(_activeDoc, doc))
         {
@@ -870,7 +888,7 @@ public sealed partial class MainWindow : Window
         StatusText.Text = L.T($"已保存 {targetPath}", $"Saved {targetPath}");
         if (_settings.AutoReloadPreviewOnSave && _previewWindow is not null && ReferenceEquals(doc, _activeDoc))
         {
-            await EvaluateAndRenderAsync();
+            await ReloadActivePreviewAsync();
         }
         return true;
     }
@@ -1079,8 +1097,69 @@ public sealed partial class MainWindow : Window
         await EvaluateNodeAsync(node);
     }
 
+    private static int CountVariableOccurrencesBefore(string script, PipelineNode node)
+    {
+        var nodes = ScriptPipeline.ExtractNodes(script);
+        return nodes.Count(n => string.Equals(n.Name, node.Name, StringComparison.Ordinal) && n.LineNumber < node.LineNumber);
+    }
+
+    private static PipelineNode? ResolveStickyNode(string script, StickyPreviewTarget sticky)
+    {
+        var nodes = ScriptPipeline.ExtractNodes(script);
+        if (nodes.Count == 0) return null;
+
+        var sameVar = nodes.Where(n => string.Equals(n.Name, sticky.VariableName, StringComparison.Ordinal)).ToList();
+        if (sticky.OccurrenceIndex >= 0 && sticky.OccurrenceIndex < sameVar.Count)
+        {
+            var candidate = sameVar[sticky.OccurrenceIndex];
+            if (!sticky.IsCompare || nodes.Count <= 1 || candidate != nodes[0])
+            {
+                return candidate;
+            }
+        }
+
+        var pool = sticky.IsCompare ? nodes.Skip(1) : nodes;
+        return pool.FirstOrDefault(n => string.Equals(n.Name, sticky.VariableName, StringComparison.Ordinal) && n.LineNumber == sticky.LineNumber)
+            ?? pool.Where(n => string.Equals(n.Name, sticky.VariableName, StringComparison.Ordinal))
+                .OrderBy(n => Math.Abs(n.LineNumber - sticky.LineNumber))
+                .FirstOrDefault()
+            ?? ScriptPipeline.FindNodeAtOrBeforeLine(script, sticky.LineNumber);
+    }
+
+    private async Task ReloadActivePreviewAsync()
+    {
+        if (_stickyPreviewTarget is { } sticky && ReferenceEquals(sticky.Document, _activeDoc))
+        {
+            var resolved = ResolveStickyNode(_activeDoc.Content, sticky);
+            if (resolved is not null)
+            {
+                if (sticky.IsCompare)
+                {
+                    var cmp = SmartScriptEditor.BuildNodeCompareScript(_activeDoc.Content, resolved);
+                    if (cmp is not null)
+                    {
+                        _stickyPreviewTarget = sticky with { LineNumber = resolved.LineNumber };
+                        await EvaluateScriptContentAsync(cmp.Script, $"Compare: {cmp.BeforeVariable} → {cmp.AfterVariable}", enableCompareWipe: true);
+                        return;
+                    }
+                }
+                else
+                {
+                    _stickyPreviewTarget = sticky with { LineNumber = resolved.LineNumber };
+                    var wrapped = ScriptPipeline.BuildNodePreviewScript(_activeDoc.Content, resolved);
+                    await EvaluateScriptContentAsync(wrapped, $"Node: {resolved.Name} @ L{resolved.LineNumber}");
+                    return;
+                }
+            }
+            _stickyPreviewTarget = null;
+        }
+        await EvaluateAndRenderAsync();
+    }
+
     private async Task EvaluateNodeAsync(PipelineNode node)
     {
+        var occ = CountVariableOccurrencesBefore(_activeDoc.Content, node);
+        _stickyPreviewTarget = new StickyPreviewTarget(_activeDoc, node.Name, node.LineNumber, occ, IsCompare: false);
         var wrapped = ScriptPipeline.BuildNodePreviewScript(_activeDoc.Content, node);
         await EvaluateScriptContentAsync(wrapped, $"Node: {node.Name} @ L{node.LineNumber}");
     }
@@ -1090,9 +1169,11 @@ public sealed partial class MainWindow : Window
         var cmp = SmartScriptEditor.BuildNodeCompareScript(_activeDoc.Content, node);
         if (cmp is null)
         {
-            StatusText.Text = $"No earlier clip variable before '{node.Name}' to compare.";
+            StatusText.Text = L.T($"节点 '{node.Name}' 之前没有可对比的上游变量。", $"No earlier clip variable before '{node.Name}' to compare.");
             return;
         }
+        var occ = CountVariableOccurrencesBefore(_activeDoc.Content, node);
+        _stickyPreviewTarget = new StickyPreviewTarget(_activeDoc, node.Name, node.LineNumber, occ, IsCompare: true);
         await EvaluateScriptContentAsync(cmp.Script, $"Compare: {cmp.BeforeVariable} → {cmp.AfterVariable}", enableCompareWipe: true);
     }
 
@@ -1404,8 +1485,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private Task EvaluateAndRenderAsync(bool enableCompareWipe = false) =>
-        EvaluateScriptContentAsync(_activeDoc.Content, null, enableCompareWipe);
+    private Task EvaluateAndRenderAsync(bool enableCompareWipe = false)
+    {
+        _stickyPreviewTarget = null;
+        var autoWipe = enableCompareWipe || SmartScriptEditor.IsBeforeAfterCompareEnabled(_activeDoc.Content);
+        return EvaluateScriptContentAsync(_activeDoc.Content, null, autoWipe);
+    }
 
     private async Task EvaluateScriptContentAsync(string scriptContent, string? bannerLabel, bool enableCompareWipe = false)
     {

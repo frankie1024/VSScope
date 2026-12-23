@@ -427,8 +427,15 @@ public sealed partial class PreviewWindow : Window
             _suppressUiEvents = true;
             try
             {
-                SetCompareMode("wipe");
-                SelectComboByTag(CompareOutputAComboBox, outputs[0].Index, 0);
+                if (_compareMode == "single")
+                {
+                    SetCompareMode("wipe");
+                }
+                var curA = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag;
+                if (!Equals(curA, "pinned"))
+                {
+                    SelectComboByTag(CompareOutputAComboBox, outputs[0].Index, 0);
+                }
                 SelectComboByTag(CompareOutputBComboBox, outputs[1].Index, 1);
             }
             finally
