@@ -6,18 +6,55 @@ namespace VSScope.App;
 
 public sealed partial class SettingsWindow : Window
 {
+    private readonly AppSettings _initial;
+
     public AppSettings? SavedSettings { get; private set; }
 
     public SettingsWindow() : this(new AppSettings()) { }
 
     public SettingsWindow(AppSettings current)
     {
+        _initial = AppSettingsStore.Normalize(current);
         InitializeComponent();
-        LoadValues(AppSettingsStore.Normalize(current));
+        ApplyLocalization();
+        LoadValues(_initial);
+    }
+
+    private void ApplyLocalization()
+    {
+        Title = L.T("设置 — VSScope", "Settings — VSScope");
+        SecAppearanceText.Text = L.T("外观与编辑器", "Appearance & Editor");
+        LblLanguage.Text = L.T("界面语言", "Language");
+        LangSystemItem.Content = L.T("跟随系统", "Follow System");
+        LblTheme.Text = L.T("主题", "Theme");
+        ThemeSystemItem.Content = L.T("跟随系统", "System");
+        ThemeDarkItem.Content = L.T("深色", "Dark");
+        ThemeLightItem.Content = L.T("浅色", "Light");
+        LblFontSize.Text = L.T("编辑器字号", "Editor Font Size");
+        LineNumbersCheck.Content = L.T("在编辑器中显示行号", "Show line numbers in script editor");
+        AutoDiagnosticsCheck.Content = L.T("实时进程内 Python 与 VSAPI 诊断", "Live in-process Python & VSAPI diagnostics");
+        AutoReloadOnSaveCheck.Content = L.T("保存脚本 (Ctrl+S) 时自动热重载预览", "Auto-reload open preview window on Save (Ctrl+S)");
+
+        SecPreviewText.Text = L.T("预览与 GPU 渲染", "Preview & GPU Rendering");
+        LblChroma.Text = L.T("色度升采样算法", "Chroma Upsampling Kernel");
+        LblDither.Text = L.T("8-bit 输出抖动", "8-bit Output Dithering");
+        DitherOrderedItem.Content = L.T("有序 4×4 抖动（推荐）", "Ordered 4×4 (Recommended)");
+        DitherNoneItem.Content = L.T("关闭（四舍五入）", "None (Round)");
+        LblTargetNits.Text = L.T("默认 HDR 目标峰值 (nits)", "Default HDR Target Peak (nits)");
+        LblCacheBudget.Text = L.T("Worker 帧缓存预算 (MB)", "Worker Frame Cache Budget (MB)");
+
+        SecFeText.Text = L.T("FlowEncode 联动 (fe-bridge)", "FlowEncode Integration (fe-bridge)");
+        ShowSendToFeCheck.Content = L.T("在编辑器工具栏显示“发送到 FE (F9)”按钮", "Show 'Encode (F9)' button in editor toolbar");
+        LblFePipe.Text = L.T("联动管道名称", "Bridge Pipe Name");
+
+        ResetBtn.Content = L.T("恢复默认", "Reset Defaults");
+        CancelBtn.Content = L.T("取消", "Cancel");
+        SaveBtn.Content = L.T("保存", "Save");
     }
 
     private void LoadValues(AppSettings s)
     {
+        SelectByTag(LanguageBox, s.Language, 0);
         SelectByTag(ThemeBox, s.Theme, 0);
         FontSizeBox.Value = (decimal)s.EditorFontSize;
         LineNumbersCheck.IsChecked = s.ShowLineNumbers;
@@ -50,8 +87,9 @@ public sealed partial class SettingsWindow : Window
 
     private void OnSaveClicked(object? sender, RoutedEventArgs e)
     {
-        var updated = AppSettingsStore.Normalize(new AppSettings
+        var updated = AppSettingsStore.Normalize(_initial with
         {
+            Language = (LanguageBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "system",
             Theme = (ThemeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "system",
             EditorFontSize = (double)(FontSizeBox.Value ?? 13m),
             ShowLineNumbers = LineNumbersCheck.IsChecked == true,

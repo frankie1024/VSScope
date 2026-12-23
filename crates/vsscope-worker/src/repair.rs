@@ -1,5 +1,5 @@
 use vsscope_proto::{CropRect, DirtyEdgeReport};
-use vsscope_vs_sys::ffi::{ST_FLOAT, ST_INTEGER};
+use vsscope_vs_sys::ffi::{CF_YUV, ST_FLOAT, ST_INTEGER};
 use vsscope_vs_sys::{VsError, VsFrameRef, VsScriptSession};
 
 use crate::autocrop;
@@ -50,6 +50,10 @@ pub fn scan_dirty_edges(
     let count = sample_count.clamp(4, 24).min(out.num_frames);
     let mut votes = [[0u32; 6]; 4];
     let mut eligible = [0u32; 4];
+    let mut chroma_votes = [[0u32; 6]; 4];
+    let mut chroma_eligible = [0u32; 4];
+    let sub_w = out.subsampling_w.min(2) as usize;
+    let sub_h = out.subsampling_h.min(2) as usize;
 
     for i in 0..count {
         let frame_num = if count == 1 {
@@ -58,7 +62,7 @@ pub fn scan_dirty_edges(
             (((out.num_frames - 1) as u64 * i as u64) / (count as u64 - 1)) as u32
         };
         let frame = session.get_frame(output_index, frame_num)?;
-        let Some(plane) = PlaneLuma::from_frame(&frame) else {
+        let Some(plane) = PlaneView::from_frame(&frame, 0) else {
             continue;
         };
 
@@ -72,28 +76,69 @@ pub fn scan_dirty_edges(
         analyze_vertical_side(&plane, x1 - 1, y0, y1, -1, max_lines, &mut votes[1], &mut eligible[1]);
         analyze_horizontal_side(&plane, y0, x0, x1, 1, max_lines, &mut votes[2], &mut eligible[2]);
         analyze_horizontal_side(&plane, y1 - 1, x0, x1, -1, max_lines, &mut votes[3], &mut eligible[3]);
+
+        // Also inspect U/V chroma planes (0 external dependencies) for chroma bleeding/dirty lines.
+        let fmt = frame.format();
+        if fmt.colorFamily == CF_YUV && fmt.numPlanes >= 3 {
+            let cx0 = x0 >> sub_w;
+            let cx1 = x1 >> sub_w;
+            let cy0 = y0 >> sub_h;
+            let cy1 = y1 >> sub_h;
+            let max_cx = (max_lines >> sub_w).clamp(1, 3);
+            let max_cy = (max_lines >> sub_h).clamp(1, 3);
+            if cx1 > cx0 + max_cx * 4 + 8 && cy1 > cy0 + max_cy * 4 + 8 {
+                for p in 1..=2 {
+                    if let Some(cp) = PlaneView::from_frame(&frame, p) {
+                        analyze_vertical_side(&cp, cx0, cy0, cy1, 1, max_cx, &mut chroma_votes[0], &mut chroma_eligible[0]);
+                        analyze_vertical_side(&cp, cx1 - 1, cy0, cy1, -1, max_cx, &mut chroma_votes[1], &mut chroma_eligible[1]);
+                        analyze_horizontal_side(&cp, cy0, cx0, cx1, 1, max_cy, &mut chroma_votes[2], &mut chroma_eligible[2]);
+                        analyze_horizontal_side(&cp, cy1 - 1, cx0, cx1, -1, max_cy, &mut chroma_votes[3], &mut chroma_eligible[3]);
+                    }
+                }
+            }
+        }
     }
 
     let mut dirty = [0u32; 4];
+    let mut has_chroma_dirty = false;
     let mut conf_sum = 0.0f64;
     let mut conf_n = 0u32;
     for side in 0..4 {
         let denom = eligible[side];
-        if denom == 0 {
-            continue;
+        if denom > 0 {
+            let mut band = 0u32;
+            for (d, &vote_count) in votes[side].iter().enumerate().take(max_lines) {
+                let ratio = vote_count as f64 / denom as f64;
+                if ratio >= 0.65 {
+                    band = (d + 1) as u32;
+                    conf_sum += ratio;
+                    conf_n += 1;
+                } else {
+                    break;
+                }
+            }
+            dirty[side] = band;
         }
-        let mut band = 0u32;
-        for (d, &vote_count) in votes[side].iter().enumerate().take(max_lines) {
-            let ratio = vote_count as f64 / denom as f64;
-            if ratio >= 0.65 {
-                band = (d + 1) as u32;
-                conf_sum += ratio;
-                conf_n += 1;
-            } else {
-                break;
+        let c_denom = chroma_eligible[side];
+        if c_denom > 0 {
+            let shift = if side < 2 { sub_w } else { sub_h };
+            let max_c = (max_lines >> shift).clamp(1, 3);
+            let mut c_band = 0u32;
+            for (d, &vote_count) in chroma_votes[side].iter().enumerate().take(max_c) {
+                // Either U or V plane consistently dirty counts (>= 0.40 of pooled U+V probes).
+                let ratio = vote_count as f64 / c_denom as f64;
+                if ratio >= 0.40 {
+                    c_band = (d + 1) as u32;
+                } else {
+                    break;
+                }
+            }
+            let scaled = c_band << shift;
+            if scaled > dirty[side] {
+                dirty[side] = scaled;
+                has_chroma_dirty = true;
             }
         }
-        dirty[side] = band;
     }
 
     let confidence = if conf_n > 0 {
@@ -110,22 +155,27 @@ pub fn scan_dirty_edges(
         dirty_bottom: dirty[3],
         confidence,
         sampled_frames: count,
-        summary: format_summary(crop, dirty[0], dirty[1], dirty[2], dirty[3]),
+        summary: format_summary_ex(crop, dirty[0], dirty[1], dirty[2], dirty[3], has_chroma_dirty),
     })
 }
 
 fn format_summary(crop: CropRect, dl: u32, dr: u32, dt: u32, db: u32) -> String {
+    format_summary_ex(crop, dl, dr, dt, db, false)
+}
+
+fn format_summary_ex(crop: CropRect, dl: u32, dr: u32, dt: u32, db: u32, chroma: bool) -> String {
     let has_crop = crop.left > 0 || crop.right > 0 || crop.top > 0 || crop.bottom > 0;
     let has_dirty = dl > 0 || dr > 0 || dt > 0 || db > 0;
+    let tag = if chroma { " (incl. U/V)" } else { "" };
     match (has_crop, has_dirty) {
         (false, false) => "No black bars or dirty edges detected".into(),
         (true, false) => format!(
             "Crop L={} R={} T={} B={} · edges clean",
             crop.left, crop.right, crop.top, crop.bottom
         ),
-        (false, true) => format!("Dirty edges L={dl} R={dr} T={dt} B={db}"),
+        (false, true) => format!("Dirty edges{tag} L={dl} R={dr} T={dt} B={db}"),
         (true, true) => format!(
-            "Crop L={} R={} T={} B={} + Dirty L={dl} R={dr} T={dt} B={db}",
+            "Crop L={} R={} T={} B={} + Dirty{tag} L={dl} R={dr} T={dt} B={db}",
             crop.left, crop.right, crop.top, crop.bottom
         ),
     }
@@ -133,7 +183,7 @@ fn format_summary(crop: CropRect, dl: u32, dr: u32, dt: u32, db: u32) -> String 
 
 #[allow(clippy::too_many_arguments)]
 fn analyze_vertical_side(
-    p: &PlaneLuma<'_>,
+    p: &PlaneView<'_>,
     edge_x: usize,
     y0: usize,
     y1: usize,
@@ -188,7 +238,7 @@ fn analyze_vertical_side(
 
 #[allow(clippy::too_many_arguments)]
 fn analyze_horizontal_side(
-    p: &PlaneLuma<'_>,
+    p: &PlaneView<'_>,
     edge_y: usize,
     x0: usize,
     x1: usize,
@@ -241,7 +291,7 @@ fn analyze_horizontal_side(
     }
 }
 
-struct PlaneLuma<'a> {
+struct PlaneView<'a> {
     bytes: &'a [u8],
     stride: usize,
     sample_type: i32,
@@ -249,10 +299,10 @@ struct PlaneLuma<'a> {
     scale: f64,
 }
 
-impl<'a> PlaneLuma<'a> {
-    fn from_frame(frame: &'a VsFrameRef) -> Option<Self> {
+impl<'a> PlaneView<'a> {
+    fn from_frame(frame: &'a VsFrameRef, plane: usize) -> Option<Self> {
         let fmt = frame.format();
-        let bytes = frame.plane_bytes(0)?;
+        let bytes = frame.plane_bytes(plane)?;
         let scale = if fmt.sampleType == ST_FLOAT {
             255.0
         } else {
@@ -260,7 +310,7 @@ impl<'a> PlaneLuma<'a> {
         };
         Some(Self {
             bytes,
-            stride: frame.stride(0),
+            stride: frame.stride(plane),
             sample_type: fmt.sampleType,
             bps: fmt.bytesPerSample as usize,
             scale,

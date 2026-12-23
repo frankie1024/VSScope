@@ -8,6 +8,9 @@ public sealed record AppSettings
     [JsonPropertyName("theme")]
     public string Theme { get; init; } = "system";
 
+    [JsonPropertyName("language")]
+    public string Language { get; init; } = "system";
+
     [JsonPropertyName("editor_font_size")]
     public double EditorFontSize { get; init; } = 13.0;
 
@@ -46,6 +49,33 @@ public sealed record AppSettings
 
     [JsonPropertyName("comparison_name_params")]
     public string ComparisonNameParams { get; init; } = string.Empty;
+
+    [JsonPropertyName("recent_files")]
+    public IReadOnlyList<string> RecentFiles { get; init; } = [];
+
+    [JsonPropertyName("editor_width")]
+    public double? EditorWidth { get; init; }
+
+    [JsonPropertyName("editor_height")]
+    public double? EditorHeight { get; init; }
+
+    [JsonPropertyName("editor_x")]
+    public int? EditorX { get; init; }
+
+    [JsonPropertyName("editor_y")]
+    public int? EditorY { get; init; }
+
+    [JsonPropertyName("preview_width")]
+    public double? PreviewWidth { get; init; }
+
+    [JsonPropertyName("preview_height")]
+    public double? PreviewHeight { get; init; }
+
+    [JsonPropertyName("preview_x")]
+    public int? PreviewX { get; init; }
+
+    [JsonPropertyName("preview_y")]
+    public int? PreviewY { get; init; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true)]
@@ -91,12 +121,28 @@ public static class AppSettingsStore
     public static AppSettings Normalize(AppSettings s) => s with
     {
         Theme = s.Theme is "dark" or "light" or "system" ? s.Theme : "system",
+        Language = s.Language is "zh" or "en" or "system" ? s.Language : "system",
         EditorFontSize = Math.Clamp(s.EditorFontSize, 10.0, 24.0),
         ChromaKernel = s.ChromaKernel is "point" or "bilinear" or "bicubic" or "spline36" ? s.ChromaKernel : "bicubic",
         DitherMode = s.DitherMode is "ordered" or "none" ? s.DitherMode : "ordered",
         DefaultTargetPeakNits = Math.Clamp(s.DefaultTargetPeakNits, 50.0f, 1000.0f),
         CacheBudgetMb = Math.Clamp(s.CacheBudgetMb, 128, 8192),
         FePipeName = string.IsNullOrWhiteSpace(s.FePipeName) ? FeBridgeClient.DefaultPipeName : s.FePipeName.Trim(),
-        ComparisonNameTemplate = string.IsNullOrWhiteSpace(s.ComparisonNameTemplate) ? ComparisonNamingRule.DefaultTemplate : s.ComparisonNameTemplate.Trim()
+        ComparisonNameTemplate = string.IsNullOrWhiteSpace(s.ComparisonNameTemplate) ? ComparisonNamingRule.DefaultTemplate : s.ComparisonNameTemplate.Trim(),
+        RecentFiles = (s.RecentFiles ?? []).Where(static p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).Take(10).ToArray()
     };
+
+    public static AppSettings AddRecentFile(AppSettings s, string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return s;
+        var updated = new List<string>(10) { path };
+        foreach (var existing in s.RecentFiles ?? [])
+        {
+            if (!string.Equals(existing, path, StringComparison.OrdinalIgnoreCase) && updated.Count < 10)
+            {
+                updated.Add(existing);
+            }
+        }
+        return Normalize(s with { RecentFiles = updated });
+    }
 }

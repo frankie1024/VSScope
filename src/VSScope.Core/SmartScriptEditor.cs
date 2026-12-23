@@ -121,7 +121,7 @@ public static partial class SmartScriptEditor
     public static bool IsValidIdentifier(string? value) =>
         !string.IsNullOrWhiteSpace(value) && ValidIdentifierRegex().IsMatch(value.Trim()) && !PythonKeywords.Contains(value.Trim());
 
-    public static SmartScriptOutputTarget ResolveOutputTarget(string script, int outputIndex = 0)
+    public static SmartScriptOutputTarget? ResolveExplicitSetOutput(string script, int outputIndex = 0)
     {
         var lines = SplitLines(script ?? string.Empty, out _);
         SmartScriptOutputTarget? matched = null;
@@ -153,20 +153,45 @@ public static partial class SmartScriptEditor
             }
         }
 
-        if (matched is not null) return matched;
-        if (firstAny is not null && outputIndex == 0) return firstAny;
+        return matched ?? (outputIndex == 0 ? firstAny : null);
+    }
 
+    public static SmartScriptOutputTarget ResolveOutputTarget(string script, int outputIndex = 0)
+    {
+        if (ResolveExplicitSetOutput(script, outputIndex) is { } explicitTarget)
+        {
+            return explicitTarget;
+        }
+
+        var lines = SplitLines(script ?? string.Empty, out _);
         var nodes = ScriptPipeline.ExtractNodes(script ?? string.Empty);
         var fallbackVar = nodes.Count > 0 ? nodes[^1].Name : (outputIndex == 0 ? "clip" : $"clip_{outputIndex}");
         return new SmartScriptOutputTarget(fallbackVar, lines.Count, outputIndex, false, false);
     }
 
-    public static SmartScriptEditResult ApplyCrop(string script, int outputIndex, CropRect crop)
+    public static SmartScriptEditResult ApplyCrop(
+        string script,
+        int outputIndex,
+        CropRect crop,
+        bool isAbsolute = false,
+        uint clipWidth = 0,
+        uint clipHeight = 0)
     {
         var lines = SplitLines(script ?? string.Empty, out var newline);
         var addedImport = EnsureVapourSynthRuntime(lines, needsCore: true, needsVs: false, out _);
         var target = ResolveOutputTarget(string.Join(newline, lines), outputIndex);
         var varName = target.VariableName;
+
+        string BuildStmt(string lhs, string inputClip)
+        {
+            if (isAbsolute && clipWidth > crop.Left + crop.Right && clipHeight > crop.Top + crop.Bottom)
+            {
+                var w = clipWidth - crop.Left - crop.Right;
+                var h = clipHeight - crop.Top - crop.Bottom;
+                return $"{lhs} = core.std.CropAbs({inputClip}, width={w}, height={h}, left={crop.Left}, top={crop.Top})";
+            }
+            return $"{lhs} = core.std.CropRel({inputClip}, left={crop.Left}, right={crop.Right}, top={crop.Top}, bottom={crop.Bottom})";
+        }
 
         var existingCropRegex = new Regex(
             $@"^(?<indent>[ \t]*){Regex.Escape(varName)}\s*=\s*(?:core\.std\.Crop(?:Rel|Abs)?|(?<recv>[A-Za-z_][A-Za-z0-9_]*)\.std\.Crop(?:Rel|Abs)?)\s*\(");
@@ -180,8 +205,7 @@ public static partial class SmartScriptEditor
             var endIdx = FindStatementEndLineIndex(lines, i);
             var existingStmt = string.Join(" ", lines.Skip(i).Take(endIdx - i + 1));
             var inputClip = m.Groups["recv"].Success ? m.Groups["recv"].Value : ExtractFirstClipArg(existingStmt, varName);
-            var updatedStmt = $"{varName} = core.std.CropRel({inputClip}, left={crop.Left}, right={crop.Right}, top={crop.Top}, bottom={crop.Bottom})";
-            lines[i] = m.Groups["indent"].Value + updatedStmt;
+            lines[i] = m.Groups["indent"].Value + BuildStmt(varName, inputClip);
             if (endIdx > i) lines.RemoveRange(i + 1, endIdx - i);
 
             return new SmartScriptEditResult(string.Join(newline, lines), i + 1, varName, true, addedImport);
@@ -190,7 +214,7 @@ public static partial class SmartScriptEditor
         addedImport |= EnsureBaseClipIfMissing(lines, ref target, out var appendOutput);
         var oldVar = target.VariableName;
         var targetVar = ResolveUniqueVariableName("cropped", CollectBoundIdentifiers(lines, oldVar));
-        var stmt = $"{targetVar} = core.std.CropRel({oldVar}, left={crop.Left}, right={crop.Right}, top={crop.Top}, bottom={crop.Bottom})";
+        var stmt = BuildStmt(targetVar, oldVar);
         var insertAt = InsertBeforeLine(lines, target.SetOutputLineIndex, [stmt]);
         FinalizeOutputLine(lines, target, insertAt, 1, oldVar, targetVar, appendOutput);
 

@@ -1150,6 +1150,23 @@ rgb.set_output(1, alpha=alpha)
         assert_eq!(rep.dirty_right, 0);
         assert_eq!(rep.dirty_bottom, 0);
 
+        // Chroma-only dirty edge test: Y plane clean, U plane has 1px dirty right edge (=2px luma on 4:2:0)
+        let chroma_script = r#"
+import vapoursynth as vs
+core = vs.core
+y = core.std.BlankClip(width=120, height=80, format=vs.GRAY8, length=6, color=[150])
+u_inner = core.std.BlankClip(width=59, height=40, format=vs.GRAY8, length=6, color=[128])
+u = u_inner.std.AddBorders(right=1, color=[80])
+v = core.std.BlankClip(width=60, height=40, format=vs.GRAY8, length=6, color=[128])
+yuv = core.std.ShufflePlanes([y, u, v], [0, 0, 0], vs.YUV)
+yuv.set_output(0)
+"#;
+        let csess = VsScriptSession::evaluate(Arc::clone(&runtime), chroma_script, "chroma_dirty.vpy", None, false)
+            .expect("eval chroma");
+        let crep = repair::scan_dirty_edges(&csess, 0, 6, 4).expect("chroma dirty scan");
+        assert_eq!(crep.dirty_right, 2);
+        assert!(crep.summary.contains("U/V"));
+
         let f_rgb = sess.get_frame(1, 0).expect("rgb");
         let f_alpha = sess.get_alpha_frame(1, 0).expect("alpha").expect("has alpha");
         let color = f_rgb.color_props();

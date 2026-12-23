@@ -138,7 +138,7 @@
                          FontSize="11.5"
                          Foreground="#FFFFD54F"
                          VerticalAlignment="Center" />
-              <Button Classes="subtle" Content="Reset WYSIWYG" Padding="6,2" FontSize="11" Foreground="White" Click="OnResetWysiwygClicked" />
+              <Button x:Name="ResetWysiwygBannerBtn" Classes="subtle" Content="Reset WYSIWYG" Padding="6,2" FontSize="11" Foreground="White" Click="OnResetWysiwygClicked" />
             </StackPanel>
           </Border>
 
@@ -199,9 +199,9 @@
                          FontSize="12"
                          Foreground="White"
                          VerticalAlignment="Center" />
-              <Button Classes="subtle" Foreground="White" Content="Fit" Padding="8,2" FontSize="11.5" Click="OnFullscreenFitClicked" />
-              <Button Classes="subtle" Foreground="White" Content="1:1" Padding="8,2" FontSize="11.5" Click="OnFullscreenOneToOneClicked" />
-              <Button Classes="subtle" Foreground="White" Content="Exit (F11 / Esc)" Padding="8,2" FontSize="11.5" Click="OnToggleFullscreenClicked" />
+              <Button x:Name="FsFitBtn" Classes="subtle" Foreground="White" Content="Fit" Padding="8,2" FontSize="11.5" Click="OnFullscreenFitClicked" />
+              <Button x:Name="FsOneToOneBtn" Classes="subtle" Foreground="White" Content="1:1" Padding="8,2" FontSize="11.5" Click="OnFullscreenOneToOneClicked" />
+              <Button x:Name="FsExitBtn" Classes="subtle" Foreground="White" Content="Exit (F11 / Esc)" Padding="8,2" FontSize="11.5" Click="OnToggleFullscreenClicked" />
             </StackPanel>
           </Border>
         </Grid>
@@ -244,7 +244,7 @@
             <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" Margin="8,6,8,4" ColumnSpacing="4">
               <TextBox x:Name="PropsSearchBox" Watermark="Filter props..." FontSize="11.5" TextChanged="OnPropsFilterChanged" />
               <ToggleButton x:Name="PropsOnlyDiffsToggle" Grid.Column="1" Classes="subtle" Content="Diffs" Padding="6,3" FontSize="11" IsVisible="False" Click="OnPropsOnlyDiffsToggled" ToolTip.Tip="Show only property differences between Slot A and Slot B" />
-              <Button Grid.Column="2" Classes="subtle" Content="Copy" Padding="6,3" FontSize="11" Click="OnCopyFramePropsClicked" ToolTip.Tip="Copy visible frame properties" />
+              <Button x:Name="PropsCopyBtn" Grid.Column="2" Classes="subtle" Content="Copy" Padding="6,3" FontSize="11" Click="OnCopyFramePropsClicked" ToolTip.Tip="Copy visible frame properties" />
             </Grid>
             <ListBox x:Name="FramePropsList"
                      Grid.Row="2"
@@ -257,9 +257,9 @@
           <!-- Comparison Basket & Worst-Frame Scan Panel -->
           <Grid x:Name="InspectorBasketPanel" Grid.Row="1" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" Margin="8" RowSpacing="6" IsVisible="False">
             <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-              <Button Content="+ Bookmark (B)" HorizontalAlignment="Stretch" Click="OnBasketAddClicked" />
+              <Button x:Name="BasketAddBtn" Content="+ Bookmark (B)" HorizontalAlignment="Stretch" Click="OnBasketAddClicked" />
               <Button x:Name="SmartSampleButton" Grid.Column="1" Classes="subtle" Content="Sample..." Click="OnSmartSampleClicked" ToolTip.Tip="Smart sample Normal/Dark/Light frames into Basket" />
-              <Button Grid.Column="2" Classes="subtle" Content="Clear" Click="OnBasketClearClicked" />
+              <Button x:Name="BasketClearBtn" Grid.Column="2" Classes="subtle" Content="Clear" Click="OnBasketClearClicked" />
             </Grid>
             <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="4">
               <Button x:Name="ScanWorstButton" Content="Scan Worst (A vs B)" HorizontalAlignment="Stretch" Click="OnScanWorstFramesClicked" ToolTip.Tip="Sample frames between Slot A and Slot B to locate lowest-PSNR frames" />
@@ -275,7 +275,7 @@
             </ScrollViewer>
             <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="4">
               <Button x:Name="ExportBasketButton" Classes="accent" Content="Export / slow.pics..." HorizontalAlignment="Stretch" Click="OnOpenComparisonExportClicked" />
-              <Button Grid.Column="1" Classes="subtle" Content="PNGs" Click="OnExportBasketClicked" ToolTip.Tip="Quick export PNG pack using current naming rule" />
+              <Button x:Name="QuickPngsBtn" Grid.Column="1" Classes="subtle" Content="PNGs" Click="OnExportBasketClicked" ToolTip.Tip="Quick export PNG pack using current naming rule" />
             </Grid>
             <StackPanel x:Name="SlowPicsResultPanel" Grid.Row="5" Orientation="Horizontal" Spacing="4" IsVisible="False">
               <Button x:Name="CopySlowPicsUrlButton" Classes="subtle" Content="Copy URL" Padding="6,2" FontSize="11" Click="OnCopySlowPicsUrlClicked" />
@@ -287,9 +287,9 @@
           <!-- Scening / Ranges Panel -->
           <Grid x:Name="InspectorScenesPanel" Grid.Row="1" RowDefinitions="Auto,Auto,*,Auto" Margin="8" RowSpacing="6" IsVisible="False">
             <Grid Grid.Row="0" ColumnDefinitions="*,*,Auto" ColumnSpacing="4">
-              <Button Content="Mark In" HorizontalAlignment="Stretch" Padding="4,4" Click="OnSceneMarkInClicked" />
-              <Button Grid.Column="1" Content="Mark Out" HorizontalAlignment="Stretch" Padding="4,4" Click="OnSceneMarkOutClicked" />
-              <Button Grid.Column="2" Classes="subtle" Content="Clear" Padding="6,4" Click="OnSceneClearClicked" />
+              <Button x:Name="SceneMarkInBtn" Content="Mark In" HorizontalAlignment="Stretch" Padding="4,4" Click="OnSceneMarkInClicked" />
+              <Button x:Name="SceneMarkOutBtn" Grid.Column="1" Content="Mark Out" HorizontalAlignment="Stretch" Padding="4,4" Click="OnSceneMarkOutClicked" />
+              <Button x:Name="SceneClearBtn" Grid.Column="2" Classes="subtle" Content="Clear" Padding="6,4" Click="OnSceneClearClicked" />
             </Grid>
             <TextBlock x:Name="PendingSceneInText" Grid.Row="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource AppWarningBrush}" IsVisible="False" />
             <ScrollViewer Grid.Row="2">
@@ -297,12 +297,12 @@
             </ScrollViewer>
             <StackPanel Grid.Row="3" Spacing="4">
               <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
-                <Button Content="Insert ranges" HorizontalAlignment="Stretch" Padding="4,4" Click="OnInsertReplaceRangesClicked" />
-                <Button Grid.Column="1" Content="Copy ranges" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyReplaceRangesClicked" />
+                <Button x:Name="InsertRangesBtn" Content="Insert ranges" HorizontalAlignment="Stretch" Padding="4,4" Click="OnInsertReplaceRangesClicked" />
+                <Button x:Name="CopyRangesBtn" Grid.Column="1" Content="Copy ranges" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyReplaceRangesClicked" />
               </Grid>
               <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
-                <Button Content="Copy Zones" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyZonesClicked" />
-                <Button Grid.Column="1" Content="Av1an Zones" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyAv1anZonesClicked" />
+                <Button x:Name="CopyZonesBtn" Content="Copy Zones" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyZonesClicked" />
+                <Button x:Name="CopyAv1anZonesBtn" Grid.Column="1" Content="Av1an Zones" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyAv1anZonesClicked" />
               </Grid>
             </StackPanel>
           </Grid>
@@ -320,6 +320,10 @@
             Padding="10,6"
             IsVisible="False">
       <WrapPanel Orientation="Horizontal">
+        <ComboBox x:Name="CropModeComboBox" Width="108" SelectedIndex="0" Margin="0,0,8,0" SelectionChanged="OnCropModeChanged">
+          <ComboBoxItem x:Name="CropRelItem" Content="Relative" Tag="rel" />
+          <ComboBoxItem x:Name="CropAbsItem" Content="Absolute" Tag="abs" />
+        </ComboBox>
         <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,8,0" VerticalAlignment="Center">
           <TextBlock Text="L" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
           <NumericUpDown x:Name="CropLeftBox" Width="76" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
@@ -330,12 +334,12 @@
           <TextBlock Text="B" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
           <NumericUpDown x:Name="CropBottomBox" Width="76" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
         </StackPanel>
-        <Button x:Name="CropAutoDetectButton" Classes="subtle" Content="Auto Detect" Margin="0,0,4,0" Click="OnCropAutoDetectClicked" ToolTip.Tip="Detect black letterbox/pillarbox borders" />
-        <Button x:Name="CropScanEdgesButton" Classes="subtle" Content="Scan Edges" Margin="0,0,4,0" Click="OnScanDirtyEdgesClicked" ToolTip.Tip="Scan black bars + dirty/darkened border lines for FillBorders repair" />
-        <Button x:Name="CropApplyRepairButton" Classes="accentSubtle" Content="Apply Repair" Margin="0,0,4,0" IsVisible="False" Click="OnApplyDirtyEdgeRepairClicked" ToolTip.Tip="Insert CropRel + FillBorders repair into script" />
-        <Button Classes="subtle" Content="Align Mod" Margin="0,0,4,0" Click="OnCropAlignClicked" />
-        <Button Classes="subtle" Content="Reset" Margin="0,0,4,0" Click="OnCropResetClicked" />
-        <Button Classes="accentSubtle" Content="Insert std.Crop" Margin="0,0,8,0" Click="OnInsertCropClicked" />
+        <Button x:Name="CropAutoDetectButton" Classes="subtle" Content="Auto Detect" Margin="0,0,4,0" Click="OnCropAutoDetectClicked" />
+        <Button x:Name="CropScanEdgesButton" Classes="subtle" Content="Scan Edges" Margin="0,0,4,0" Click="OnScanDirtyEdgesClicked" />
+        <Button x:Name="CropApplyRepairButton" Classes="accentSubtle" Content="Apply Repair" Margin="0,0,4,0" IsVisible="False" Click="OnApplyDirtyEdgeRepairClicked" />
+        <Button x:Name="CropAlignBtn" Classes="subtle" Content="Align Mod" Margin="0,0,4,0" Click="OnCropAlignClicked" />
+        <Button x:Name="CropResetBtn" Classes="subtle" Content="Reset" Margin="0,0,4,0" Click="OnCropResetClicked" />
+        <Button x:Name="CropInsertBtn" Classes="accentSubtle" Content="Insert std.Crop" Margin="0,0,8,0" Click="OnInsertCropClicked" />
         <TextBlock x:Name="CropStatusText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
       </WrapPanel>
     </Border>
@@ -354,14 +358,14 @@
           <TextBlock Text="A" FontWeight="SemiBold" Foreground="{DynamicResource CompareSlotABrush}" VerticalAlignment="Center" />
           <ComboBox x:Name="CompareOutputAComboBox" Width="170" SelectionChanged="OnCompareOptionChanged" />
           <ComboBox x:Name="CompareSlotAHdrComboBox" Width="108" SelectedIndex="0" SelectionChanged="OnCompareOptionChanged" ToolTip.Tip="Independent Slot A HDR Tone Mapping">
-            <ComboBoxItem Content="A: Same HDR" Tag="inherit" />
-            <ComboBoxItem Content="A: Raw" Tag="passthrough" />
+            <ComboBoxItem x:Name="CompareSlotAHdrInheritItem" Content="A: Same HDR" Tag="inherit" />
+            <ComboBoxItem x:Name="CompareSlotAHdrRawItem" Content="A: Raw" Tag="passthrough" />
             <ComboBoxItem Content="A: BT.2390" Tag="bt2390" />
             <ComboBoxItem Content="A: Mobius" Tag="mobius" />
           </ComboBox>
         </StackPanel>
 
-        <Button Classes="subtle" Content="Swap A↔B" Margin="0,0,8,0" Click="OnSwapCompareClicked" />
+        <Button x:Name="SwapCompareBtn" Classes="subtle" Content="Swap A↔B" Margin="0,0,8,0" Click="OnSwapCompareClicked" />
 
         <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,8,0" VerticalAlignment="Center">
           <TextBlock Text="B" FontWeight="SemiBold" Foreground="{DynamicResource CompareSlotBBrush}" VerticalAlignment="Center" />
@@ -374,15 +378,15 @@
         </StackPanel>
 
         <StackPanel x:Name="WipeControlsPanel" Orientation="Horizontal" Spacing="6" Margin="0,0,8,0" VerticalAlignment="Center" IsVisible="False">
-          <Button Classes="subtle" Content="Center" Click="OnWipeCenterClicked" />
+          <Button x:Name="WipeCenterBtn" Classes="subtle" Content="Center" Click="OnWipeCenterClicked" />
           <TextBlock x:Name="WipePercentText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="50%" VerticalAlignment="Center" />
         </StackPanel>
 
         <StackPanel x:Name="DiffControlsPanel" Orientation="Horizontal" Spacing="6" Margin="0,0,8,0" VerticalAlignment="Center" IsVisible="False">
           <ComboBox x:Name="DiffStyleComboBox" Width="100" SelectedIndex="0" SelectionChanged="OnCompareOptionChanged">
-            <ComboBoxItem Content="Absolute" Tag="absolute" />
-            <ComboBoxItem Content="Signed" Tag="signed" />
-            <ComboBoxItem Content="Heatmap" Tag="heatmap" />
+            <ComboBoxItem x:Name="DiffAbsItem" Content="Absolute" Tag="absolute" />
+            <ComboBoxItem x:Name="DiffSignedItem" Content="Signed" Tag="signed" />
+            <ComboBoxItem x:Name="DiffHeatItem" Content="Heatmap" Tag="heatmap" />
           </ComboBox>
           <ComboBox x:Name="DiffGainComboBox" Width="76" SelectedIndex="2" SelectionChanged="OnCompareOptionChanged">
             <ComboBoxItem Content="1×" Tag="1" />
@@ -413,50 +417,54 @@
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
           <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
             <StackPanel Orientation="Horizontal" Spacing="5">
-              <TextBlock Text="Out" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
-              <ComboBox x:Name="OutputSelectorComboBox" Width="184" SelectionChanged="OnOutputSelectionChanged" ToolTip.Tip="Output slot (0-9 keys)" />
+              <TextBlock x:Name="LblOut" Text="Out" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+              <ComboBox x:Name="OutputSelectorComboBox" Width="184" SelectionChanged="OnOutputSelectionChanged" />
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" Spacing="5">
-              <TextBlock Text="Frame" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+              <TextBlock x:Name="LblFrame" Text="Frame" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
               <NumericUpDown x:Name="FrameNumberBox" Width="100" Minimum="0" Increment="1" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnFrameNumberChanged" />
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" Spacing="5">
-              <TextBlock Text="Zoom" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
-              <ComboBox x:Name="ZoomModeComboBox" Width="106" SelectedIndex="0" SelectionChanged="OnZoomModeChanged">
-                <ComboBoxItem Content="Fit" Tag="fit" />
-                <ComboBoxItem Content="100% (1:1)" Tag="1.0" />
-                <ComboBoxItem Content="200%" Tag="2.0" />
-                <ComboBoxItem Content="400%" Tag="4.0" />
-                <ComboBoxItem Content="50%" Tag="0.5" />
-              </ComboBox>
+              <TextBlock x:Name="LblZoom" Text="Zoom" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+              <DropDownButton x:Name="ZoomDropDownButton" Classes="subtle" Content="Fit" MinWidth="96">
+                <DropDownButton.Flyout>
+                  <MenuFlyout Placement="TopEdgeAlignedLeft">
+                    <MenuItem x:Name="ZoomFitMenuItem" Header="Fit (Ctrl+0)" Tag="fit" Click="OnZoomPresetClicked" />
+                    <MenuItem Header="50%" Tag="0.5" Click="OnZoomPresetClicked" />
+                    <MenuItem x:Name="Zoom100MenuItem" Header="100% 1:1 (Ctrl+1)" Tag="1.0" Click="OnZoomPresetClicked" />
+                    <MenuItem Header="200%" Tag="2.0" Click="OnZoomPresetClicked" />
+                    <MenuItem Header="400%" Tag="4.0" Click="OnZoomPresetClicked" />
+                  </MenuFlyout>
+                </DropDownButton.Flyout>
+              </DropDownButton>
             </StackPanel>
           </StackPanel>
 
           <!-- Center/Left-aligned FE-style Borderless Icon Bar -->
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="6,0,0,0">
-            <Button Classes="iconBtn" Click="OnFocusEditorClicked" ToolTip.Tip="Focus script editor (F6)">
+            <Button x:Name="FocusEditorBtn" Classes="iconBtn" Click="OnFocusEditorClicked" ToolTip.Tip="Focus script editor (F6)">
               <ui:SymbolIcon Symbol="Document" FontSize="15" />
             </Button>
-            <Button Classes="iconBtn" Click="OnReloadRequestedClicked" ToolTip.Tip="Hot-reload script from editor (F5)">
+            <Button x:Name="ReloadScriptBtn" Classes="iconBtn" Click="OnReloadRequestedClicked" ToolTip.Tip="Hot-reload script from editor (F5)">
               <ui:SymbolIcon Symbol="Refresh" FontSize="15" />
             </Button>
 
-            <SplitButton Classes="subtle" Padding="6,4" Click="OnSavePngClicked" ToolTip.Tip="Save reference PNG (S) / Export menu">
+            <SplitButton x:Name="SaveExportSplitBtn" Classes="subtle" Padding="6,4" Click="OnSavePngClicked" ToolTip.Tip="Save reference PNG (S) / Export menu">
               <ui:SymbolIcon Symbol="SaveLocal" FontSize="15" />
               <SplitButton.Flyout>
                 <MenuFlyout Placement="TopEdgeAlignedLeft">
-                  <MenuItem Header="Save Reference PNG (zimg)" InputGesture="S" Click="OnSavePngClicked">
+                  <MenuItem x:Name="MenuSavePngItem" Header="Save Reference PNG (zimg)" InputGesture="S" Click="OnSavePngClicked">
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Camera" FontSize="14" /></MenuItem.Icon>
                   </MenuItem>
-                  <MenuItem Header="Copy Frame Image (PNG)" InputGesture="Ctrl+C" Click="OnCopyFrameImageClicked" />
-                  <MenuItem Header="Insert Frame # into Editor" Click="OnInsertFrameNumberClicked" />
-                  <MenuItem Header="Bookmark Frame to Basket" InputGesture="B" Click="OnBasketAddClicked">
+                  <MenuItem x:Name="MenuCopyImgItem" Header="Copy Frame Image (PNG)" InputGesture="Ctrl+C" Click="OnCopyFrameImageClicked" />
+                  <MenuItem x:Name="MenuInsertFrameItem" Header="Insert Frame # into Editor" Click="OnInsertFrameNumberClicked" />
+                  <MenuItem x:Name="MenuBookmarkItem" Header="Bookmark Frame to Basket" InputGesture="B" Click="OnBasketAddClicked">
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Add" FontSize="14" /></MenuItem.Icon>
                   </MenuItem>
                   <Separator />
-                  <MenuItem Header="Pin Snapshot to Slot A" Click="OnPinSnapshotClicked">
+                  <MenuItem x:Name="MenuPinSnapshotItem" Header="Pin Snapshot to Slot A" Click="OnPinSnapshotClicked">
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Pin" FontSize="14" /></MenuItem.Icon>
                   </MenuItem>
                 </MenuFlyout>
@@ -484,30 +492,39 @@
 
           <!-- Far Right Icon Controls -->
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-            <Button Classes="iconBtn" Click="OnToggleFullscreenClicked" ToolTip.Tip="Fullscreen Monitor (F11)">
+            <Button x:Name="FullscreenBtn" Classes="iconBtn" Click="OnToggleFullscreenClicked" ToolTip.Tip="Fullscreen Monitor (F11)">
               <ui:SymbolIcon Symbol="FullScreen" FontSize="15" />
             </Button>
-            <Button Classes="iconBtn" Click="OnSettingsClicked" ToolTip.Tip="Settings (Ctrl+,)">
+            <Button x:Name="SettingsBtn" Classes="iconBtn" Click="OnSettingsClicked" ToolTip.Tip="Settings (Ctrl+,)">
               <ui:SymbolIcon Symbol="Setting" FontSize="15" />
             </Button>
           </StackPanel>
         </Grid>
 
         <!-- Sub-Row 2: Unified Status & Monospace Telemetry Strip -->
-        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10">
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10">
           <TextBlock x:Name="StatusText"
                      FontSize="11.5"
                      Foreground="{DynamicResource SubtleTextBrush}"
                      TextTrimming="CharacterEllipsis"
                      Text="Ready"
                      VerticalAlignment="Center" />
-          <TextBlock x:Name="ColorMetricsText" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="WYSIWYG" VerticalAlignment="Center" />
-          <TextBlock x:Name="FrameProgressText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="0 / 0" VerticalAlignment="Center" />
-          <TextBlock x:Name="TimecodeText" Grid.Column="3" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="00:00:00.000" VerticalAlignment="Center" />
-          <TextBlock x:Name="ResolutionText" Grid.Column="4" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" VerticalAlignment="Center" />
-          <TextBlock x:Name="FormatText" Grid.Column="5" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" VerticalAlignment="Center" />
-          <TextBlock x:Name="FpsText" Grid.Column="6" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" VerticalAlignment="Center" />
-          <TextBlock x:Name="LatencyText" Grid.Column="7" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" VerticalAlignment="Center" />
+          <Button x:Name="CancelOpButton"
+                  Grid.Column="1"
+                  Classes="subtle"
+                  Content="Cancel"
+                  Padding="6,1"
+                  FontSize="11"
+                  Foreground="{DynamicResource AppWarningBrush}"
+                  IsVisible="False"
+                  Click="OnCancelOpClicked" />
+          <TextBlock x:Name="ColorMetricsText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="WYSIWYG" VerticalAlignment="Center" />
+          <TextBlock x:Name="FrameProgressText" Grid.Column="3" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="0 / 0" VerticalAlignment="Center" />
+          <TextBlock x:Name="TimecodeText" Grid.Column="4" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="00:00:00.000" VerticalAlignment="Center" />
+          <TextBlock x:Name="ResolutionText" Grid.Column="5" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" VerticalAlignment="Center" />
+          <TextBlock x:Name="FormatText" Grid.Column="6" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" VerticalAlignment="Center" />
+          <TextBlock x:Name="FpsText" Grid.Column="7" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" VerticalAlignment="Center" />
+          <TextBlock x:Name="LatencyText" Grid.Column="8" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" VerticalAlignment="Center" />
         </Grid>
 
         <!-- Sub-Row 3: FE-Style Transport + Step + Inline Chapters + Timeline + Compare / View Dropdowns -->
@@ -533,36 +550,36 @@
 
           <!-- Step Size -->
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-            <TextBlock Text="Step" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+            <TextBlock x:Name="LblStep" Text="Step" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
             <NumericUpDown x:Name="StepSizeBox" Width="74" Minimum="1" Maximum="1000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" />
           </StackPanel>
 
           <!-- Compact Inline Chapters (FE Pattern: Combo + Add + Overflow Menu) -->
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
             <ComboBox x:Name="ChapterComboBox" Width="138" PlaceholderText="Chapters" SelectionChanged="OnChapterSelectionChanged" ToolTip.Tip="Jump to chapter ([ / ])" />
-            <Button Classes="iconBtn" Width="26" Height="28" Click="OnAddChapterClicked" ToolTip.Tip="Add chapter at current frame">
+            <Button x:Name="AddChapterBtn" Classes="iconBtn" Width="26" Height="28" Click="OnAddChapterClicked" ToolTip.Tip="Add chapter at current frame">
               <ui:SymbolIcon Symbol="Add" FontSize="13" />
             </Button>
-            <Button Classes="iconBtn" Width="26" Height="28" ToolTip.Tip="Chapter actions">
+            <Button x:Name="ChapterMoreBtn" Classes="iconBtn" Width="26" Height="28" ToolTip.Tip="Chapter actions">
               <ui:SymbolIcon Symbol="More" FontSize="13" />
               <Button.Flyout>
                 <MenuFlyout Placement="TopEdgeAlignedLeft">
-                  <MenuItem Header="Previous Chapter ([)" Click="OnPrevChapterClicked">
+                  <MenuItem x:Name="MenuPrevChapterItem" Header="Previous Chapter ([)" Click="OnPrevChapterClicked">
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Back" FontSize="13" /></MenuItem.Icon>
                   </MenuItem>
-                  <MenuItem Header="Next Chapter (])" Click="OnNextChapterClicked">
+                  <MenuItem x:Name="MenuNextChapterItem" Header="Next Chapter (])" Click="OnNextChapterClicked">
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Forward" FontSize="13" /></MenuItem.Icon>
                   </MenuItem>
                   <Separator />
-                  <MenuItem Header="Import OGM Chapters..." Click="OnImportChaptersClicked">
+                  <MenuItem x:Name="MenuImportChaptersItem" Header="Import OGM Chapters..." Click="OnImportChaptersClicked">
                     <MenuItem.Icon><ui:SymbolIcon Symbol="OpenFile" FontSize="13" /></MenuItem.Icon>
                   </MenuItem>
-                  <MenuItem Header="Export OGM Chapters..." Click="OnExportChaptersClicked">
+                  <MenuItem x:Name="MenuExportChaptersItem" Header="Export OGM Chapters..." Click="OnExportChaptersClicked">
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Save" FontSize="13" /></MenuItem.Icon>
                   </MenuItem>
                   <Separator />
-                  <MenuItem Header="Rename Current Chapter..." Click="OnStartRenameChapterClicked" />
-                  <MenuItem Header="Remove Current Chapter" Click="OnRemoveChapterClicked">
+                  <MenuItem x:Name="MenuRenameChapterItem" Header="Rename Current Chapter..." Click="OnStartRenameChapterClicked" />
+                  <MenuItem x:Name="MenuRemoveChapterItem" Header="Remove Current Chapter" Click="OnRemoveChapterClicked">
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Delete" FontSize="13" /></MenuItem.Icon>
                   </MenuItem>
                 </MenuFlyout>
@@ -585,11 +602,11 @@
                           ToolTip.Tip="A/B Comparison mode">
             <DropDownButton.Flyout>
               <MenuFlyout Placement="TopEdgeAlignedRight">
-                <MenuItem Header="Single" Tag="single" Click="OnCompareModeMenuClicked" />
-                <MenuItem Header="Wipe (Split)" Tag="wipe" Click="OnCompareModeMenuClicked" />
-                <MenuItem Header="Side-by-Side" Tag="side_by_side" Click="OnCompareModeMenuClicked" />
-                <MenuItem Header="Difference / Heatmap" Tag="difference" Click="OnCompareModeMenuClicked" />
-                <MenuItem Header="Blink" Tag="blink" Click="OnCompareModeMenuClicked" />
+                <MenuItem x:Name="MenuCompareSingle" Header="Single" Tag="single" Click="OnCompareModeMenuClicked" />
+                <MenuItem x:Name="MenuCompareWipe" Header="Wipe (Split)" Tag="wipe" Click="OnCompareModeMenuClicked" />
+                <MenuItem x:Name="MenuCompareSbs" Header="Side-by-Side" Tag="side_by_side" Click="OnCompareModeMenuClicked" />
+                <MenuItem x:Name="MenuCompareDiff" Header="Difference / Heatmap" Tag="difference" Click="OnCompareModeMenuClicked" />
+                <MenuItem x:Name="MenuCompareBlink" Header="Blink" Tag="blink" Click="OnCompareModeMenuClicked" />
               </MenuFlyout>
             </DropDownButton.Flyout>
           </DropDownButton>
@@ -603,42 +620,42 @@
             <DropDownButton.Flyout>
               <Flyout Placement="TopEdgeAlignedRight">
                 <StackPanel Width="290" Spacing="8" Margin="4">
-                  <TextBlock Text="View &amp; Diagnostics" FontWeight="SemiBold" FontSize="13" />
+                  <TextBlock x:Name="LblViewHeader" Text="View &amp; Diagnostics" FontWeight="SemiBold" FontSize="13" />
 
                   <Grid ColumnDefinitions="92,*">
-                    <TextBlock Text="HDR Mode" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+                    <TextBlock x:Name="LblHdrMode" Text="HDR Mode" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                     <ComboBox x:Name="ToneMapComboBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnViewOptionChanged">
-                      <ComboBoxItem Content="Raw (WYSIWYG)" Tag="passthrough" />
+                      <ComboBoxItem x:Name="HdrRawItem" Content="Raw (WYSIWYG)" Tag="passthrough" />
                       <ComboBoxItem Content="BT.2390" Tag="bt2390" />
                       <ComboBoxItem Content="Mobius" Tag="mobius" />
                       <ComboBoxItem Content="Reinhard" Tag="reinhard" />
                       <ComboBoxItem Content="Clip" Tag="clip" />
-                      <ComboBoxItem Content="Nit Map" Tag="nit_heatmap" />
+                      <ComboBoxItem x:Name="HdrNitMapItem" Content="Nit Map" Tag="nit_heatmap" />
                     </ComboBox>
                   </Grid>
 
                   <Grid x:Name="NitsPanel" ColumnDefinitions="92,*,56" IsVisible="False">
-                    <TextBlock Text="Target Peak" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+                    <TextBlock x:Name="LblTargetPeak" Text="Target Peak" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                     <Slider x:Name="TargetNitsSlider" Grid.Column="1" Minimum="50" Maximum="1000" Value="203" ValueChanged="OnTargetNitsChanged" />
                     <TextBlock x:Name="TargetNitsText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Text="203 nit" HorizontalAlignment="Right" VerticalAlignment="Center" />
                   </Grid>
 
                   <Grid ColumnDefinitions="92,*">
-                    <TextBlock Text="Plane" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+                    <TextBlock x:Name="LblPlane" Text="Plane" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                     <ComboBox x:Name="PlaneComboBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnViewOptionChanged">
-                      <ComboBoxItem Content="Color" Tag="color" />
-                      <ComboBoxItem Content="Plane 0" Tag="plane0" />
-                      <ComboBoxItem Content="Plane 1" Tag="plane1" />
-                      <ComboBoxItem Content="Plane 2" Tag="plane2" />
-                      <ComboBoxItem Content="Alpha" Tag="alpha" />
+                      <ComboBoxItem x:Name="PlaneColorItem" Content="Color" Tag="color" />
+                      <ComboBoxItem x:Name="Plane0Item" Content="Plane 0" Tag="plane0" />
+                      <ComboBoxItem x:Name="Plane1Item" Content="Plane 1" Tag="plane1" />
+                      <ComboBoxItem x:Name="Plane2Item" Content="Plane 2" Tag="plane2" />
+                      <ComboBoxItem x:Name="PlaneAlphaItem" Content="Alpha" Tag="alpha" />
                     </ComboBox>
                   </Grid>
 
                   <Grid ColumnDefinitions="92,*">
-                    <TextBlock Text="Filter" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+                    <TextBlock x:Name="LblFilter" Text="Filter" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                     <ComboBox x:Name="FilterComboBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnViewOptionChanged">
-                      <ComboBoxItem Content="Off (WYSIWYG)" Tag="none" />
-                      <ComboBoxItem Content="Legal Range Alert" Tag="legal_range_alert" />
+                      <ComboBoxItem x:Name="FilterOffItem" Content="Off (WYSIWYG)" Tag="none" />
+                      <ComboBoxItem x:Name="FilterLegalItem" Content="Legal Range Alert" Tag="legal_range_alert" />
                       <ComboBoxItem Content="ShadowBoost" Tag="shadow_boost" />
                       <ComboBoxItem Content="Solar" Tag="solar" />
                       <ComboBoxItem Content="EdgeHighlight" Tag="edge_highlight" />
@@ -646,7 +663,7 @@
                   </Grid>
 
                   <Grid ColumnDefinitions="92,*">
-                    <TextBlock Text="Chroma" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+                    <TextBlock x:Name="LblChroma" Text="Chroma" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                     <ComboBox x:Name="ChromaKernelComboBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="2" SelectionChanged="OnViewOptionChanged">
                       <ComboBoxItem Content="Point" Tag="point" />
                       <ComboBoxItem Content="Bilinear" Tag="bilinear" />
@@ -657,7 +674,7 @@
 
                   <CheckBox x:Name="SarToggleButton" Content="Apply SAR display aspect ratio" Click="OnSarToggled" />
                   <CheckBox x:Name="FieldsToggleButton" Content="Separate interlaced fields (GPU)" Click="OnViewOptionClicked" />
-                  <Button Classes="subtle" Content="Reset Strict WYSIWYG" HorizontalAlignment="Stretch" Click="OnResetWysiwygClicked" />
+                  <Button x:Name="ResetWysiwygFlyoutBtn" Classes="subtle" Content="Reset Strict WYSIWYG" HorizontalAlignment="Stretch" Click="OnResetWysiwygClicked" />
                 </StackPanel>
               </Flyout>
             </DropDownButton.Flyout>
@@ -665,10 +682,10 @@
         </Grid>
         <!-- Sub-Row 4: Conditional Inline Chapter Rename Strip -->
         <Grid x:Name="ChapterRenamePanel" Grid.Row="3" ColumnDefinitions="Auto,220,Auto,Auto,*" ColumnSpacing="6" IsVisible="False">
-          <TextBlock Text="Rename Chapter" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+          <TextBlock x:Name="LblRenameChapter" Text="Rename Chapter" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
           <TextBox x:Name="ChapterRenameBox" Grid.Column="1" FontSize="12" KeyDown="OnChapterRenameKeyDown" />
-          <Button Grid.Column="2" Classes="accentSubtle" Content="Save" Padding="8,2" FontSize="11.5" Click="OnConfirmRenameChapterClicked" />
-          <Button Grid.Column="3" Classes="subtle" Content="Cancel" Padding="8,2" FontSize="11.5" Click="OnCancelRenameChapterClicked" />
+          <Button x:Name="SaveRenameChapterBtn" Grid.Column="2" Classes="accentSubtle" Content="Save" Padding="8,2" FontSize="11.5" Click="OnConfirmRenameChapterClicked" />
+          <Button x:Name="CancelRenameChapterBtn" Grid.Column="3" Classes="subtle" Content="Cancel" Padding="8,2" FontSize="11.5" Click="OnCancelRenameChapterClicked" />
         </Grid>
       </Grid>
     </Border>

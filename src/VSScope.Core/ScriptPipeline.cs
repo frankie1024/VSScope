@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace VSScope.Core;
 
-public sealed record PipelineNode(string Name, int LineNumber);
+public sealed record PipelineNode(string Name, int LineNumber, string Summary = "", bool IsOutputTarget = false);
 
 public static partial class ScriptPipeline
 {
@@ -46,7 +46,20 @@ public static partial class ScriptPipeline
                 continue;
             }
 
-            nodes.Add(new PipelineNode(name, i + 1));
+            var summary = rhs.Length <= 42 ? rhs : rhs[..39] + "...";
+            nodes.Add(new PipelineNode(name, i + 1, summary, IsOutputTarget: false));
+        }
+
+        if (nodes.Count > 0)
+        {
+            var target = SmartScriptEditor.ResolveExplicitSetOutput(script, 0);
+            var targetIdx = target is not null
+                ? nodes.FindLastIndex(n => n.Name == target.VariableName && n.LineNumber <= target.SetOutputLineIndex + 1)
+                : nodes.Count - 1;
+            if (targetIdx >= 0)
+            {
+                nodes[targetIdx] = nodes[targetIdx] with { IsOutputTarget = true };
+            }
         }
         return nodes;
     }

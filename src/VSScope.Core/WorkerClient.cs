@@ -8,6 +8,7 @@ public sealed class WorkerClient : IAsyncDisposable
 {
     private Process? _process;
     private Task? _stderrPump;
+    private Task<string?>? _pendingDrain;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private long _nextRequestId;
 
@@ -464,14 +465,44 @@ public sealed class WorkerClient : IAsyncDisposable
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            if (_pendingDrain is not null)
+            {
+                try { await _pendingDrain.WaitAsync(ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { throw; }
+                catch { }
+                _pendingDrain = null;
+            }
+
+            ct.ThrowIfCancellationRequested();
             if (_process is not { HasExited: false })
             {
                 throw new InvalidOperationException("vsscope-worker is not running.");
             }
 
-            await _process.StandardInput.WriteLineAsync(json.AsMemory(), ct).ConfigureAwait(false);
-            var line = await _process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false)
-                       ?? throw new EndOfStreamException("vsscope-worker crashed or closed stdout.");
+            await _process.StandardInput.WriteLineAsync(json.AsMemory(), CancellationToken.None).ConfigureAwait(false);
+            var readTask = _process.StandardOutput.ReadLineAsync();
+            string? line;
+            if (ct.CanBeCanceled)
+            {
+                try
+                {
+                    line = await readTask.WaitAsync(ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    _pendingDrain = readTask;
+                    throw;
+                }
+            }
+            else
+            {
+                line = await readTask.ConfigureAwait(false);
+            }
+
+            if (line is null)
+            {
+                throw new EndOfStreamException("vsscope-worker crashed or closed stdout.");
+            }
             return JsonDocument.Parse(line);
         }
         finally
@@ -496,6 +527,7 @@ public sealed class WorkerClient : IAsyncDisposable
 
     private async Task StopCoreAsync()
     {
+        _pendingDrain = null;
         if (_process is null) return;
         var proc = _process;
         _process = null;

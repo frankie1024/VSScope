@@ -53,8 +53,18 @@ public sealed class WorkbenchCoreTests
         Assert.Equal(3, nodes.Count);
         Assert.Equal("src", nodes[0].Name);
         Assert.Equal(3, nodes[0].LineNumber);
+        Assert.False(nodes[0].IsOutputTarget);
         Assert.Equal("cropped", nodes[1].Name);
+        Assert.False(nodes[1].IsOutputTarget);
         Assert.Equal("denoised", nodes[2].Name);
+        Assert.True(nodes[2].IsOutputTarget);
+
+        // No set_output present -> must not recurse infinitely; last node or none cleanly handled
+        const string noOutput = "import vapoursynth as vs\ncore = vs.core\nsrc = core.std.BlankClip()\nflt = src.std.BoxBlur()\n";
+        var noOutNodes = ScriptPipeline.ExtractNodes(noOutput);
+        Assert.Equal(2, noOutNodes.Count);
+        Assert.False(noOutNodes[0].IsOutputTarget);
+        Assert.True(noOutNodes[1].IsOutputTarget);
 
         var atLine4 = ScriptPipeline.FindNodeAtOrBeforeLine(script, 4);
         Assert.NotNull(atLine4);
@@ -347,6 +357,7 @@ public sealed class WorkbenchCoreTests
             var raw = new AppSettings
             {
                 Theme = "dark",
+                Language = "zh",
                 EditorFontSize = 99,
                 ChromaKernel = "spline36",
                 DitherMode = "none",
@@ -355,9 +366,20 @@ public sealed class WorkbenchCoreTests
                 ShowSendToFe = true,
                 FePipeName = "FE.Custom"
             };
-            AppSettingsStore.Save(raw, tmp);
+            var withRecent = raw;
+            for (var i = 1; i <= 12; i++)
+            {
+                withRecent = AppSettingsStore.AddRecentFile(withRecent, $@"C:\scripts\ep{i:00}.vpy");
+            }
+            withRecent = AppSettingsStore.AddRecentFile(withRecent, @"C:\scripts\ep05.vpy");
+
+            AppSettingsStore.Save(withRecent, tmp);
             var loaded = AppSettingsStore.Load(tmp);
             Assert.Equal("dark", loaded.Theme);
+            Assert.Equal("zh", loaded.Language);
+            Assert.Equal(10, loaded.RecentFiles.Count);
+            Assert.Equal(@"C:\scripts\ep05.vpy", loaded.RecentFiles[0]);
+            Assert.Equal(1, loaded.RecentFiles.Count(p => p.EndsWith("ep05.vpy", StringComparison.OrdinalIgnoreCase)));
             Assert.Equal(24.0, loaded.EditorFontSize);
             Assert.Equal("spline36", loaded.ChromaKernel);
             Assert.Equal("none", loaded.DitherMode);
@@ -366,6 +388,9 @@ public sealed class WorkbenchCoreTests
             Assert.True(loaded.ShowSendToFe);
             Assert.Equal("FE.Custom", loaded.FePipeName);
             Assert.True(loaded.AutoReloadPreviewOnSave);
+
+            var invalidLang = AppSettingsStore.Normalize(loaded with { Language = "fr" });
+            Assert.Equal("system", invalidLang.Language);
         }
         finally
         {
@@ -396,6 +421,11 @@ public sealed class WorkbenchCoreTests
         Assert.True(crop2.UpdatedInPlace);
         Assert.Contains("cropped = core.std.CropRel(flt, left=2, right=2, top=138, bottom=138)", crop2.UpdatedScript);
         Assert.DoesNotContain("top=140", crop2.UpdatedScript);
+
+        var cropAbs = SmartScriptEditor.ApplyCrop(crop2.UpdatedScript, 0, new CropRect(4, 4, 140, 140), isAbsolute: true, clipWidth: 1920, clipHeight: 1080);
+        Assert.True(cropAbs.UpdatedInPlace);
+        Assert.Contains("cropped = core.std.CropAbs(flt, width=1912, height=800, left=4, top=140)", cropAbs.UpdatedScript);
+        Assert.DoesNotContain("CropRel", cropAbs.UpdatedScript);
 
         var aligned = SmartScriptEditor.ApplyAlignment(baseScript, 0, frameOffset: 2, shiftX: -0.5, shiftY: 0.25);
         Assert.Contains("aligned = flt[2:]", aligned.UpdatedScript);

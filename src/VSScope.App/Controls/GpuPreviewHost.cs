@@ -37,6 +37,16 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     public string ActiveTransportLabel => _usingGpuSurface ? "Zero-Copy GPU" : "SHM Fallback";
     public bool FitToViewport => _fitToViewport;
     public double ZoomFactor => _zoomFactor;
+    public double EffectiveZoomFactor
+    {
+        get
+        {
+            if (!_fitToViewport || _frameWidth <= 0) return _zoomFactor;
+            var rect = ComputeDisplayRect(Bounds.Size);
+            if (rect.Width <= 0) return 1.0;
+            return (rect.Width * GetRenderScaling()) / (_frameWidth * EffectiveSar());
+        }
+    }
     public Rect CurrentDisplayRect => ComputeDisplayRect(Bounds.Size);
 
     public event Action<bool, double>? ZoomChanged;
@@ -171,7 +181,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         {
             shm.CopyTo(fb.Address, width * height * 4);
         }
-        InvalidateVisual();
+        UpdateLayoutAndRedraw();
     }
 
     public void ResetSurface()
@@ -189,6 +199,10 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
 
     private void UpdateLayoutAndRedraw()
     {
+        var interp = EffectiveZoomFactor >= 0.999
+            ? BitmapInterpolationMode.None
+            : BitmapInterpolationMode.MediumQuality;
+        RenderOptions.SetBitmapInterpolationMode(this, interp);
         UpdateSurfaceVisualLayout(Bounds.Size);
         if (!_usingGpuSurface)
         {
@@ -200,6 +214,10 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     protected override Size ArrangeOverride(Size finalSize)
     {
         var arranged = base.ArrangeOverride(finalSize);
+        var interp = EffectiveZoomFactor >= 0.999
+            ? BitmapInterpolationMode.None
+            : BitmapInterpolationMode.MediumQuality;
+        RenderOptions.SetBitmapInterpolationMode(this, interp);
         UpdateSurfaceVisualLayout(arranged);
         DisplayRectChanged?.Invoke(ComputeDisplayRect(arranged));
         return arranged;
@@ -217,7 +235,10 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         }
 
         var dst = ComputeDisplayRect(Bounds.Size);
-        using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.None }))
+        var interp = EffectiveZoomFactor >= 0.999
+            ? BitmapInterpolationMode.None
+            : BitmapInterpolationMode.MediumQuality;
+        using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = interp }))
         {
             context.DrawImage(_fallbackBitmap, new Rect(0, 0, _frameWidth, _frameHeight), dst);
         }

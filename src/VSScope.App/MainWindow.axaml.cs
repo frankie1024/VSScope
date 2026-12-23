@@ -65,7 +65,10 @@ public sealed partial class MainWindow : Window
     private bool _activeDocWasDirty;
     private int _untitledCounter = 1;
     private bool _isClosing;
+    private bool _allowForceClose;
+    private bool _checkingUnsavedClose;
     private string? _fePipeName;
+    private ScriptDocument? _previewBoundDoc;
 
     public MainWindow() : this(null) { }
 
@@ -73,10 +76,14 @@ public sealed partial class MainWindow : Window
     {
         _initialRequest = initialRequest;
         _settings = AppSettingsStore.Load();
+        L.SetLanguage(_settings.Language);
         _fePipeName = initialRequest?.FePipeName ?? Environment.GetEnvironmentVariable("VSSCOPE_FE_PIPE");
         InitializeComponent();
         _suppressUiEvents = false;
+        RestoreEditorGeometry(_settings);
         ApplySettings(_settings, persist: false);
+        ApplyLocalization();
+        L.LanguageChanged += OnLanguageChanged;
 
         _diagScheduler = new LatestWinsScheduler<(string Content, string Filename)>(
             ExecuteDiagnoseRequestAsync,
@@ -109,6 +116,7 @@ public sealed partial class MainWindow : Window
 
         AddHandler(DragDrop.DropEvent, OnFileDropped);
         KeyDown += OnWindowKeyDown;
+        Closing += OnWindowClosing;
         _instanceBridge.RequestReceived += req => Dispatcher.UIThread.Post(async () => await ApplyCliRequestAsync(req));
         Opened += async (_, _) =>
         {
@@ -122,6 +130,8 @@ public sealed partial class MainWindow : Window
         Closed += async (_, _) =>
         {
             _isClosing = true;
+            L.LanguageChanged -= OnLanguageChanged;
+            SaveWindowGeometry();
             _completionWindow?.Close();
             _previewWindow?.Close();
             _diagDebounceTimer.Stop();
@@ -130,6 +140,145 @@ public sealed partial class MainWindow : Window
             await _instanceBridge.DisposeAsync();
             await _worker.DisposeAsync();
         };
+    }
+
+    private void OnLanguageChanged()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            ApplyLocalization();
+            RebuildTabStrip();
+            RebuildPipelineNodes(force: true);
+            UpdatePreviewStateText();
+        });
+    }
+
+    private void RestoreEditorGeometry(AppSettings s)
+    {
+        if (s.EditorWidth is >= 760 and <= 3840 && s.EditorHeight is >= 500 and <= 2160)
+        {
+            Width = s.EditorWidth.Value;
+            Height = s.EditorHeight.Value;
+        }
+        if (s.EditorX is >= -1920 and <= 7680 && s.EditorY is >= -1080 and <= 4320)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Position = new PixelPoint(s.EditorX.Value, s.EditorY.Value);
+        }
+    }
+
+    private void SaveWindowGeometry()
+    {
+        if (WindowState != WindowState.Normal) return;
+        try
+        {
+            _settings = AppSettingsStore.Normalize(_settings with
+            {
+                EditorWidth = Width,
+                EditorHeight = Height,
+                EditorX = Position.X,
+                EditorY = Position.Y
+            });
+            AppSettingsStore.Save(_settings);
+        }
+        catch { }
+    }
+
+    private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_allowForceClose) return;
+        var dirtyDocs = _documents.Where(static d => d.IsDirty).ToList();
+        if (dirtyDocs.Count == 0) return;
+
+        e.Cancel = true;
+        if (_checkingUnsavedClose) return;
+        _checkingUnsavedClose = true;
+        try
+        {
+            foreach (var doc in dirtyDocs)
+            {
+                SwitchDocument(doc);
+                var dlg = new ConfirmSaveDialog(doc.DisplayTitle);
+                await dlg.ShowDialog(this);
+                if (dlg.Choice == SavePromptChoice.Cancel)
+                {
+                    return;
+                }
+                if (dlg.Choice == SavePromptChoice.Save)
+                {
+                    if (!await SaveDocumentAsync(doc, forceSaveAs: false))
+                    {
+                        return;
+                    }
+                }
+            }
+            _allowForceClose = true;
+            Close();
+        }
+        finally
+        {
+            _checkingUnsavedClose = false;
+        }
+    }
+
+    private void ApplyLocalization()
+    {
+        OpenBtnLabel.Text = L.T("打开", "Open");
+        ToolTip.SetTip(OpenSplitButton, L.T("打开 .vpy/.py 或视频文件 (Ctrl+O) / 最近文件", "Open .vpy/.py or video (Ctrl+O) / Recent files"));
+        SaveBtnLabel.Text = L.T("保存", "Save");
+        ToolTip.SetTip(SaveSplitButton, L.T("保存脚本 (Ctrl+S)", "Save script (Ctrl+S)"));
+        SaveAsMenuItem.Header = L.T("另存为...", "Save As...");
+        NewScriptMenuItem.Header = L.T("新建脚本", "New Script");
+        RestartWorkerSaveMenuItem.Header = L.T("重启独立 Worker 进程", "Restart Isolated Worker");
+
+        ToolTip.SetTip(UndoButton, L.T("撤销 (Ctrl+Z)", "Undo (Ctrl+Z)"));
+        ToolTip.SetTip(RedoButton, L.T("重做 (Ctrl+Y)", "Redo (Ctrl+Y)"));
+
+        InsertBtnLabel.Text = L.T("插入", "Insert");
+        ToolTip.SetTip(InsertMenuButton, L.T("插入滤镜片段或脚本模板", "Insert filter snippet or script template"));
+        ToolsBtnLabel.Text = L.T("工具", "Tools");
+        ToolTip.SetTip(ToolsMenuButton, L.T("智能脚本工具、查找替换与压制预检", "Smart script tools, Find/Replace, and Preflight"));
+        FindMenuItem.Header = L.T("查找...", "Find...");
+        ReplaceMenuItem.Header = L.T("替换...", "Replace...");
+        GoToLineMenuItem.Header = L.T("跳转到行...", "Go To Line...");
+        PreflightMenuItem.Header = L.T("压制前预检与清理", "Encode Preflight Check");
+        RestartWorkerToolsMenuItem.Header = L.T("重启独立 Worker 进程", "Restart Isolated Worker");
+
+        ToolTip.SetTip(SplitEditorToggle, L.T("切换双栏分屏编辑 (Ctrl+\\)", "Toggle split editor (Ctrl+\\)"));
+        ToolTip.SetTip(PluginsDrawerToggle, L.T("切换原生 VSAPI 插件浏览器", "Toggle native VSAPI plugin browser"));
+        ToolTip.SetTip(SettingsIconButton, L.T("设置 (Ctrl+,)", "Settings (Ctrl+,)"));
+        EncodeBtnLabel.Text = L.T("压制 (F9)", "Encode (F9)");
+        ToolTip.SetTip(SendToFeButton, L.T("清理预览代码并发送到 FlowEncode (F9)", "Clean preview helpers and send script to FlowEncode (F9)"));
+        WindowBtnLabel.Text = L.T("预览窗", "Window");
+        ToolTip.SetTip(WindowPreviewButton, L.T("打开或聚焦独立预览窗口 (F6)", "Open or focus separate preview window (F6)"));
+        PreviewBtnLabel.Text = L.T("预览", "Preview");
+        ToolTip.SetTip(EvalPreviewButton, L.T("求值并在预览窗口热重载 (F5)", "Evaluate and hot-reload in preview window (F5)"));
+        ToolTip.SetTip(NewTabButton, L.T("新建标签页 (Ctrl+N)", "New Tab (Ctrl+N)"));
+        ToolTip.SetTip(DiagnosticsBadgeButton, L.T("点击跳转到第一条语法/插件诊断", "Click to jump to first syntax/plugin diagnostic"));
+
+        NodesLabelText.Text = L.T("节点链", "Nodes");
+        NodePreviewBtnLabel.Text = L.T("预览节点 (Shift+F5)", "Node (Shift+F5)");
+        ToolTip.SetTip(PreviewNodeCursorBtn, L.T("预览光标所在行的滤镜变量 (Shift+F5)", "Preview filter variable at cursor line (Shift+F5)"));
+
+        FindLbl.Text = L.T("查找", "Find");
+        FindTextBox.Watermark = L.T("搜索文本...", "Search text...");
+        ToolTip.SetTip(FindMatchCaseCheck, L.T("区分大小写", "Match case"));
+        FindPrevBtn.Content = L.T("上一个", "Prev");
+        FindNextBtn.Content = L.T("下一个", "Next");
+        ReplaceLbl.Text = L.T("替换", "Replace");
+        ReplaceTextBox.Watermark = L.T("替换为...", "Replace with...");
+        ReplaceOneBtn.Content = L.T("替换", "Replace");
+        ReplaceAllBtn.Content = L.T("全部替换", "Replace All");
+        GoToLineLbl.Text = L.T("行号", "Line");
+        GoToLineTextBox.Watermark = L.T("输入行号", "Line number");
+        GoToLineBtn.Content = L.T("跳转", "Go");
+
+        PluginSearchBox.Watermark = L.T("搜索插件或函数...", "Search plugin or function...");
+        InsertPluginFuncBtn.Content = L.T("插入选中调用", "Insert Selected Call");
+        LogExpander.Header = L.T("日志与诊断", "Log & Diagnostics");
+        LogHintText.Text = L.T("双击含 'line N' 的行即可跳转到编辑器对应行", "Double-click a line with 'line N' to jump in editor");
+        CopyLogBtn.Content = L.T("复制", "Copy");
+        ClearLogBtn.Content = L.T("清空", "Clear");
     }
 
     private static string? LocateWorkerExecutable()
@@ -201,10 +350,12 @@ public sealed partial class MainWindow : Window
                     : snippet;
                 InsertSnippetIntoEditor(resolved);
             };
-            win.SmartCropRequested += async (outputIdx, crop) =>
+            win.SmartCropRequested += async (outputIdx, crop, isAbsolute, clipW, clipH) =>
             {
-                var res = SmartScriptEditor.ApplyCrop(_activeDoc.Content, outputIdx, crop);
-                ApplySmartEditResult(res, res.UpdatedInPlace ? $"Updated crop on '{res.ResolvedVariableName}'." : $"Applied crop -> '{res.ResolvedVariableName}'.");
+                var res = SmartScriptEditor.ApplyCrop(_activeDoc.Content, outputIdx, crop, isAbsolute, clipW, clipH);
+                ApplySmartEditResult(res, res.UpdatedInPlace
+                    ? L.T($"已就地更新 '{res.ResolvedVariableName}' 的裁切参数。", $"Updated crop on '{res.ResolvedVariableName}'.")
+                    : L.T($"已应用裁切 -> '{res.ResolvedVariableName}'。", $"Applied crop -> '{res.ResolvedVariableName}'."));
                 if (_previewWindow is not null) await EvaluateAndRenderAsync();
             };
             win.SmartRepairRequested += async (outputIdx, report) =>
@@ -244,11 +395,23 @@ public sealed partial class MainWindow : Window
             win.ErrorReported += ReportError;
             win.CurrentFrameChanged += frame => _activeDoc.CurrentFrame = frame;
             win.ActiveOutputChanged += idx => _activeDoc.ActiveOutputIndex = idx;
+            win.GeometryChanged += (w, h, x, y) =>
+            {
+                _settings = AppSettingsStore.Normalize(_settings with
+                {
+                    PreviewWidth = w,
+                    PreviewHeight = h,
+                    PreviewX = x,
+                    PreviewY = y
+                });
+                try { AppSettingsStore.Save(_settings); } catch { }
+            };
             win.Closed += (_, _) =>
             {
                 if (ReferenceEquals(_previewWindow, win))
                 {
                     _previewWindow = null;
+                    _previewBoundDoc = null;
                     UpdatePreviewStateText();
                 }
             };
@@ -269,9 +432,25 @@ public sealed partial class MainWindow : Window
 
     private void UpdatePreviewStateText()
     {
-        PreviewStateText.Text = _previewWindow is not null
-            ? $"Preview: Open ({_outputs.Count} out)"
-            : "Preview: Closed";
+        if (_previewWindow is null)
+        {
+            PreviewStateText.Text = L.T("预览：已关闭", "Preview: Closed");
+            return;
+        }
+        if (_previewBoundDoc is not null && !ReferenceEquals(_previewBoundDoc, _activeDoc))
+        {
+            PreviewStateText.Text = L.T(
+                $"预览：{_previewBoundDoc.DisplayTitle}（按 F5 同步当前标签）",
+                $"Preview: {_previewBoundDoc.DisplayTitle} (F5 to sync)");
+            return;
+        }
+        PreviewStateText.Text = L.T($"预览：已打开 ({_outputs.Count} 路输出)", $"Preview: Open ({_outputs.Count} out)");
+    }
+
+    private void UpdateUndoRedoState()
+    {
+        UndoButton.IsEnabled = ScriptEditor.CanUndo;
+        RedoButton.IsEnabled = ScriptEditor.CanRedo;
     }
 
     private void LoadActiveDocumentIntoEditors()
@@ -292,6 +471,8 @@ public sealed partial class MainWindow : Window
         RebuildTabStrip();
         RebuildPipelineNodes(force: true);
         UpdateCursorIndicator();
+        UpdateUndoRedoState();
+        UpdatePreviewStateText();
         ScheduleDiagnostics();
     }
 
@@ -306,6 +487,7 @@ public sealed partial class MainWindow : Window
             Title = dirty ? $"*{_activeDoc.DisplayTitle} — VSScope" : $"{_activeDoc.DisplayTitle} — VSScope";
             RebuildTabStrip();
         }
+        UpdateUndoRedoState();
         RebuildPipelineNodes(force: false);
         _diagDebounceTimer.Stop();
         _diagDebounceTimer.Start();
@@ -357,14 +539,15 @@ public sealed partial class MainWindow : Window
                     Background = Brushes.Transparent,
                     BorderThickness = new Thickness(0)
                 };
-                closeBtn.Click += (_, ev) =>
+                closeBtn.Click += async (_, ev) =>
                 {
                     ev.Handled = true;
-                    CloseDocument(doc);
+                    await CloseDocumentAsync(doc);
                 };
                 header.Children.Add(closeBtn);
             }
 
+            var capturedDoc = doc;
             var tabBtn = new Button
             {
                 Content = header,
@@ -378,15 +561,56 @@ public sealed partial class MainWindow : Window
                     ? this.FindResource("CardAltBrush") as IBrush
                     : Brushes.Transparent
             };
-            tabBtn.Click += (_, _) => SwitchDocument(doc);
+            tabBtn.Click += (_, _) => SwitchDocument(capturedDoc);
             tabBtn.DoubleTapped += (_, _) =>
             {
-                doc.IsPinned = !doc.IsPinned;
+                capturedDoc.IsPinned = !capturedDoc.IsPinned;
                 RebuildTabStrip();
             };
-            ToolTip.SetTip(tabBtn, doc.FilePath ?? "Double-click to pin/unpin tab");
+
+            var tabMenu = new ContextMenu();
+            var pinItem = new MenuItem { Header = capturedDoc.IsPinned ? L.T("取消置顶", "Unpin Tab") : L.T("置顶标签页", "Pin Tab") };
+            pinItem.Click += (_, _) => { capturedDoc.IsPinned = !capturedDoc.IsPinned; RebuildTabStrip(); };
+            var closeItem = new MenuItem { Header = L.T("关闭标签页 (Ctrl+W)", "Close Tab (Ctrl+W)"), IsEnabled = _documents.Count > 1 && !capturedDoc.IsPinned };
+            closeItem.Click += async (_, _) => await CloseDocumentAsync(capturedDoc);
+            var closeOthersItem = new MenuItem { Header = L.T("关闭其他未置顶标签", "Close Other Tabs"), IsEnabled = _documents.Count > 1 };
+            closeOthersItem.Click += async (_, _) => await CloseOtherDocumentsAsync(capturedDoc);
+            tabMenu.Items.Add(pinItem);
+            tabMenu.Items.Add(closeItem);
+            tabMenu.Items.Add(closeOthersItem);
+            if (!string.IsNullOrWhiteSpace(capturedDoc.FilePath))
+            {
+                tabMenu.Items.Add(new Separator());
+                var copyPathItem = new MenuItem { Header = L.T("复制完整路径", "Copy File Path") };
+                copyPathItem.Click += async (_, _) =>
+                {
+                    if (Clipboard is not null) await Clipboard.SetTextAsync(capturedDoc.FilePath);
+                };
+                var revealItem = new MenuItem { Header = L.T("打开所在文件夹", "Open Containing Folder") };
+                revealItem.Click += (_, _) => RevealInFolder(capturedDoc.FilePath);
+                tabMenu.Items.Add(copyPathItem);
+                tabMenu.Items.Add(revealItem);
+            }
+            tabBtn.ContextMenu = tabMenu;
+            ToolTip.SetTip(tabBtn, capturedDoc.FilePath ?? L.T("双击可置顶/取消置顶标签页", "Double-click to pin/unpin tab"));
             TabStripPanel.Children.Add(tabBtn);
         }
+    }
+
+    private static void RevealInFolder(string filePath)
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{filePath}\"");
+            }
+            else if (Path.GetDirectoryName(filePath) is { } dir)
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dir) { UseShellExecute = true });
+            }
+        }
+        catch { }
     }
 
     private void RebuildPipelineNodes(bool force)
@@ -397,28 +621,52 @@ public sealed partial class MainWindow : Window
         PipelineNodesPanel.Children.Clear();
         PipelineStripBorder.IsVisible = nodes.Count > 0;
 
-        foreach (var node in nodes)
+        var subtleBrush = this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray;
+        var accentBrush = this.FindResource("AppAccentBrush") as IBrush ?? Brushes.DodgerBlue;
+        var monoFont = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default;
+
+        for (var i = 0; i < nodes.Count; i++)
         {
-            var captured = node;
-            var chip = new Button
+            if (i > 0)
             {
-                Content = new TextBlock
+                PipelineNodesPanel.Children.Add(new TextBlock
                 {
-                    Text = $"{node.Name} (L{node.LineNumber})",
-                    FontSize = 11.5,
-                    FontFamily = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default
-                }
+                    Text = "›",
+                    FontSize = 12,
+                    Foreground = subtleBrush,
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                    Margin = new Thickness(1, 0)
+                });
+            }
+
+            var captured = nodes[i];
+            var nodeIndex = i;
+            var labelBlock = new TextBlock
+            {
+                Text = captured.Name,
+                FontSize = 11.5,
+                FontFamily = monoFont,
+                FontWeight = captured.IsOutputTarget ? FontWeight.SemiBold : FontWeight.Normal
             };
+            if (captured.IsOutputTarget) labelBlock.Foreground = accentBrush;
+
+            var chip = new Button { Content = labelBlock };
             chip.Classes.Add("chip");
-            ToolTip.SetTip(chip, "Click: jump to line · Right-click: preview or compare with previous");
+            ToolTip.SetTip(chip, L.T(
+                $"第 {captured.LineNumber} 行 · {captured.Summary}\n左键：跳转行 · 右键：预览或与上一节点对比",
+                $"Line {captured.LineNumber} · {captured.Summary}\nClick: jump to line · Right-click: preview or compare with previous"));
             chip.Click += (_, _) => JumpToEditorLine(captured.LineNumber);
 
             var ctx = new ContextMenu();
-            var previewItem = new MenuItem { Header = $"Preview '{captured.Name}'" };
+            var previewItem = new MenuItem { Header = L.T($"预览节点 '{captured.Name}'", $"Preview '{captured.Name}'") };
             previewItem.Click += async (_, _) => await EvaluateNodeAsync(captured);
-            var compareItem = new MenuItem { Header = $"Compare '{captured.Name}' vs Previous (Wipe)" };
+            var compareItem = new MenuItem
+            {
+                Header = L.T($"与上一节点卷帘对比 '{captured.Name}'", $"Compare '{captured.Name}' vs Previous (Wipe)"),
+                IsEnabled = nodeIndex > 0
+            };
             compareItem.Click += async (_, _) => await CompareNodeWithPreviousAsync(captured);
-            var jumpItem = new MenuItem { Header = $"Jump to Line {captured.LineNumber}" };
+            var jumpItem = new MenuItem { Header = L.T($"跳转到第 {captured.LineNumber} 行", $"Jump to Line {captured.LineNumber}") };
             jumpItem.Click += (_, _) => JumpToEditorLine(captured.LineNumber);
             ctx.Items.Add(previewItem);
             ctx.Items.Add(compareItem);
@@ -438,11 +686,20 @@ public sealed partial class MainWindow : Window
         LoadActiveDocumentIntoEditors();
     }
 
-    private void CloseDocument(ScriptDocument doc)
+    private async Task<bool> CloseDocumentAsync(ScriptDocument doc)
     {
-        if (_documents.Count <= 1 || doc.IsPinned) return;
+        if (_documents.Count <= 1 || doc.IsPinned) return false;
+        if (doc.IsDirty)
+        {
+            SwitchDocument(doc);
+            var dlg = new ConfirmSaveDialog(doc.DisplayTitle);
+            await dlg.ShowDialog(this);
+            if (dlg.Choice == SavePromptChoice.Cancel) return false;
+            if (dlg.Choice == SavePromptChoice.Save && !await SaveDocumentAsync(doc, forceSaveAs: false)) return false;
+        }
+
         var idx = _documents.IndexOf(doc);
-        if (idx < 0) return;
+        if (idx < 0) return false;
         _documents.RemoveAt(idx);
         if (ReferenceEquals(_activeDoc, doc))
         {
@@ -452,6 +709,53 @@ public sealed partial class MainWindow : Window
         else
         {
             RebuildTabStrip();
+        }
+        return true;
+    }
+
+    private async Task CloseOtherDocumentsAsync(ScriptDocument keep)
+    {
+        foreach (var doc in _documents.Where(d => !ReferenceEquals(d, keep) && !d.IsPinned).ToList())
+        {
+            if (!await CloseDocumentAsync(doc)) break;
+        }
+    }
+
+    private void PersistRecentFile(string path)
+    {
+        _settings = AppSettingsStore.AddRecentFile(_settings, path);
+        try { AppSettingsStore.Save(_settings); } catch { }
+    }
+
+    private void OnOpenMenuOpening(object? sender, EventArgs e)
+    {
+        if (sender is not MenuFlyout flyout) return;
+        flyout.Items.Clear();
+
+        var openFileItem = new MenuItem { Header = L.T("打开文件... (Ctrl+O)", "Open File... (Ctrl+O)") };
+        openFileItem.Click += OnOpenClicked;
+        flyout.Items.Add(openFileItem);
+
+        var recents = (_settings.RecentFiles ?? []).Where(File.Exists).ToList();
+        if (recents.Count > 0)
+        {
+            flyout.Items.Add(new Separator());
+            foreach (var path in recents)
+            {
+                var captured = path;
+                var item = new MenuItem { Header = Path.GetFileName(captured) };
+                ToolTip.SetTip(item, captured);
+                item.Click += async (_, _) => await OpenLocalPathAsync(captured);
+                flyout.Items.Add(item);
+            }
+            flyout.Items.Add(new Separator());
+            var clearItem = new MenuItem { Header = L.T("清空最近文件", "Clear Recent Files") };
+            clearItem.Click += (_, _) =>
+            {
+                _settings = _settings with { RecentFiles = [] };
+                try { AppSettingsStore.Save(_settings); } catch { }
+            };
+            flyout.Items.Add(clearItem);
         }
     }
 
@@ -498,6 +802,7 @@ public sealed partial class MainWindow : Window
     private async Task OpenLocalPathAsync(string path)
     {
         if (!File.Exists(path)) return;
+        PersistRecentFile(path);
         var ext = Path.GetExtension(path);
         if (MediaExtensions.Contains(ext))
         {
@@ -526,33 +831,48 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnSaveClicked(object? sender, RoutedEventArgs e) => await SaveActiveDocumentAsync(forceSaveAs: false);
-    private async void OnSaveAsClicked(object? sender, RoutedEventArgs e) => await SaveActiveDocumentAsync(forceSaveAs: true);
+    private async void OnSaveClicked(object? sender, RoutedEventArgs e) => await SaveDocumentAsync(_activeDoc, forceSaveAs: false);
+    private async void OnSaveAsClicked(object? sender, RoutedEventArgs e) => await SaveDocumentAsync(_activeDoc, forceSaveAs: true);
 
-    private async Task SaveActiveDocumentAsync(bool forceSaveAs)
+    private async Task<bool> SaveDocumentAsync(ScriptDocument doc, bool forceSaveAs)
     {
-        var targetPath = forceSaveAs ? null : _activeDoc.FilePath;
+        var targetPath = forceSaveAs ? null : doc.FilePath;
         if (string.IsNullOrWhiteSpace(targetPath))
         {
             var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Save VapourSynth Script",
-                SuggestedFileName = _activeDoc.DisplayTitle,
+                Title = L.T("保存 VapourSynth 脚本", "Save VapourSynth Script"),
+                SuggestedFileName = doc.DisplayTitle,
                 DefaultExtension = "vpy",
                 FileTypeChoices = [new FilePickerFileType("VapourSynth Script") { Patterns = ["*.vpy", "*.py"] }]
             });
             targetPath = picked?.TryGetLocalPath();
-            if (string.IsNullOrWhiteSpace(targetPath)) return;
+            if (string.IsNullOrWhiteSpace(targetPath)) return false;
         }
 
-        await File.WriteAllTextAsync(targetPath, _activeDoc.Content);
-        _activeDoc.MarkSaved(targetPath);
-        LoadActiveDocumentIntoEditors();
-        StatusText.Text = $"Saved {targetPath}";
-        if (_settings.AutoReloadPreviewOnSave && _previewWindow is not null)
+        await File.WriteAllTextAsync(targetPath, doc.Content);
+        doc.MarkSaved(targetPath);
+        PersistRecentFile(targetPath);
+        if (ReferenceEquals(doc, _activeDoc))
+        {
+            // Preserve caret, scroll position, and Undo stack when saving the active document.
+            DocumentPathText.Text = _activeDoc.FilePath ?? _activeDoc.Title;
+            _activeDocWasDirty = false;
+            Title = $"{_activeDoc.DisplayTitle} — VSScope";
+            RebuildTabStrip();
+            UpdatePreviewStateText();
+            UpdateUndoRedoState();
+        }
+        else
+        {
+            RebuildTabStrip();
+        }
+        StatusText.Text = L.T($"已保存 {targetPath}", $"Saved {targetPath}");
+        if (_settings.AutoReloadPreviewOnSave && _previewWindow is not null && ReferenceEquals(doc, _activeDoc))
         {
             await EvaluateAndRenderAsync();
         }
+        return true;
     }
 
     private void OnSplitEditorToggled(object? sender, RoutedEventArgs e)
@@ -595,6 +915,7 @@ public sealed partial class MainWindow : Window
         {
             try { AppSettingsStore.Save(_settings); } catch { }
         }
+        L.SetLanguage(_settings.Language);
 
         if (Application.Current is not null)
         {
@@ -655,7 +976,23 @@ public sealed partial class MainWindow : Window
         if (ctrl && e.Key == Key.S)
         {
             e.Handled = true;
-            await SaveActiveDocumentAsync(forceSaveAs: shift);
+            await SaveDocumentAsync(_activeDoc, forceSaveAs: shift);
+            return;
+        }
+        if (ctrl && e.Key == Key.W)
+        {
+            e.Handled = true;
+            await CloseDocumentAsync(_activeDoc);
+            return;
+        }
+        if (ctrl && e.Key == Key.Tab && _documents.Count > 1)
+        {
+            e.Handled = true;
+            var curIdx = _documents.IndexOf(_activeDoc);
+            var nextIdx = shift
+                ? (curIdx - 1 + _documents.Count) % _documents.Count
+                : (curIdx + 1) % _documents.Count;
+            SwitchDocument(_documents[nextIdx]);
             return;
         }
         if (ctrl && e.Key == Key.O)
@@ -784,7 +1121,7 @@ public sealed partial class MainWindow : Window
         flyout.Items.Clear();
         var lib = UserLibraryStore.Load();
 
-        var builtInMenu = new MenuItem { Header = "Built-in Filter Snippets" };
+        var builtInMenu = new MenuItem { Header = L.T("内置滤镜片段", "Built-in Filter Snippets") };
         foreach (var snippet in UserLibraryStore.BuiltInSnippets)
         {
             var captured = snippet;
@@ -808,7 +1145,7 @@ public sealed partial class MainWindow : Window
 
         if (lib.ScriptTemplates.Count > 0)
         {
-            var tplMenu = new MenuItem { Header = "Script Templates" };
+            var tplMenu = new MenuItem { Header = L.T("脚本模板", "Script Templates") };
             foreach (var tpl in lib.ScriptTemplates)
             {
                 var captured = tpl;
@@ -821,7 +1158,7 @@ public sealed partial class MainWindow : Window
         }
 
         flyout.Items.Add(new Separator());
-        var manageItem = new MenuItem { Header = "Manage Snippet & Template Library..." };
+        var manageItem = new MenuItem { Header = L.T("管理片段与模板库...", "Manage Snippet & Template Library...") };
         manageItem.Click += async (_, _) => await OpenUserLibraryDialogAsync();
         flyout.Items.Add(manageItem);
     }
@@ -851,14 +1188,14 @@ public sealed partial class MainWindow : Window
     {
         var text = _activeDoc.Content;
         ToggleSmartSamplingMenuItem.Header = SmartScriptEditor.IsSmartSamplingEnabled(text)
-            ? "✓ Smart Sampling (Active)"
-            : "Smart Sampling (SelectRangeEvery)";
+            ? L.T("✓ 智能抽帧采样 (已开启)", "✓ Smart Sampling (Active)")
+            : L.T("智能抽帧采样 (SelectRangeEvery)", "Smart Sampling (SelectRangeEvery)");
         ToggleAbCompareMenuItem.Header = SmartScriptEditor.IsBeforeAfterCompareEnabled(text)
-            ? "✓ Before / After Compare (Active)"
-            : "Before / After Compare (Cursor)";
+            ? L.T("✓ 滤镜前后对比 (已开启)", "✓ Before / After Compare (Active)")
+            : L.T("滤镜前后对比 (光标所在行)", "Before / After Compare (Cursor)");
         ToggleFrameInfoMenuItem.Header = SmartScriptEditor.IsFrameInfoEnabled(text)
-            ? "✓ FrameInfo Overlay (Active)"
-            : "FrameInfo Overlay (Managed)";
+            ? L.T("✓ FrameInfo 信息叠加 (已开启)", "✓ FrameInfo Overlay (Active)")
+            : L.T("FrameInfo 信息叠加 (受管开关)", "FrameInfo Overlay (Managed)");
     }
 
     private async void OnToggleSmartSamplingClicked(object? sender, RoutedEventArgs e)
@@ -1088,6 +1425,7 @@ public sealed partial class MainWindow : Window
             }
 
             var preview = EnsurePreviewWindowOpen();
+            _previewBoundDoc = _activeDoc;
             preview.UpdateOutputs(
                 eval.Outputs,
                 _activeDoc.ActiveOutputIndex,

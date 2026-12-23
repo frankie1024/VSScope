@@ -80,13 +80,14 @@ public sealed partial class PreviewWindow : Window
     private IReadOnlyList<FramePropertyEntry> _lastPropsB = [];
     private IReadOnlyList<FramePropertyEntry> _lastPropsA = [];
     private uint? _renamingChapterFrame;
+    private CancellationTokenSource? _opCts;
 
     public event Action? ReloadRequested;
     public event Action? FocusEditorRequested;
     public event Action? SettingsRequested;
     public event Action<string>? SnippetInsertRequested;
     public event Action<uint>? InsertFrameNumberRequested;
-    public event Action<int, CropRect>? SmartCropRequested;
+    public event Action<int, CropRect, bool, uint, uint>? SmartCropRequested;
     public event Action<int, DirtyEdgeReport>? SmartRepairRequested;
     public event Action<int, IReadOnlyList<SceneRange>>? SmartRangesRequested;
     public event Action<int, int, float, float>? SmartAlignmentRequested;
@@ -95,6 +96,7 @@ public sealed partial class PreviewWindow : Window
     public event Action<string, string>? ErrorReported;
     public event Action<uint>? CurrentFrameChanged;
     public event Action<int>? ActiveOutputChanged;
+    public event Action<double, double, int, int>? GeometryChanged;
 
     public uint CurrentFrame => _currentFrame;
 
@@ -107,8 +109,12 @@ public sealed partial class PreviewWindow : Window
         _workerSupportsZeroCopy = workerSupportsZeroCopy;
 
         InitializeComponent();
+        RestorePreviewGeometry(initialSettings);
         _suppressUiEvents = false;
         ApplySettings(initialSettings);
+        ApplyLocalization();
+        StatusText.Text = L.T("就绪", "Ready");
+        L.LanguageChanged += OnLanguageChanged;
 
         _renderScheduler = new LatestWinsScheduler<FrameRenderRequest>(
             ExecuteRenderRequestAsync,
@@ -126,13 +132,19 @@ public sealed partial class PreviewWindow : Window
         {
             UpdateWipeHandlePosition(rect);
             UpdateCropOverlayVisual(rect);
+            UpdateZoomButtonText();
+        };
+        CropOverlay.CropDragged += crop =>
+        {
+            SetCropBoxes(crop);
+            UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
         };
 
         _playbackTimer.Tick += OnPlaybackTick;
         _blinkTimer.Tick += (_, _) =>
         {
             _blinkShowB = !_blinkShowB;
-            BlinkToggleSlotButton.Content = _blinkShowB ? "Show: B" : "Show: A";
+            BlinkToggleSlotButton.Content = _blinkShowB ? L.T("显示: B", "Show: B") : L.T("显示: A", "Show: A");
             ScheduleActiveFrameRender();
         };
 
@@ -149,6 +161,17 @@ public sealed partial class PreviewWindow : Window
         Closed += (_, _) =>
         {
             _isClosing = true;
+            L.LanguageChanged -= OnLanguageChanged;
+            if (!_isFullscreen && WindowState == WindowState.Normal)
+            {
+                GeometryChanged?.Invoke(Width, Height, Position.X, Position.Y);
+            }
+            if (_opCts is { } cts)
+            {
+                try { cts.Cancel(); } catch { }
+                cts.Dispose();
+                _opCts = null;
+            }
             _playbackTimer.Stop();
             _blinkTimer.Stop();
             _renderScheduler.Dispose();
@@ -157,6 +180,188 @@ public sealed partial class PreviewWindow : Window
             LoupeView.Dispose();
             PreviewHost.Dispose();
         };
+    }
+
+    private void RestorePreviewGeometry(AppSettings s)
+    {
+        if (s.PreviewWidth is >= 920 and <= 3840) Width = s.PreviewWidth.Value;
+        if (s.PreviewHeight is >= 580 and <= 2160) Height = s.PreviewHeight.Value;
+        if (s.PreviewX is { } px && s.PreviewY is { } py && px > -1920 && px < 7680 && py > -1080 && py < 4320)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Position = new PixelPoint(px, py);
+        }
+    }
+
+    private CancellationTokenSource BeginOperation()
+    {
+        if (_opCts is { } prev)
+        {
+            try { prev.Cancel(); } catch { }
+        }
+        var cts = new CancellationTokenSource();
+        _opCts = cts;
+        CancelOpButton.IsVisible = true;
+        return cts;
+    }
+
+    private void EndOperation(CancellationTokenSource cts)
+    {
+        if (ReferenceEquals(_opCts, cts))
+        {
+            _opCts = null;
+            CancelOpButton.IsVisible = false;
+        }
+        cts.Dispose();
+    }
+
+    private void OnCancelOpClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_opCts is { } cts)
+        {
+            try { cts.Cancel(); } catch { }
+            StatusText.Text = L.T("正在取消操作...", "Cancelling operation...");
+        }
+    }
+
+    private void OnLanguageChanged() => Dispatcher.UIThread.Post(() =>
+    {
+        if (!_isClosing) ApplyLocalization();
+    });
+
+    private void ApplyLocalization()
+    {
+        ViewportPlaceholder.Text = L.T("按 F5 运行脚本，或直接拖入视频 / .vpy 文件", "Press F5 to evaluate script or drop a video / .vpy file");
+        AlphaOffBtn.Content = L.T("关闭", "Off");
+        AlphaCheckerBtn.Content = L.T("棋盘格", "Checker");
+        AlphaTintBtn.Content = L.T("蒙版着色", "Mask Tint");
+        AlphaPlaneBtn.Content = L.T("Alpha 平面", "Alpha Plane");
+        ResetWysiwygBannerBtn.Content = L.T("恢复严格 WYSIWYG", "Reset WYSIWYG");
+        FsFitBtn.Content = L.T("适应", "Fit");
+        FsExitBtn.Content = L.T("退出 (F11 / Esc)", "Exit (F11 / Esc)");
+
+        TabPropsButton.Content = L.T("帧属性", "Props");
+        TabBasketButton.Content = L.T("对比篮", "Basket");
+        TabScenesButton.Content = L.T("区间", "Scenes");
+        PropsSearchBox.Watermark = L.T("过滤属性...", "Filter props...");
+        PropsOnlyDiffsToggle.Content = L.T("仅差异", "Diffs");
+        ToolTip.SetTip(PropsOnlyDiffsToggle, L.T("仅显示 Slot A 与 Slot B 存在差异的帧属性", "Show only property differences between Slot A and Slot B"));
+        PropsCopyBtn.Content = L.T("复制", "Copy");
+        ToolTip.SetTip(PropsCopyBtn, L.T("复制当前可见的帧属性", "Copy visible frame properties"));
+
+        BasketAddBtn.Content = L.T("+ 收藏帧 (B)", "+ Bookmark (B)");
+        SmartSampleButton.Content = L.T("智能抽帧...", "Sample...");
+        ToolTip.SetTip(SmartSampleButton, L.T("按常规/暗场/亮场自动抽帧到对比篮", "Smart sample Normal/Dark/Light frames into Basket"));
+        BasketClearBtn.Content = L.T("清空", "Clear");
+        ScanWorstButton.Content = L.T("扫描最差帧 (A vs B)", "Scan Worst (A vs B)");
+        ToolTip.SetTip(ScanWorstButton, L.T("在 Slot A 和 Slot B 之间采样定位 PSNR 最低的帧", "Sample frames between Slot A and Slot B to locate lowest-PSNR frames"));
+        ExportBasketButton.Content = L.T("导出 / slow.pics...", "Export / slow.pics...");
+        QuickPngsBtn.Content = "PNGs";
+        ToolTip.SetTip(QuickPngsBtn, L.T("按当前命名规则快速批量导出 PNG", "Quick export PNG pack using current naming rule"));
+        CopySlowPicsUrlButton.Content = L.T("复制链接", "Copy URL");
+        OpenSlowPicsUrlButton.Content = L.T("打开 slow.pics", "Open slow.pics");
+
+        SceneMarkInBtn.Content = L.T("起点 In", "Mark In");
+        SceneMarkOutBtn.Content = L.T("终点 Out", "Mark Out");
+        SceneClearBtn.Content = L.T("清空", "Clear");
+        InsertRangesBtn.Content = L.T("写入脚本", "Insert ranges");
+        CopyRangesBtn.Content = L.T("复制区间", "Copy ranges");
+        CopyZonesBtn.Content = L.T("复制 Zones", "Copy Zones");
+        CopyAv1anZonesBtn.Content = "Av1an Zones";
+
+        CropRelItem.Content = L.T("相对 (Rel)", "Relative");
+        CropAbsItem.Content = L.T("绝对 (Abs)", "Absolute");
+        CropAutoDetectButton.Content = L.T("检测黑边", "Auto Detect");
+        CropScanEdgesButton.Content = L.T("扫描脏边", "Scan Edges");
+        CropApplyRepairButton.Content = L.T("应用修复", "Apply Repair");
+        CropAlignBtn.Content = L.T("对齐模数", "Align Mod");
+        CropResetBtn.Content = L.T("重置", "Reset");
+        UpdateCropInsertButtonLabel();
+
+        CompareSlotAHdrInheritItem.Content = L.T("A: 跟随视图", "A: Same HDR");
+        CompareSlotAHdrRawItem.Content = L.T("A: 直通", "A: Raw");
+        SwapCompareBtn.Content = L.T("交换 A↔B", "Swap A↔B");
+        CompareAlignButton.Content = L.T("自动对齐", "Align");
+        ToolTip.SetTip(CompareAlignButton, L.T("自动检测时间偏移 ΔB 与亚像素位移", "Auto-detect temporal ΔB and subpixel spatial shift"));
+        CompareApplyShiftButton.Content = L.T("写入脚本", "Apply to Script");
+        ToolTip.SetTip(CompareApplyShiftButton, L.T("将时间偏移 ΔB 与亚像素位移写入 Slot B 脚本", "Write detected temporal ΔB and subpixel shift into Slot B in editor"));
+        WipeCenterBtn.Content = L.T("居中", "Center");
+        DiffAbsItem.Content = L.T("绝对差值", "Absolute");
+        DiffSignedItem.Content = L.T("有符号差", "Signed");
+        DiffHeatItem.Content = L.T("热力图", "Heatmap");
+        BlinkToggleSlotButton.Content = _blinkShowB ? L.T("显示: B", "Show: B") : L.T("显示: A", "Show: A");
+        BlinkAutoToggle.Content = L.T("自动闪烁", "Auto Blink");
+
+        LblOut.Text = L.T("输出", "Out");
+        LblFrame.Text = L.T("帧", "Frame");
+        LblZoom.Text = L.T("缩放", "Zoom");
+        LblStep.Text = L.T("步进", "Step");
+        ZoomFitMenuItem.Header = L.T("适应窗口 (Ctrl+0)", "Fit (Ctrl+0)");
+        Zoom100MenuItem.Header = L.T("100% 物理 1:1 (Ctrl+1)", "100% 1:1 (Ctrl+1)");
+        CancelOpButton.Content = L.T("取消", "Cancel");
+
+        ToolTip.SetTip(FocusEditorBtn, L.T("回到脚本编辑器 (F6)", "Focus script editor (F6)"));
+        ToolTip.SetTip(ReloadScriptBtn, L.T("热重载脚本 (F5)", "Hot-reload script from editor (F5)"));
+        ToolTip.SetTip(SaveExportSplitBtn, L.T("保存参考 PNG (S) / 导出菜单", "Save reference PNG (S) / Export menu"));
+        MenuSavePngItem.Header = L.T("保存参考 PNG (zimg)", "Save Reference PNG (zimg)");
+        MenuCopyImgItem.Header = L.T("复制当前帧图像 (PNG)", "Copy Frame Image (PNG)");
+        MenuInsertFrameItem.Header = L.T("插入当前帧号到编辑器", "Insert Frame # into Editor");
+        MenuBookmarkItem.Header = L.T("收藏当前帧到对比篮", "Bookmark Frame to Basket");
+        MenuPinSnapshotItem.Header = L.T("钉选当前显存快照到 Slot A", "Pin Snapshot to Slot A");
+
+        ToolTip.SetTip(LoupeToggleButton, L.T("像素放大镜", "Pixel magnifier loupe"));
+        ToolTip.SetTip(PipetteToggleButton, L.T("原生字节精确吸管", "Native bit-exact pixel pipette"));
+        ToolTip.SetTip(CropToggleButton, L.T("交互拖边裁切 & 自动检测", "Interactive crop & Auto Detect"));
+        ToolTip.SetTip(PinSnapshotButton, L.T("钉选当前显存快照到 Slot A", "Pin current VRAM snapshot to Slot A"));
+        ToolTip.SetTip(PropsToggleButton, L.T("切换右侧检查器 (帧属性 / 对比篮 / 区间)", "Toggle Inspector (Props / Basket / Scenes)"));
+        ToolTip.SetTip(FullscreenBtn, L.T("全屏监看 (F11)", "Fullscreen Monitor (F11)"));
+        ToolTip.SetTip(SettingsBtn, L.T("设置 (Ctrl+,)", "Settings (Ctrl+,)"));
+
+        ChapterComboBox.PlaceholderText = L.T("章节", "Chapters");
+        ToolTip.SetTip(ChapterComboBox, L.T("跳转章节 ([ / ])", "Jump to chapter ([ / ])"));
+        ToolTip.SetTip(AddChapterBtn, L.T("在当前帧添加章节", "Add chapter at current frame"));
+        ToolTip.SetTip(ChapterMoreBtn, L.T("章节操作", "Chapter actions"));
+        MenuPrevChapterItem.Header = L.T("上一章节 ([)", "Previous Chapter ([)");
+        MenuNextChapterItem.Header = L.T("下一章节 (])", "Next Chapter (])");
+        MenuImportChaptersItem.Header = L.T("导入 OGM 章节...", "Import OGM Chapters...");
+        MenuExportChaptersItem.Header = L.T("导出 OGM 章节...", "Export OGM Chapters...");
+        MenuRenameChapterItem.Header = L.T("重命名当前章节...", "Rename Current Chapter...");
+        MenuRemoveChapterItem.Header = L.T("删除当前章节", "Remove Current Chapter");
+
+        MenuCompareSingle.Header = L.T("单视图", "Single");
+        MenuCompareWipe.Header = L.T("卷帘分割", "Wipe (Split)");
+        MenuCompareSbs.Header = L.T("并排对比", "Side-by-Side");
+        MenuCompareDiff.Header = L.T("差异 / 热力图", "Difference / Heatmap");
+        MenuCompareBlink.Header = L.T("闪烁对比", "Blink");
+        SetCompareMode(_compareMode);
+
+        ViewMenuDropDown.Content = L.T("视图", "View");
+        ToolTip.SetTip(ViewMenuDropDown, L.T("HDR 色调映射、平面、诊断滤镜、色度核、SAR 与分场", "HDR Tone Map, Plane, Diagnostic Filter, Chroma, SAR, Fields"));
+        LblViewHeader.Text = L.T("视图与诊断", "View & Diagnostics");
+        LblHdrMode.Text = L.T("HDR 模式", "HDR Mode");
+        HdrRawItem.Content = L.T("直通 (WYSIWYG)", "Raw (WYSIWYG)");
+        HdrNitMapItem.Content = L.T("亮度热力图", "Nit Map");
+        LblTargetPeak.Text = L.T("目标峰值", "Target Peak");
+        LblPlane.Text = L.T("平面视图", "Plane");
+        PlaneColorItem.Content = L.T("彩色", "Color");
+        Plane0Item.Content = L.T("平面 0 (Y/R)", "Plane 0");
+        Plane1Item.Content = L.T("平面 1 (U/G)", "Plane 1");
+        Plane2Item.Content = L.T("平面 2 (V/B)", "Plane 2");
+        PlaneAlphaItem.Content = L.T("Alpha 通道", "Alpha");
+        LblFilter.Text = L.T("诊断滤镜", "Filter");
+        FilterOffItem.Content = L.T("关闭 (WYSIWYG)", "Off (WYSIWYG)");
+        FilterLegalItem.Content = L.T("合法范围告警", "Legal Range Alert");
+        LblChroma.Text = L.T("色度核", "Chroma");
+        SarToggleButton.Content = L.T("应用 SAR 显示宽高比", "Apply SAR display aspect ratio");
+        FieldsToggleButton.Content = L.T("GPU 隔行分场显示", "Separate interlaced fields (GPU)");
+        ResetWysiwygFlyoutBtn.Content = L.T("恢复严格 WYSIWYG", "Reset Strict WYSIWYG");
+
+        LblRenameChapter.Text = L.T("重命名章节", "Rename Chapter");
+        SaveRenameChapterBtn.Content = L.T("保存", "Save");
+        CancelRenameChapterBtn.Content = L.T("取消", "Cancel");
+
+        UpdateZoomButtonText();
+        UpdateCompareUiVisibility();
     }
 
     public void ApplySettings(AppSettings settings)
@@ -327,6 +532,18 @@ public sealed partial class PreviewWindow : Window
         {
             e.Handled = true;
             await CopyCurrentFrameImageToClipboardAsync();
+            return;
+        }
+        if (ctrl && e.Key is Key.D0 or Key.NumPad0 && e.Source is not TextBox)
+        {
+            e.Handled = true;
+            PreviewHost.SetZoom(fit: true, factor: 1.0);
+            return;
+        }
+        if (ctrl && e.Key is Key.D1 or Key.NumPad1 && e.Source is not TextBox)
+        {
+            e.Handled = true;
+            PreviewHost.SetZoom(fit: false, factor: 1.0);
             return;
         }
 
@@ -807,10 +1024,9 @@ public sealed partial class PreviewWindow : Window
         SeekToFrame(next);
     }
 
-    private void OnZoomModeChanged(object? sender, SelectionChangedEventArgs e)
+    private void OnZoomPresetClicked(object? sender, RoutedEventArgs e)
     {
-        if (_suppressUiEvents) return;
-        var tag = (ZoomModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (sender is not MenuItem { Tag: string tag }) return;
         if (tag == "fit")
         {
             PreviewHost.SetZoom(fit: true, factor: 1.0);
@@ -821,22 +1037,15 @@ public sealed partial class PreviewWindow : Window
         }
     }
 
-    private void OnViewportZoomChanged(bool fit, double factor)
+    private void OnViewportZoomChanged(bool fit, double factor) => UpdateZoomButtonText();
+
+    private void UpdateZoomButtonText()
     {
-        _suppressUiEvents = true;
-        try
-        {
-            if (fit) ZoomModeComboBox.SelectedIndex = 0;
-            else if (Math.Abs(factor - 1.0) < 0.001) ZoomModeComboBox.SelectedIndex = 1;
-            else if (Math.Abs(factor - 2.0) < 0.001) ZoomModeComboBox.SelectedIndex = 2;
-            else if (Math.Abs(factor - 4.0) < 0.001) ZoomModeComboBox.SelectedIndex = 3;
-            else if (Math.Abs(factor - 0.5) < 0.001) ZoomModeComboBox.SelectedIndex = 4;
-            else ZoomModeComboBox.SelectedIndex = -1;
-        }
-        finally
-        {
-            _suppressUiEvents = false;
-        }
+        var pct = (int)Math.Round(PreviewHost.EffectiveZoomFactor * 100.0);
+        if (pct <= 0) pct = 100;
+        ZoomDropDownButton.Content = PreviewHost.FitToViewport
+            ? $"{L.T("适应", "Fit")} ({pct}%)"
+            : $"{pct}%";
     }
 
     private void OnSarToggled(object? sender, RoutedEventArgs e)
@@ -877,6 +1086,20 @@ public sealed partial class PreviewWindow : Window
         UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
     }
 
+    private void OnCropModeChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        UpdateCropInsertButtonLabel();
+    }
+
+    private void UpdateCropInsertButtonLabel()
+    {
+        var isAbs = CropModeComboBox.SelectedIndex == 1;
+        CropInsertBtn.Content = isAbs
+            ? L.T("应用 CropAbs", "Insert CropAbs")
+            : L.T("应用 CropRel", "Insert CropRel");
+    }
+
     private void UpdateCropOverlayVisual(Rect displayRect)
     {
         if (_activeOutput is null) return;
@@ -887,21 +1110,28 @@ public sealed partial class PreviewWindow : Window
                 ? $"{check.ResultWidth}×{check.ResultHeight} (mod{check.ModX}/mod{check.ModY} OK)"
                 : $"{check.ResultWidth}×{check.ResultHeight} · ⚠ {check.Warning}")
             : $"⚠ {check.Warning}";
-        CropOverlay.UpdateState(displayRect, _activeOutput.Width, _activeOutput.Height, crop);
+        CropOverlay.UpdateState(displayRect, _activeOutput.Width, _activeOutput.Height, crop, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
     }
 
     private async void OnCropAutoDetectClicked(object? sender, RoutedEventArgs e)
     {
         if (_activeOutput is null || !_worker.IsRunning) return;
         CropAutoDetectButton.IsEnabled = false;
+        var cts = BeginOperation();
         try
         {
-            StatusText.Text = "Detecting black borders...";
-            var detected = await _worker.AutoCropAsync(_activeOutput.Index, sampleCount: 12);
+            StatusText.Text = L.T("正在检测黑边...", "Detecting black borders...");
+            var detected = await _worker.AutoCropAsync(_activeOutput.Index, sampleCount: 12, cts.Token);
             if (_isClosing) return;
             SetCropBoxes(detected.Crop);
             UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
-            StatusText.Text = $"Auto-crop ({detected.SampledFrames} frames in {detected.ElapsedMs:F1} ms): L={detected.Crop.Left} R={detected.Crop.Right} T={detected.Crop.Top} B={detected.Crop.Bottom}";
+            StatusText.Text = L.T(
+                $"黑边检测完成 ({detected.SampledFrames} 帧, {detected.ElapsedMs:F1} ms): L={detected.Crop.Left} R={detected.Crop.Right} T={detected.Crop.Top} B={detected.Crop.Bottom}",
+                $"Auto-crop ({detected.SampledFrames} frames in {detected.ElapsedMs:F1} ms): L={detected.Crop.Left} R={detected.Crop.Right} T={detected.Crop.Top} B={detected.Crop.Bottom}");
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText.Text = L.T("已取消黑边检测。", "Auto-crop cancelled.");
         }
         catch (Exception ex)
         {
@@ -909,6 +1139,7 @@ public sealed partial class PreviewWindow : Window
         }
         finally
         {
+            EndOperation(cts);
             CropAutoDetectButton.IsEnabled = true;
         }
     }
@@ -917,10 +1148,11 @@ public sealed partial class PreviewWindow : Window
     {
         if (_activeOutput is null || !_worker.IsRunning) return;
         CropScanEdgesButton.IsEnabled = false;
+        var cts = BeginOperation();
         try
         {
-            StatusText.Text = "Scanning black bars and dirty border lines...";
-            var res = await _worker.ScanDirtyEdgesAsync(_activeOutput.Index, sampleCount: 12, maxEdgeLines: 4);
+            StatusText.Text = L.T("正在扫描黑边与 Y/U/V 脏边...", "Scanning black bars and Y/U/V dirty border lines...");
+            var res = await _worker.ScanDirtyEdgesAsync(_activeOutput.Index, sampleCount: 12, maxEdgeLines: 4, cts.Token);
             if (_isClosing) return;
             _lastDirtyEdgeReport = res.Report;
             if (!res.Report.Crop.IsEmpty)
@@ -929,7 +1161,13 @@ public sealed partial class PreviewWindow : Window
                 UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
             }
             CropApplyRepairButton.IsVisible = RepairScriptBuilder.HasRepairableFindings(res.Report);
-            StatusText.Text = $"Edge scan ({res.Report.SampledFrames} frames in {res.ElapsedMs:F1} ms): {res.Report.Summary}";
+            StatusText.Text = L.T(
+                $"脏边扫描 ({res.Report.SampledFrames} 帧, {res.ElapsedMs:F1} ms): {res.Report.Summary}",
+                $"Edge scan ({res.Report.SampledFrames} frames in {res.ElapsedMs:F1} ms): {res.Report.Summary}");
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText.Text = L.T("已取消脏边扫描。", "Dirty-edge scan cancelled.");
         }
         catch (Exception ex)
         {
@@ -937,6 +1175,7 @@ public sealed partial class PreviewWindow : Window
         }
         finally
         {
+            EndOperation(cts);
             CropScanEdgesButton.IsEnabled = true;
         }
     }
@@ -987,18 +1226,21 @@ public sealed partial class PreviewWindow : Window
         var check = CropHelper.Validate(crop, _activeOutput.Width, _activeOutput.Height, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
         if (!check.IsValid || crop.IsEmpty)
         {
-            StatusText.Text = crop.IsEmpty ? "Crop is 0 on all sides." : (check.Warning ?? "Invalid crop.");
+            StatusText.Text = crop.IsEmpty ? L.T("四边裁切量均为 0。", "Crop is 0 on all sides.") : (check.Warning ?? L.T("裁切参数无效。", "Invalid crop."));
             return;
         }
+        var isAbsolute = CropModeComboBox.SelectedIndex == 1;
         if (SmartCropRequested is not null)
         {
-            SmartCropRequested.Invoke(_activeOutput.Index, crop);
+            SmartCropRequested.Invoke(_activeOutput.Index, crop, isAbsolute, _activeOutput.Width, _activeOutput.Height);
         }
         else
         {
             SnippetInsertRequested?.Invoke(CropHelper.BuildStdCropSnippet("clip", crop));
         }
-        StatusText.Text = "Applied std.CropRel to script.";
+        StatusText.Text = isAbsolute
+            ? L.T("已将 std.CropAbs 写入脚本。", "Applied std.CropAbs to script.")
+            : L.T("已将 std.CropRel 写入脚本。", "Applied std.CropRel to script.");
     }
 
     private void OnInspectorTabClicked(object? sender, RoutedEventArgs e)
@@ -1051,9 +1293,10 @@ public sealed partial class PreviewWindow : Window
         if (dlg.Result is not { } opts) return;
 
         SmartSampleButton.IsEnabled = false;
+        var cts = BeginOperation();
         try
         {
-            BasketStatusText.Text = "Sampling frames...";
+            BasketStatusText.Text = L.T("正在智能抽帧...", "Sampling frames...");
             var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
             var outBIdx = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : -1;
             var targets = _outputs.Select(o => new SampleTarget(o.Index, o.Index == outBIdx ? offsetB : 0)).ToArray();
@@ -1068,7 +1311,8 @@ public sealed partial class PreviewWindow : Window
                 opts.LightCount,
                 opts.PictureTypes,
                 opts.RequireSamePictType,
-                opts.SkipCombed);
+                opts.SkipCombed,
+                cts.Token);
             if (_isClosing) return;
 
             var added = 0;
@@ -1079,7 +1323,14 @@ public sealed partial class PreviewWindow : Window
                 if (_basket.Add(f.FrameNumber, tc, tag)) added++;
             }
             RebuildBasketList();
-            BasketStatusText.Text = $"Sampled {added} frame(s) (probed {res.ProbedCount} in {res.ElapsedMs:F1} ms).";
+            BasketStatusText.Text = L.T(
+                $"已抽取 {added} 帧 (探测 {res.ProbedCount} 帧, {res.ElapsedMs:F1} ms)。",
+                $"Sampled {added} frame(s) (probed {res.ProbedCount} in {res.ElapsedMs:F1} ms).");
+            StatusText.Text = BasketStatusText.Text;
+        }
+        catch (OperationCanceledException)
+        {
+            BasketStatusText.Text = L.T("已取消智能抽帧。", "Smart sampling cancelled.");
             StatusText.Text = BasketStatusText.Text;
         }
         catch (Exception ex)
@@ -1088,6 +1339,7 @@ public sealed partial class PreviewWindow : Window
         }
         finally
         {
+            EndOperation(cts);
             SmartSampleButton.IsEnabled = true;
         }
     }
@@ -1168,10 +1420,11 @@ public sealed partial class PreviewWindow : Window
         var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
 
         ScanWorstButton.IsEnabled = false;
+        var cts = BeginOperation();
         try
         {
-            BasketStatusText.Text = $"Scanning [{outAIdx}] vs [{outBIdx}]...";
-            var res = await _worker.ScanWorstFramesAsync(outAIdx, outBIdx, offsetB, sampleCount: 60, topK: 10);
+            BasketStatusText.Text = L.T($"正在扫描 [{outAIdx}] vs [{outBIdx}]...", $"Scanning [{outAIdx}] vs [{outBIdx}]...");
+            var res = await _worker.ScanWorstFramesAsync(outAIdx, outBIdx, offsetB, sampleCount: 60, topK: 10, cts.Token);
             if (_isClosing) return;
 
             WorstFramesListPanel.Children.Clear();
@@ -1190,7 +1443,7 @@ public sealed partial class PreviewWindow : Window
                 var frameNum = entry.FrameA;
                 jumpBtn.Click += (_, _) => SeekToFrame(frameNum);
                 var addBtn = new Button { Content = "+", Padding = new Thickness(6, 2) };
-                ToolTip.SetTip(addBtn, "Add frame to Basket");
+                ToolTip.SetTip(addBtn, L.T("加入对比篮", "Add frame to Basket"));
                 addBtn.Click += (_, _) =>
                 {
                     var fpsNum = _activeOutput?.FpsNum ?? 24000;
@@ -1206,7 +1459,14 @@ public sealed partial class PreviewWindow : Window
                 WorstFramesListPanel.Children.Add(row);
             }
             WorstFramesScroll.IsVisible = res.Worst.Count > 0;
-            BasketStatusText.Text = $"Scanned {res.SampledFrames} frames in {res.ElapsedMs:F1} ms · Avg {res.AvgPsnrDb:F2} dB";
+            BasketStatusText.Text = L.T(
+                $"扫描 {res.SampledFrames} 帧 ({res.ElapsedMs:F1} ms) · 平均 {res.AvgPsnrDb:F2} dB",
+                $"Scanned {res.SampledFrames} frames in {res.ElapsedMs:F1} ms · Avg {res.AvgPsnrDb:F2} dB");
+            StatusText.Text = BasketStatusText.Text;
+        }
+        catch (OperationCanceledException)
+        {
+            BasketStatusText.Text = L.T("已取消最差帧扫描。", "Worst-frame scan cancelled.");
             StatusText.Text = BasketStatusText.Text;
         }
         catch (Exception ex)
@@ -1215,6 +1475,7 @@ public sealed partial class PreviewWindow : Window
         }
         finally
         {
+            EndOperation(cts);
             ScanWorstButton.IsEnabled = true;
         }
     }
@@ -1330,15 +1591,25 @@ public sealed partial class PreviewWindow : Window
         var dir = folders.FirstOrDefault()?.TryGetLocalPath();
         if (string.IsNullOrWhiteSpace(dir)) return;
 
+        var cts = BeginOperation();
         try
         {
-            var exported = await RenderBasketPngsToDirectoryAsync(dir, naming);
-            BasketStatusText.Text = $"Exported {exported.TotalCount} PNG(s) to {dir}";
+            var exported = await RenderBasketPngsToDirectoryAsync(dir, naming, ct: cts.Token);
+            BasketStatusText.Text = L.T($"已导出 {exported.TotalCount} 张 PNG 到 {dir}", $"Exported {exported.TotalCount} PNG(s) to {dir}");
+            StatusText.Text = BasketStatusText.Text;
+        }
+        catch (OperationCanceledException)
+        {
+            BasketStatusText.Text = L.T("已取消批量导出。", "Basket export cancelled.");
             StatusText.Text = BasketStatusText.Text;
         }
         catch (Exception ex)
         {
             ReportError("Basket export failed", ex.Message);
+        }
+        finally
+        {
+            EndOperation(cts);
         }
     }
 
@@ -1363,12 +1634,18 @@ public sealed partial class PreviewWindow : Window
 
             var tmpDir = Path.Combine(Path.GetTempPath(), $"vsscope_html_{Guid.NewGuid():N}");
             Directory.CreateDirectory(tmpDir);
+            var cts = BeginOperation();
             try
             {
-                BasketStatusText.Text = "Rendering PNGs & embedding offline HTML...";
-                var rendered = await RenderBasketPngsToDirectoryAsync(tmpDir, naming);
-                await OfflineHtmlExporter.WriteAsync(htmlPath, defaultTitle, rendered.HtmlGroups, embedImages: true);
-                BasketStatusText.Text = $"Exported embedded HTML ({rendered.TotalCount} images) -> {htmlPath}";
+                BasketStatusText.Text = L.T("正在渲染 PNG 并生成内嵌离线 HTML...", "Rendering PNGs & embedding offline HTML...");
+                var rendered = await RenderBasketPngsToDirectoryAsync(tmpDir, naming, ct: cts.Token);
+                await OfflineHtmlExporter.WriteAsync(htmlPath, defaultTitle, rendered.HtmlGroups, embedImages: true, cts.Token);
+                BasketStatusText.Text = L.T($"已导出内嵌 HTML ({rendered.TotalCount} 张图) -> {htmlPath}", $"Exported embedded HTML ({rendered.TotalCount} images) -> {htmlPath}");
+                StatusText.Text = BasketStatusText.Text;
+            }
+            catch (OperationCanceledException)
+            {
+                BasketStatusText.Text = L.T("已取消离线 HTML 导出。", "Offline HTML export cancelled.");
                 StatusText.Text = BasketStatusText.Text;
             }
             catch (Exception ex)
@@ -1377,6 +1654,7 @@ public sealed partial class PreviewWindow : Window
             }
             finally
             {
+                EndOperation(cts);
                 try { Directory.Delete(tmpDir, recursive: true); } catch { }
             }
         }
@@ -1390,20 +1668,30 @@ public sealed partial class PreviewWindow : Window
             var dir = folders.FirstOrDefault()?.TryGetLocalPath();
             if (string.IsNullOrWhiteSpace(dir)) return;
 
+            var cts = BeginOperation();
             try
             {
-                BasketStatusText.Text = "Rendering linked images/ & index.html...";
+                BasketStatusText.Text = L.T("正在渲染外链 images/ 与 index.html...", "Rendering linked images/ & index.html...");
                 var imgDir = Path.Combine(dir, "images");
                 Directory.CreateDirectory(imgDir);
-                var rendered = await RenderBasketPngsToDirectoryAsync(imgDir, naming, relativePrefix: "images/");
+                var rendered = await RenderBasketPngsToDirectoryAsync(imgDir, naming, relativePrefix: "images/", ct: cts.Token);
                 var htmlPath = Path.Combine(dir, "index.html");
-                await OfflineHtmlExporter.WriteAsync(htmlPath, defaultTitle, rendered.HtmlGroups, embedImages: false);
-                BasketStatusText.Text = $"Exported linked HTML ({rendered.TotalCount} images) -> {htmlPath}";
+                await OfflineHtmlExporter.WriteAsync(htmlPath, defaultTitle, rendered.HtmlGroups, embedImages: false, cts.Token);
+                BasketStatusText.Text = L.T($"已导出外链 HTML ({rendered.TotalCount} 张图) -> {htmlPath}", $"Exported linked HTML ({rendered.TotalCount} images) -> {htmlPath}");
+                StatusText.Text = BasketStatusText.Text;
+            }
+            catch (OperationCanceledException)
+            {
+                BasketStatusText.Text = L.T("已取消离线 HTML 导出。", "Offline HTML export cancelled.");
                 StatusText.Text = BasketStatusText.Text;
             }
             catch (Exception ex)
             {
                 ReportError("Offline HTML export failed", ex.Message);
+            }
+            finally
+            {
+                EndOperation(cts);
             }
         }
     }
@@ -1415,13 +1703,14 @@ public sealed partial class PreviewWindow : Window
         var tmpDir = Path.Combine(Path.GetTempPath(), $"vsscope_slowpics_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tmpDir);
         ExportBasketButton.IsEnabled = false;
+        var cts = BeginOperation();
         try
         {
-            BasketStatusText.Text = "Rendering deterministic zimg PNGs for slow.pics...";
-            var rendered = await RenderBasketPngsToDirectoryAsync(tmpDir, req.Naming);
+            BasketStatusText.Text = L.T("正在渲染确定性 zimg PNG 用于 slow.pics 上传...", "Rendering deterministic zimg PNGs for slow.pics...");
+            var rendered = await RenderBasketPngsToDirectoryAsync(tmpDir, req.Naming, ct: cts.Token);
             if (rendered.SlowPicsSources.Count == 0)
             {
-                BasketStatusText.Text = "No images rendered for upload.";
+                BasketStatusText.Text = L.T("没有可上传的图片。", "No images rendered for upload.");
                 return;
             }
 
@@ -1438,11 +1727,16 @@ public sealed partial class PreviewWindow : Window
                 req.SlowPicsUsername,
                 req.SlowPicsPassword);
 
-            var result = await uploader.UploadAsync(uploadReq, progress);
+            var result = await uploader.UploadAsync(uploadReq, progress, cts.Token);
             _lastSlowPicsUrl = result.CollectionUrl;
             SlowPicsResultPanel.IsVisible = true;
-            BasketStatusText.Text = $"Uploaded {result.UploadedCount} ({result.SkippedCount} reused): {result.CollectionUrl}";
-            StatusText.Text = $"slow.pics ready: {result.CollectionUrl}";
+            BasketStatusText.Text = L.T($"已上传 {result.UploadedCount} 张 ({result.SkippedCount} 复用): {result.CollectionUrl}", $"Uploaded {result.UploadedCount} ({result.SkippedCount} reused): {result.CollectionUrl}");
+            StatusText.Text = $"slow.pics: {result.CollectionUrl}";
+        }
+        catch (OperationCanceledException)
+        {
+            BasketStatusText.Text = L.T("已取消 slow.pics 上传。", "slow.pics upload cancelled.");
+            StatusText.Text = BasketStatusText.Text;
         }
         catch (Exception ex)
         {
@@ -1450,6 +1744,7 @@ public sealed partial class PreviewWindow : Window
         }
         finally
         {
+            EndOperation(cts);
             ExportBasketButton.IsEnabled = true;
             try { Directory.Delete(tmpDir, recursive: true); } catch { }
         }
@@ -1463,7 +1758,8 @@ public sealed partial class PreviewWindow : Window
     private async Task<BasketRenderPack> RenderBasketPngsToDirectoryAsync(
         string directory,
         ComparisonNamingOptions naming,
-        string? relativePrefix = null)
+        string? relativePrefix = null,
+        CancellationToken ct = default)
     {
         CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
         var roles = ComparisonNamingRule.ResolveRoles(_outputs);
@@ -1480,9 +1776,11 @@ public sealed partial class PreviewWindow : Window
 
         foreach (var item in _basket.Items)
         {
+            ct.ThrowIfCancellationRequested();
             var groupImages = new List<ComparisonHtmlImage>(_outputs.Count);
             for (var oi = 0; oi < _outputs.Count; oi++)
             {
+                ct.ThrowIfCancellationRequested();
                 var output = _outputs[oi];
                 if (output.NumFrames == 0) continue;
                 var delta = output.Index == outBIdx ? offsetB : 0;
@@ -1495,7 +1793,7 @@ public sealed partial class PreviewWindow : Window
 
                 var fileName = rule.BuildFileName(item.FrameNumber, output.Index, targetFrame, roles[oi], output.Name);
                 var fullPath = Path.Combine(directory, fileName);
-                await _worker.ExportPngAsync(output.Index, targetFrame, fullPath, outputCrop);
+                await _worker.ExportPngAsync(output.Index, targetFrame, fullPath, outputCrop, ct);
                 total++;
 
                 var href = relativePrefix is null ? fileName : relativePrefix + fileName;
@@ -1779,11 +2077,11 @@ public sealed partial class PreviewWindow : Window
         _compareMode = mode;
         CompareModeDropDown.Content = mode switch
         {
-            "wipe" => "Wipe",
-            "side_by_side" => "Side-by-Side",
-            "difference" => "Difference",
-            "blink" => "Blink",
-            _ => "Single"
+            "wipe" => L.T("卷帘", "Wipe"),
+            "side_by_side" => L.T("并排", "Side-by-Side"),
+            "difference" => L.T("差异", "Difference"),
+            "blink" => L.T("闪烁", "Blink"),
+            _ => L.T("单视图", "Single")
         };
     }
 
@@ -1842,10 +2140,11 @@ public sealed partial class PreviewWindow : Window
         }
 
         CompareAlignButton.IsEnabled = false;
+        var cts = BeginOperation();
         try
         {
-            StatusText.Text = "Estimating temporal offset and subpixel shift...";
-            var res = await _worker.AlignClipsAsync(outAIdx, outBIdx, _currentFrame, maxTemporalOffset: 12, maxSpatialShift: 8);
+            StatusText.Text = L.T("正在估算时间偏移与亚像素位移...", "Estimating temporal offset and subpixel shift...");
+            var res = await _worker.AlignClipsAsync(outAIdx, outBIdx, _currentFrame, maxTemporalOffset: 12, maxSpatialShift: 8, cts.Token);
             if (_isClosing) return;
 
             _suppressUiEvents = true;
@@ -1858,8 +2157,14 @@ public sealed partial class PreviewWindow : Window
             CompareResetShiftButton.IsVisible = hasShift;
             CompareResetShiftButton.Content = $"Shift ({_compareShiftX:+0.##;-0.##;0},{_compareShiftY:+0.##;-0.##;0}) ×";
             UpdateApplyShiftVisibility();
-            StatusText.Text = $"Aligned in {res.ElapsedMs:F1} ms · ΔB={res.FrameOffsetB}, shift=({_compareShiftX:F2}, {_compareShiftY:F2}) · MAE {res.MaeBefore:F2} → {res.MaeAfter:F2}";
+            StatusText.Text = L.T(
+                $"对齐完成 ({res.ElapsedMs:F1} ms) · ΔB={res.FrameOffsetB}, shift=({_compareShiftX:F2}, {_compareShiftY:F2}) · MAE {res.MaeBefore:F2} → {res.MaeAfter:F2}",
+                $"Aligned in {res.ElapsedMs:F1} ms · ΔB={res.FrameOffsetB}, shift=({_compareShiftX:F2}, {_compareShiftY:F2}) · MAE {res.MaeBefore:F2} → {res.MaeAfter:F2}");
             ScheduleActiveFrameRender();
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText.Text = L.T("已取消自动对齐。", "Clip alignment cancelled.");
         }
         catch (Exception ex)
         {
@@ -1867,6 +2172,7 @@ public sealed partial class PreviewWindow : Window
         }
         finally
         {
+            EndOperation(cts);
             CompareAlignButton.IsEnabled = true;
         }
     }
@@ -1939,7 +2245,7 @@ public sealed partial class PreviewWindow : Window
     private void OnBlinkManualFlipClicked(object? sender, RoutedEventArgs e)
     {
         _blinkShowB = !_blinkShowB;
-        BlinkToggleSlotButton.Content = _blinkShowB ? "Show: B" : "Show: A";
+        BlinkToggleSlotButton.Content = _blinkShowB ? L.T("显示: B", "Show: B") : L.T("显示: A", "Show: A");
         ScheduleActiveFrameRender();
     }
 
@@ -1952,6 +2258,10 @@ public sealed partial class PreviewWindow : Window
     private void UpdateCompareUiVisibility()
     {
         var comparing = _compareMode != "single";
+        OutputSelectorComboBox.IsEnabled = !comparing;
+        ToolTip.SetTip(OutputSelectorComboBox, comparing
+            ? L.T("对比模式已开启 — 请在对比栏切换 Slot A / Slot B", "Compare mode active — use Slot A / B in Compare Bar")
+            : L.T("输出槽位 (数字键 0-9)", "Output slot (0-9 keys)"));
         CompareBarBorder.IsVisible = comparing && !_isFullscreen;
         CompareOverlayLayer.IsVisible = comparing;
         PropsOnlyDiffsToggle.IsVisible = comparing;

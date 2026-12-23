@@ -28,6 +28,32 @@ public sealed partial class UserLibraryWindow : Window
         _library = UserLibraryStore.Load();
         InitializeComponent();
         _suppressUiEvents = false;
+        Title = L.T("片段与脚本模板库 — VSScope", "Snippet & Template Library — VSScope");
+        TabSnippetsButton.Content = L.T("滤镜片段", "Filter Snippets");
+        TabTemplatesButton.Content = L.T("脚本模板", "Script Templates");
+        PlaceholderHintText.Text = L.T("占位符：{var}, {target}, {alias}", "Placeholders: {var}, {target}, {alias}");
+        NewSnippetBtn.Content = L.T("+ 新建", "+ New");
+        PinSnippetBtn.Content = L.T("置顶", "Pin");
+        DeleteSnippetBtn.Content = L.T("删除", "Delete");
+        LblSnipName.Text = L.T("名称", "Name");
+        LblSnipVar.Text = L.T("输出变量", "Output Var");
+        LblSnipImport.Text = L.T("导入语句", "Import Line");
+        SnippetNameBox.Watermark = L.T("例如：自定义去色带", "e.g. Custom Deband");
+        SnippetVarBox.Watermark = L.T("可选，例如 deband", "optional, e.g. deband");
+        SnippetImportBox.Watermark = L.T("可选，例如 import vsdeband as vsd", "optional, e.g. import vsdeband as vsd");
+        SaveSnippetBtn.Content = L.T("保存片段", "Save Snippet");
+        InsertSnippetBtn.Content = L.T("保存并插入", "Save & Insert");
+
+        NewTemplateBtn.Content = L.T("+ 新建", "+ New");
+        PinTemplateBtn.Content = L.T("置顶", "Pin");
+        DeleteTemplateBtn.Content = L.T("删除", "Delete");
+        LblTplName.Text = L.T("名称", "Name");
+        TemplateNameBox.Watermark = L.T("例如：动漫 1080p 模板", "e.g. Anime 1080p Base");
+        TemplateContentBox.Watermark = L.T("完整的 VapourSynth 脚本模板...", "Full VapourSynth script template...");
+        FromCurrentBtn.Content = L.T("载入当前脚本", "From Current Script");
+        SaveTemplateBtn.Content = L.T("保存模板", "Save Template");
+        OpenTemplateBtn.Content = L.T("新建标签打开", "Open as New Tab");
+        CloseBtn.Content = L.T("关闭", "Close");
         RefreshLists();
     }
 

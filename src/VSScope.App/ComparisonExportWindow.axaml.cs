@@ -45,6 +45,30 @@ public sealed partial class ComparisonExportWindow : Window
         UpdatedNaming = initialNaming;
         InitializeComponent();
 
+        Title = L.T("对比导出与智能命名 — VSScope", "Comparison Export & Naming — VSScope");
+        SecNamingText.Text = L.T("智能文件命名规则", "Smart File Naming Rule");
+        LblTemplate.Text = L.T("命名模板", "Template");
+        LblPattern.Text = L.T("正则提取", "Regex Pattern");
+        LblParams.Text = L.T("参数覆盖", "Params");
+        PatternBox.Watermark = L.T("可选命名捕获组，如 (?<params>crf\\d+)", "optional named groups, e.g. (?<params>crf\\d+)");
+        ParamsBox.Watermark = L.T("可选覆盖 {params}", "optional override for {params}");
+        SecHtmlText.Text = L.T("离线对比 HTML", "Offline Comparison HTML");
+        LblHtmlMode.Text = L.T("打包模式", "Package Mode");
+        HtmlAutoItem.Content = L.T("自动（≤10 帧单文件内嵌，>10 帧文件夹链接）", "Auto (Single File ≤10 frames, Folder Linked >10)");
+        HtmlEmbedItem.Content = L.T("单文件内嵌（Base64 PNG）", "Single-File Embedded (Base64 PNGs)");
+        HtmlLinkedItem.Content = L.T("文件夹链接（images/ + index.html）", "Folder Linked (images/ + index.html)");
+        SecSlowPicsText.Text = L.T("上传 slow.pics", "slow.pics Upload");
+        LblCollection.Text = L.T("合集标题", "Collection");
+        CollectionNameBox.Watermark = L.T("合集名称", "Collection title");
+        SlowPicsPublicCheck.Content = L.T("公开合集", "Public");
+        LblAccount.Text = L.T("账号（可选）", "Account");
+        SlowPicsUserBox.Watermark = L.T("用户名（留空则匿名）", "Username (optional)");
+        SlowPicsPassBox.Watermark = L.T("密码（可选）", "Password (optional)");
+        ResetNamingBtn.Content = L.T("重置命名", "Reset Naming");
+        ExportPngBtn.Content = L.T("导出 PNG", "Export PNGs");
+        ExportHtmlBtn.Content = L.T("离线 HTML", "Offline HTML");
+        UploadSlowPicsBtn.Content = L.T("上传 slow.pics", "slow.pics");
+
         TemplateBox.Text = string.IsNullOrWhiteSpace(initialNaming.Template) ? ComparisonNamingRule.DefaultTemplate : initialNaming.Template;
         PatternBox.Text = initialNaming.Pattern;
         ParamsBox.Text = initialNaming.Parameters;
@@ -64,7 +88,7 @@ public sealed partial class ComparisonExportWindow : Window
         var opts = CurrentNaming();
         if (ComparisonNamingRule.TryValidate(opts, _docName, _sourceName, _encodeName, out var preview, out var err))
         {
-            NamingPreviewText.Text = $"Preview: {preview}";
+            NamingPreviewText.Text = L.T($"预览：{preview}", $"Preview: {preview}");
         }
         else
         {

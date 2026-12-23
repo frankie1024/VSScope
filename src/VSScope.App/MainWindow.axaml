@@ -24,28 +24,31 @@
       <!-- Row 0: FE-style Transparent Borderless Command Bar -->
       <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="10,6,10,4">
         <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-          <Button Classes="subtle" Click="OnOpenClicked" ToolTip.Tip="Open .vpy/.py or video (Ctrl+O)">
+          <SplitButton x:Name="OpenSplitButton" Classes="subtle" Click="OnOpenClicked">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ui:SymbolIcon Symbol="OpenFile" FontSize="15" />
-              <TextBlock Text="Open" FontSize="12.5" VerticalAlignment="Center" />
+              <TextBlock x:Name="OpenBtnLabel" Text="Open" FontSize="12.5" VerticalAlignment="Center" />
             </StackPanel>
-          </Button>
+            <SplitButton.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="OnOpenMenuOpening" />
+            </SplitButton.Flyout>
+          </SplitButton>
 
-          <SplitButton Classes="subtle" Click="OnSaveClicked" ToolTip.Tip="Save script (Ctrl+S)">
+          <SplitButton x:Name="SaveSplitButton" Classes="subtle" Click="OnSaveClicked">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ui:SymbolIcon Symbol="Save" FontSize="15" />
-              <TextBlock Text="Save" FontSize="12.5" VerticalAlignment="Center" />
+              <TextBlock x:Name="SaveBtnLabel" Text="Save" FontSize="12.5" VerticalAlignment="Center" />
             </StackPanel>
             <SplitButton.Flyout>
               <MenuFlyout Placement="BottomEdgeAlignedLeft">
-                <MenuItem Header="Save As..." InputGesture="Ctrl+Shift+S" Click="OnSaveAsClicked">
+                <MenuItem x:Name="SaveAsMenuItem" Header="Save As..." InputGesture="Ctrl+Shift+S" Click="OnSaveAsClicked">
                   <MenuItem.Icon><ui:SymbolIcon Symbol="SaveLocal" FontSize="14" /></MenuItem.Icon>
                 </MenuItem>
-                <MenuItem Header="New Script" InputGesture="Ctrl+N" Click="OnNewTabClicked">
+                <MenuItem x:Name="NewScriptMenuItem" Header="New Script" InputGesture="Ctrl+N" Click="OnNewTabClicked">
                   <MenuItem.Icon><ui:SymbolIcon Symbol="Add" FontSize="14" /></MenuItem.Icon>
                 </MenuItem>
                 <Separator />
-                <MenuItem Header="Restart Isolated Worker" Click="OnRestartWorkerClicked">
+                <MenuItem x:Name="RestartWorkerSaveMenuItem" Header="Restart Isolated Worker" Click="OnRestartWorkerClicked">
                   <MenuItem.Icon><ui:SymbolIcon Symbol="Refresh" FontSize="14" /></MenuItem.Icon>
                 </MenuItem>
               </MenuFlyout>
@@ -54,44 +57,44 @@
 
           <Border Width="1" Height="18" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
 
-          <Button Classes="iconBtn" Click="OnUndoClicked" ToolTip.Tip="Undo (Ctrl+Z)">
+          <Button x:Name="UndoButton" Classes="iconBtn" IsEnabled="False" Click="OnUndoClicked">
             <ui:SymbolIcon Symbol="Undo" FontSize="15" />
           </Button>
-          <Button Classes="iconBtn" Click="OnRedoClicked" ToolTip.Tip="Redo (Ctrl+Y)">
+          <Button x:Name="RedoButton" Classes="iconBtn" IsEnabled="False" Click="OnRedoClicked">
             <ui:SymbolIcon Symbol="Redo" FontSize="15" />
           </Button>
 
           <Border Width="1" Height="18" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
 
-          <DropDownButton x:Name="InsertMenuButton" Classes="subtle" ToolTip.Tip="Insert filter snippet or script template">
+          <DropDownButton x:Name="InsertMenuButton" Classes="subtle">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ui:SymbolIcon Symbol="Add" FontSize="15" />
-              <TextBlock Text="Insert" FontSize="12.5" VerticalAlignment="Center" />
+              <TextBlock x:Name="InsertBtnLabel" Text="Insert" FontSize="12.5" VerticalAlignment="Center" />
             </StackPanel>
             <DropDownButton.Flyout>
               <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="OnInsertMenuOpening" />
             </DropDownButton.Flyout>
           </DropDownButton>
 
-          <DropDownButton x:Name="ToolsMenuButton" Classes="subtle" ToolTip.Tip="Smart script tools, Find/Replace, and Preflight">
+          <DropDownButton x:Name="ToolsMenuButton" Classes="subtle">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ui:SymbolIcon Symbol="Switch" FontSize="15" />
-              <TextBlock Text="Tools" FontSize="12.5" VerticalAlignment="Center" />
+              <TextBlock x:Name="ToolsBtnLabel" Text="Tools" FontSize="12.5" VerticalAlignment="Center" />
             </StackPanel>
             <DropDownButton.Flyout>
               <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="OnToolsMenuOpening">
-                <MenuItem Header="Find..." InputGesture="Ctrl+F" Click="OnShowFindClicked">
+                <MenuItem x:Name="FindMenuItem" Header="Find..." InputGesture="Ctrl+F" Click="OnShowFindClicked">
                   <MenuItem.Icon><ui:SymbolIcon Symbol="Find" FontSize="14" /></MenuItem.Icon>
                 </MenuItem>
-                <MenuItem Header="Replace..." InputGesture="Ctrl+H" Click="OnShowReplaceClicked" />
-                <MenuItem Header="Go To Line..." InputGesture="Ctrl+G" Click="OnShowGoToLineClicked" />
+                <MenuItem x:Name="ReplaceMenuItem" Header="Replace..." InputGesture="Ctrl+H" Click="OnShowReplaceClicked" />
+                <MenuItem x:Name="GoToLineMenuItem" Header="Go To Line..." InputGesture="Ctrl+G" Click="OnShowGoToLineClicked" />
                 <Separator />
                 <MenuItem x:Name="ToggleSmartSamplingMenuItem" Header="Smart Sampling (SelectRangeEvery)" Click="OnToggleSmartSamplingClicked" />
                 <MenuItem x:Name="ToggleAbCompareMenuItem" Header="Before / After Compare (Cursor)" Click="OnToggleAbCompareClicked" />
                 <MenuItem x:Name="ToggleFrameInfoMenuItem" Header="FrameInfo Overlay (Managed)" Click="OnToggleFrameInfoClicked" />
                 <Separator />
-                <MenuItem Header="Encode Preflight Check" InputGesture="F9" Click="OnSendToFeClicked" />
-                <MenuItem Header="Restart Isolated Worker" Click="OnRestartWorkerClicked">
+                <MenuItem x:Name="PreflightMenuItem" Header="Encode Preflight Check" InputGesture="F9" Click="OnSendToFeClicked" />
+                <MenuItem x:Name="RestartWorkerToolsMenuItem" Header="Restart Isolated Worker" Click="OnRestartWorkerClicked">
                   <MenuItem.Icon><ui:SymbolIcon Symbol="Refresh" FontSize="14" /></MenuItem.Icon>
                 </MenuItem>
               </MenuFlyout>
@@ -100,49 +103,42 @@
 
           <Border Width="1" Height="18" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
 
-          <ToggleButton x:Name="SplitEditorToggle" Classes="subtle" Click="OnSplitEditorToggled" ToolTip.Tip="Toggle split editor (Ctrl+\)">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <ui:SymbolIcon Symbol="TwoPage" FontSize="15" />
-              <TextBlock Text="Split" FontSize="12.5" VerticalAlignment="Center" />
-            </StackPanel>
+          <ToggleButton x:Name="SplitEditorToggle" Classes="iconBtn" Click="OnSplitEditorToggled">
+            <ui:SymbolIcon Symbol="TwoPage" FontSize="15" />
           </ToggleButton>
 
-          <ToggleButton x:Name="PluginsDrawerToggle" Classes="subtle" Click="OnPluginsDrawerToggled" ToolTip.Tip="Toggle native VSAPI plugin browser">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <ui:SymbolIcon Symbol="Library" FontSize="15" />
-              <TextBlock Text="Plugins" FontSize="12.5" VerticalAlignment="Center" />
-            </StackPanel>
+          <ToggleButton x:Name="PluginsDrawerToggle" Classes="iconBtn" Click="OnPluginsDrawerToggled">
+            <ui:SymbolIcon Symbol="Library" FontSize="15" />
           </ToggleButton>
-
-          <Button Classes="subtle" Click="OnSettingsClicked" ToolTip.Tip="Settings (Ctrl+,)">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <ui:SymbolIcon Symbol="Setting" FontSize="15" />
-              <TextBlock Text="Settings" FontSize="12.5" VerticalAlignment="Center" />
-            </StackPanel>
-          </Button>
         </StackPanel>
 
-        <!-- Right: FE-style Accent Primary Actions -->
+        <!-- Right: Primary Actions + Global Settings Gear -->
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-          <Button x:Name="SendToFeButton" Classes="accentSubtle" Click="OnSendToFeClicked" IsVisible="False" ToolTip.Tip="Clean preview helpers and send script to FlowEncode (F9)">
+          <Button x:Name="SendToFeButton" Classes="accentSubtle" Click="OnSendToFeClicked" IsVisible="False">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ui:SymbolIcon Symbol="Video" FontSize="15" />
-              <TextBlock Text="Encode (F9)" FontSize="12.5" VerticalAlignment="Center" />
+              <TextBlock x:Name="EncodeBtnLabel" Text="Encode (F9)" FontSize="12.5" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
-          <Button Classes="subtle" Click="OnOpenPreviewWindowClicked" ToolTip.Tip="Open or focus separate preview window (F6)">
+          <Button x:Name="WindowPreviewButton" Classes="subtle" Click="OnOpenPreviewWindowClicked">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ui:SymbolIcon Symbol="NewWindow" FontSize="15" />
-              <TextBlock Text="Window" FontSize="12.5" VerticalAlignment="Center" />
+              <TextBlock x:Name="WindowBtnLabel" Text="Window" FontSize="12.5" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
-          <Button Classes="accentSubtle" Click="OnEvalClicked" ToolTip.Tip="Evaluate and hot-reload in preview window (F5)">
+          <Button x:Name="EvalPreviewButton" Classes="accentSubtle" Click="OnEvalClicked">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ui:SymbolIcon Symbol="Play" FontSize="15" />
-              <TextBlock Text="Preview" FontSize="12.5" VerticalAlignment="Center" />
+              <TextBlock x:Name="PreviewBtnLabel" Text="Preview" FontSize="12.5" VerticalAlignment="Center" />
             </StackPanel>
+          </Button>
+
+          <Border Width="1" Height="18" Margin="2,0" Background="{DynamicResource CardBorderBrush}" />
+
+          <Button x:Name="SettingsIconButton" Classes="iconBtn" Click="OnSettingsClicked">
+            <ui:SymbolIcon Symbol="Setting" FontSize="15" />
           </Button>
         </StackPanel>
       </Grid>
@@ -153,7 +149,7 @@
           <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
             <StackPanel x:Name="TabStripPanel" Orientation="Horizontal" Spacing="4" />
           </ScrollViewer>
-          <Button Grid.Column="1" Classes="iconBtn" Width="28" Height="26" Click="OnNewTabClicked" ToolTip.Tip="New Tab (Ctrl+N)">
+          <Button x:Name="NewTabButton" Grid.Column="1" Classes="iconBtn" Width="28" Height="26" Click="OnNewTabClicked">
             <ui:SymbolIcon Symbol="Add" FontSize="13" />
           </Button>
         </Grid>
@@ -179,8 +175,7 @@
                   Padding="8,2"
                   FontFamily="{StaticResource AppMonoFont}"
                   FontSize="11"
-                  Click="OnDiagnosticsBadgeClicked"
-                  ToolTip.Tip="Click to jump to first syntax/plugin diagnostic" />
+                  Click="OnDiagnosticsBadgeClicked" />
           <TextBlock x:Name="CursorPosText"
                      Grid.Column="2"
                      FontFamily="{StaticResource AppMonoFont}"
@@ -191,7 +186,7 @@
         </Grid>
       </Border>
 
-      <!-- Row 3: FE-style Filter Chain Node Strip -->
+      <!-- Row 3: FE-style Filter Chain Node Flow Strip -->
       <Border x:Name="PipelineStripBorder"
               Grid.Row="3"
               Padding="14,4,10,4"
@@ -199,19 +194,19 @@
               BorderThickness="0,0,0,1"
               IsVisible="False">
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-          <TextBlock Text="Nodes" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+          <TextBlock x:Name="NodesLabelText" Text="Nodes" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
           <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-            <StackPanel x:Name="PipelineNodesPanel" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
+            <StackPanel x:Name="PipelineNodesPanel" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center" />
           </ScrollViewer>
-          <Button Grid.Column="2"
+          <Button x:Name="PreviewNodeCursorBtn"
+                  Grid.Column="2"
                   Classes="subtle"
                   Padding="8,2"
                   FontSize="11.5"
-                  Click="OnPreviewNodeAtCursorClicked"
-                  ToolTip.Tip="Preview filter variable at cursor line (Shift+F5)">
+                  Click="OnPreviewNodeAtCursorClicked">
             <StackPanel Orientation="Horizontal" Spacing="5">
               <ui:SymbolIcon Symbol="Play" FontSize="12" />
-              <TextBlock Text="Node (Shift+F5)" VerticalAlignment="Center" />
+              <TextBlock x:Name="NodePreviewBtnLabel" Text="Node (Shift+F5)" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
         </Grid>
@@ -227,29 +222,29 @@
               IsVisible="False">
         <StackPanel Spacing="5">
           <Grid x:Name="FindRowGrid" ColumnDefinitions="Auto,220,Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="6">
-            <TextBlock Text="Find" Width="54" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
-            <TextBox x:Name="FindTextBox" Grid.Column="1" Watermark="Search text..." FontFamily="{StaticResource AppMonoFont}" FontSize="12" KeyDown="OnFindTextBoxKeyDown" />
-            <CheckBox x:Name="FindMatchCaseCheck" Grid.Column="2" Content="Aa" FontSize="11.5" ToolTip.Tip="Match case" />
-            <Button Grid.Column="3" Classes="subtle" Content="Prev" Padding="8,3" FontSize="11.5" Click="OnFindPrevClicked" />
-            <Button Grid.Column="4" Classes="subtle" Content="Next" Padding="8,3" FontSize="11.5" Click="OnFindNextClicked" />
+            <TextBlock x:Name="FindLbl" Text="Find" Width="54" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+            <TextBox x:Name="FindTextBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="12" KeyDown="OnFindTextBoxKeyDown" />
+            <CheckBox x:Name="FindMatchCaseCheck" Grid.Column="2" Content="Aa" FontSize="11.5" />
+            <Button x:Name="FindPrevBtn" Grid.Column="3" Classes="subtle" Content="Prev" Padding="8,3" FontSize="11.5" Click="OnFindPrevClicked" />
+            <Button x:Name="FindNextBtn" Grid.Column="4" Classes="subtle" Content="Next" Padding="8,3" FontSize="11.5" Click="OnFindNextClicked" />
             <TextBlock x:Name="FindStatusText" Grid.Column="5" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0" />
-            <Button Grid.Column="7" Classes="iconBtn" Width="26" Height="26" Click="OnCloseFindBarClicked" ToolTip.Tip="Close (Esc)">
+            <Button Grid.Column="7" Classes="iconBtn" Width="26" Height="26" Click="OnCloseFindBarClicked">
               <ui:SymbolIcon Symbol="Clear" FontSize="12" />
             </Button>
           </Grid>
 
           <Grid x:Name="ReplaceRowGrid" ColumnDefinitions="Auto,220,Auto,Auto,*" ColumnSpacing="6" IsVisible="False">
-            <TextBlock Text="Replace" Width="54" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
-            <TextBox x:Name="ReplaceTextBox" Grid.Column="1" Watermark="Replace with..." FontFamily="{StaticResource AppMonoFont}" FontSize="12" KeyDown="OnReplaceTextBoxKeyDown" />
-            <Button Grid.Column="2" Classes="subtle" Content="Replace" Padding="8,3" FontSize="11.5" Click="OnReplaceOneClicked" />
-            <Button Grid.Column="3" Classes="subtle" Content="Replace All" Padding="8,3" FontSize="11.5" Click="OnReplaceAllClicked" />
+            <TextBlock x:Name="ReplaceLbl" Text="Replace" Width="54" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+            <TextBox x:Name="ReplaceTextBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="12" KeyDown="OnReplaceTextBoxKeyDown" />
+            <Button x:Name="ReplaceOneBtn" Grid.Column="2" Classes="subtle" Content="Replace" Padding="8,3" FontSize="11.5" Click="OnReplaceOneClicked" />
+            <Button x:Name="ReplaceAllBtn" Grid.Column="3" Classes="subtle" Content="Replace All" Padding="8,3" FontSize="11.5" Click="OnReplaceAllClicked" />
           </Grid>
 
           <Grid x:Name="GoToLineRowGrid" ColumnDefinitions="Auto,120,Auto,*,Auto" ColumnSpacing="6" IsVisible="False">
-            <TextBlock Text="Line" Width="54" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
-            <TextBox x:Name="GoToLineTextBox" Grid.Column="1" Watermark="Line number" FontFamily="{StaticResource AppMonoFont}" FontSize="12" KeyDown="OnGoToLineKeyDown" />
-            <Button Grid.Column="2" Classes="accentSubtle" Content="Go" Padding="10,3" FontSize="11.5" Click="OnGoToLineConfirmClicked" />
-            <Button Grid.Column="4" Classes="iconBtn" Width="26" Height="26" Click="OnCloseFindBarClicked" ToolTip.Tip="Close (Esc)">
+            <TextBlock x:Name="GoToLineLbl" Text="Line" Width="54" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+            <TextBox x:Name="GoToLineTextBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="12" KeyDown="OnGoToLineKeyDown" />
+            <Button x:Name="GoToLineBtn" Grid.Column="2" Classes="accentSubtle" Content="Go" Padding="10,3" FontSize="11.5" Click="OnGoToLineConfirmClicked" />
+            <Button Grid.Column="4" Classes="iconBtn" Width="26" Height="26" Click="OnCloseFindBarClicked">
               <ui:SymbolIcon Symbol="Clear" FontSize="12" />
             </Button>
           </Grid>
@@ -287,8 +282,8 @@
                 BorderThickness="1,0,0,0"
                 IsVisible="False">
           <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="10" RowSpacing="6">
-            <TextBox x:Name="PluginSearchBox" Watermark="Search plugin or function..." TextChanged="OnPluginSearchChanged" />
-            <TextBlock x:Name="PluginSummaryText" Grid.Row="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" Text="Loading plugins..." />
+            <TextBox x:Name="PluginSearchBox" TextChanged="OnPluginSearchChanged" />
+            <TextBlock x:Name="PluginSummaryText" Grid.Row="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" />
             <ListBox x:Name="PluginFunctionsList"
                      Grid.Row="2"
                      Background="Transparent"
@@ -296,7 +291,7 @@
                      FontFamily="{StaticResource AppMonoFont}"
                      FontSize="11"
                      DoubleTapped="OnPluginFunctionDoubleTapped" />
-            <Button Grid.Row="3" Classes="subtle" Content="Insert Selected Call" HorizontalAlignment="Stretch" Click="OnInsertPluginFunctionClicked" />
+            <Button x:Name="InsertPluginFuncBtn" Grid.Row="3" Classes="subtle" HorizontalAlignment="Stretch" Click="OnInsertPluginFunctionClicked" />
           </Grid>
         </Border>
       </Grid>
@@ -317,13 +312,13 @@
                   BorderThickness="0,1,0,1"
                   Padding="10,3">
             <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Text="Double-click a line with 'line N' to jump in editor"
+              <TextBlock x:Name="LogHintText"
                          FontSize="11.5"
                          Foreground="{DynamicResource SubtleTextBrush}"
                          VerticalAlignment="Center" />
               <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
-                <Button Classes="subtle" Padding="8,2" FontSize="11.5" Content="Copy" Click="OnCopyLogClicked" />
-                <Button Classes="subtle" Padding="8,2" FontSize="11.5" Content="Clear" Click="OnClearLogClicked" />
+                <Button x:Name="CopyLogBtn" Classes="subtle" Padding="8,2" FontSize="11.5" Click="OnCopyLogClicked" />
+                <Button x:Name="ClearLogBtn" Classes="subtle" Padding="8,2" FontSize="11.5" Click="OnClearLogClicked" />
               </StackPanel>
             </Grid>
           </Border>
@@ -348,9 +343,9 @@
               BorderThickness="0,1,0,0"
               Padding="14,4">
         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="14">
-          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="Ready — Press F5 to preview" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-          <TextBlock x:Name="RuntimeBadge" Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="Initializing vsscope-worker..." TextTrimming="CharacterEllipsis" MaxWidth="420" VerticalAlignment="Center" />
-          <TextBlock x:Name="PreviewStateText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="Preview: Closed" VerticalAlignment="Center" />
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          <TextBlock x:Name="RuntimeBadge" Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextTrimming="CharacterEllipsis" MaxWidth="420" VerticalAlignment="Center" />
+          <TextBlock x:Name="PreviewStateText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
         </Grid>
       </Border>
     </Grid>
