@@ -43,6 +43,8 @@ public sealed record OutputDescriptor(
     [property: JsonPropertyName("fps_den")] long FpsDen,
     [property: JsonPropertyName("format_name")] string FormatName,
     [property: JsonPropertyName("bits_per_sample")] uint BitsPerSample,
+    [property: JsonPropertyName("subsampling_w")] uint SubsamplingW,
+    [property: JsonPropertyName("subsampling_h")] uint SubsamplingH,
     [property: JsonPropertyName("has_alpha")] bool HasAlpha,
     [property: JsonPropertyName("is_gpu_resident")] bool IsGpuResident,
     [property: JsonPropertyName("initial_color")] FrameColorProps InitialColor);
@@ -66,6 +68,10 @@ public sealed record CompareParams(
     [property: JsonPropertyName("blink_show_b")] bool BlinkShowB = false);
 
 public sealed record SnapshotPinnedResult(uint Width, uint Height);
+
+public sealed record PatchSampleResult(uint Width, uint Height, byte[] Rgba);
+
+public sealed record PngExportResult(string Path, uint Width, uint Height, double ElapsedMs);
 
 public sealed record FramePropertyEntry(
     [property: JsonPropertyName("key")] string Key,
@@ -157,6 +163,21 @@ internal sealed record WorkerSamplePixelRequest(
     [property: JsonPropertyName("x")] uint X,
     [property: JsonPropertyName("y")] uint Y);
 
+internal sealed record WorkerSamplePatchRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("cx")] uint Cx,
+    [property: JsonPropertyName("cy")] uint Cy,
+    [property: JsonPropertyName("radius")] uint Radius);
+
+internal sealed record WorkerExportPngRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("output_index")] int OutputIndex,
+    [property: JsonPropertyName("frame_number")] uint FrameNumber,
+    [property: JsonPropertyName("path")] string Path,
+    [property: JsonPropertyName("crop")] CropRect? Crop);
+
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(WorkerInitRequest))]
 [JsonSerializable(typeof(WorkerEvalScriptRequest))]
@@ -164,6 +185,9 @@ internal sealed record WorkerSamplePixelRequest(
 [JsonSerializable(typeof(WorkerPinSnapshotRequest))]
 [JsonSerializable(typeof(WorkerRenderCompareRequest))]
 [JsonSerializable(typeof(WorkerSamplePixelRequest))]
+[JsonSerializable(typeof(WorkerSamplePatchRequest))]
+[JsonSerializable(typeof(WorkerExportPngRequest))]
+[JsonSerializable(typeof(CropRect))]
 [JsonSerializable(typeof(OutputDescriptor[]))]
 [JsonSerializable(typeof(SharedSurfaceInfo))]
 [JsonSerializable(typeof(FrameColorProps))]

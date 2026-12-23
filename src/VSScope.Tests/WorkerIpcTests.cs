@@ -162,6 +162,27 @@ public sealed partial class WorkerIpcTests
             Assert.Equal(180u, extCmp.ExternalSurface.Height);
             CloseHandle((IntPtr)extCmp.ExternalSurface.Handle);
         }
+
+        // 3. Deterministic zimg PNG export with crop + GPU Loupe patch readback via IPC
+        var tmpPng = Path.Combine(Path.GetTempPath(), $"vsscope_ipc_{Guid.NewGuid():N}.png");
+        try
+        {
+            var exported = await client.ExportPngAsync(1, 0, tmpPng, new CropRect(10, 10, 5, 5));
+            Assert.Equal(300u, exported.Width);
+            Assert.Equal(170u, exported.Height);
+            Assert.True(File.Exists(tmpPng));
+            var header = (await File.ReadAllBytesAsync(tmpPng))[..8];
+            Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, header);
+        }
+        finally
+        {
+            if (File.Exists(tmpPng)) File.Delete(tmpPng);
+        }
+
+        var patch = await client.SamplePatchAsync(160, 90, radius: 7);
+        Assert.Equal(15u, patch.Width);
+        Assert.Equal(15u, patch.Height);
+        Assert.Equal(15 * 15 * 4, patch.Rgba.Length);
     }
 
     [LibraryImport("kernel32.dll", SetLastError = true)]

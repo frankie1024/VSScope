@@ -177,8 +177,8 @@
 
       <GridSplitter x:Name="WorkbenchSplitter" Grid.Column="1" Background="Transparent" ResizeDirection="Columns" />
 
-      <!-- Right: Zero-Copy Preview + Compare Bar + 3-Row Control Card -->
-      <Grid Grid.Column="2" RowDefinitions="*,Auto,Auto" RowSpacing="8">
+      <!-- Right: Zero-Copy Preview + Crop Bar + Compare Bar + 3-Row Control Card -->
+      <Grid Grid.Column="2" RowDefinitions="*,Auto,Auto,Auto" RowSpacing="8">
         <!-- Viewport + Optional Frame Props Inspector -->
         <Grid Grid.Row="0" x:Name="PreviewContentGrid" ColumnDefinitions="*,0">
           <Border Grid.Column="0"
@@ -189,6 +189,7 @@
                   ClipToBounds="True">
             <Grid Background="#FF0D0F12">
               <controls:GpuPreviewHost x:Name="PreviewHost" />
+              <controls:CropOverlay x:Name="CropOverlay" IsVisible="False" />
 
               <TextBlock x:Name="ViewportPlaceholder"
                          Text="Press F5 to evaluate script or drop a video / .vpy file"
@@ -301,10 +302,32 @@
                            FontSize="11.5"
                            Foreground="White" />
               </Border>
+
+              <!-- Pixel Magnifier Loupe (nearest-neighbor pixel grid) -->
+              <Border x:Name="LoupeHudBorder"
+                      HorizontalAlignment="Right"
+                      VerticalAlignment="Bottom"
+                      Margin="10"
+                      Padding="4"
+                      Background="#E610141A"
+                      BorderBrush="{DynamicResource CompareSlotABrush}"
+                      BorderThickness="1"
+                      CornerRadius="6"
+                      IsHitTestVisible="False"
+                      IsVisible="False">
+                <StackPanel Spacing="3">
+                  <controls:LoupeOverlay x:Name="LoupeView" />
+                  <TextBlock x:Name="LoupeCoordText"
+                             FontFamily="{StaticResource AppMonoFont}"
+                             FontSize="10.5"
+                             Foreground="White"
+                             HorizontalAlignment="Center" />
+                </StackPanel>
+              </Border>
             </Grid>
           </Border>
 
-          <!-- Collapsible Right Frame Props Inspector -->
+          <!-- Collapsible Right Inspector Drawer (FE 3-Tab Structure: Props / Basket / Scenes) -->
           <Border x:Name="InspectorBorder"
                   Grid.Column="1"
                   Margin="8,0,0,0"
@@ -313,37 +336,108 @@
                   BorderThickness="{StaticResource AppCardBorderThickness}"
                   CornerRadius="{StaticResource AppCardCornerRadius}"
                   IsVisible="False">
-            <Grid RowDefinitions="Auto,Auto,*">
+            <Grid RowDefinitions="Auto,*">
               <Border Grid.Row="0"
                       Background="{DynamicResource CardAltBrush}"
                       BorderBrush="{DynamicResource CardBorderBrush}"
                       BorderThickness="0,0,0,1"
-                      Padding="10,6">
-                <TextBlock Text="Frame Properties" FontWeight="SemiBold" FontSize="12.5" />
+                      Padding="6,5">
+                <UniformGrid Columns="3">
+                  <ToggleButton x:Name="TabPropsButton" Content="Props" IsChecked="True" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnInspectorTabClicked" />
+                  <ToggleButton x:Name="TabBasketButton" Content="Basket" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnInspectorTabClicked" />
+                  <ToggleButton x:Name="TabScenesButton" Content="Scenes" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnInspectorTabClicked" />
+                </UniformGrid>
               </Border>
-              <Border Grid.Row="1"
-                      Padding="10,6"
-                      BorderBrush="{DynamicResource CardBorderBrush}"
-                      BorderThickness="0,0,0,1">
-                <TextBlock x:Name="InspectorColorSummary"
-                           FontFamily="{StaticResource AppMonoFont}"
-                           FontSize="11.5"
-                           Foreground="{DynamicResource SubtleTextBrush}"
-                           TextWrapping="Wrap" />
-              </Border>
-              <ListBox x:Name="FramePropsList"
-                       Grid.Row="2"
-                       Background="Transparent"
-                       BorderThickness="0"
-                       FontFamily="{StaticResource AppMonoFont}"
-                       FontSize="11.5" />
+
+              <!-- Props Panel -->
+              <Grid x:Name="InspectorPropsPanel" Grid.Row="1" RowDefinitions="Auto,*">
+                <Border Grid.Row="0"
+                        Padding="10,6"
+                        BorderBrush="{DynamicResource CardBorderBrush}"
+                        BorderThickness="0,0,0,1">
+                  <TextBlock x:Name="InspectorColorSummary"
+                             FontFamily="{StaticResource AppMonoFont}"
+                             FontSize="11.5"
+                             Foreground="{DynamicResource SubtleTextBrush}"
+                             TextWrapping="Wrap" />
+                </Border>
+                <ListBox x:Name="FramePropsList"
+                         Grid.Row="1"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="11.5" />
+              </Grid>
+
+              <!-- Comparison Basket Panel -->
+              <Grid x:Name="InspectorBasketPanel" Grid.Row="1" RowDefinitions="Auto,*,Auto,Auto" Margin="8" RowSpacing="6" IsVisible="False">
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                  <Button Content="+ Bookmark (B)" HorizontalAlignment="Stretch" Click="OnBasketAddClicked" />
+                  <Button Grid.Column="1" Content="Clear" Click="OnBasketClearClicked" />
+                </Grid>
+                <ScrollViewer Grid.Row="1">
+                  <StackPanel x:Name="BasketListPanel" Spacing="4" />
+                </ScrollViewer>
+                <Button Grid.Row="2" Classes="accent" Content="Export Basket PNGs..." HorizontalAlignment="Stretch" Click="OnExportBasketClicked" />
+                <TextBlock x:Name="BasketStatusText" Grid.Row="3" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
+              </Grid>
+
+              <!-- Scening / Ranges Panel (FE replace_ranges / Zones) -->
+              <Grid x:Name="InspectorScenesPanel" Grid.Row="1" RowDefinitions="Auto,Auto,*,Auto" Margin="8" RowSpacing="6" IsVisible="False">
+                <Grid Grid.Row="0" ColumnDefinitions="*,*,Auto" ColumnSpacing="4">
+                  <Button Content="Mark In" HorizontalAlignment="Stretch" Padding="4,4" Click="OnSceneMarkInClicked" />
+                  <Button Grid.Column="1" Content="Mark Out" HorizontalAlignment="Stretch" Padding="4,4" Click="OnSceneMarkOutClicked" />
+                  <Button Grid.Column="2" Content="Clear" Padding="6,4" Click="OnSceneClearClicked" />
+                </Grid>
+                <TextBlock x:Name="PendingSceneInText" Grid.Row="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource AppWarningBrush}" IsVisible="False" />
+                <ScrollViewer Grid.Row="2">
+                  <StackPanel x:Name="SceneRangesListPanel" Spacing="4" />
+                </ScrollViewer>
+                <StackPanel Grid.Row="3" Spacing="4">
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                    <Button Content="Insert ranges" HorizontalAlignment="Stretch" Padding="4,4" Click="OnInsertReplaceRangesClicked" />
+                    <Button Grid.Column="1" Content="Copy ranges" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyReplaceRangesClicked" />
+                  </Grid>
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                    <Button Content="Copy Zones" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyZonesClicked" />
+                    <Button Grid.Column="1" Content="Av1an Zones" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyAv1anZonesClicked" />
+                  </Grid>
+                </StackPanel>
+              </Grid>
             </Grid>
           </Border>
         </Grid>
 
+        <!-- Conditional Crop Bar (visible only when Crop toggle is ON) -->
+        <Border x:Name="CropBarBorder"
+                Grid.Row="1"
+                Background="{DynamicResource CardAltBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="{StaticResource AppCardBorderThickness}"
+                CornerRadius="{StaticResource AppCardCornerRadius}"
+                Padding="10,6"
+                IsVisible="False">
+          <WrapPanel Orientation="Horizontal">
+            <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,8,2" VerticalAlignment="Center">
+              <TextBlock Text="L" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+              <NumericUpDown x:Name="CropLeftBox" Width="78" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
+              <TextBlock Text="R" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
+              <NumericUpDown x:Name="CropRightBox" Width="78" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
+              <TextBlock Text="T" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
+              <NumericUpDown x:Name="CropTopBox" Width="78" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
+              <TextBlock Text="B" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
+              <NumericUpDown x:Name="CropBottomBox" Width="78" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
+            </StackPanel>
+            <Button Content="Align Mod" Margin="0,0,6,2" Padding="8,4" Click="OnCropAlignClicked" />
+            <Button Content="Reset" Margin="0,0,6,2" Padding="8,4" Click="OnCropResetClicked" />
+            <Button Classes="accent" Content="Insert std.Crop" Margin="0,0,8,2" Padding="8,4" Click="OnInsertCropClicked" />
+            <TextBlock x:Name="CropStatusText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+          </WrapPanel>
+        </Border>
+
         <!-- Conditional Compare Bar (FE UX: visible only when comparing) -->
         <Border x:Name="CompareBarBorder"
-                Grid.Row="1"
+                Grid.Row="2"
                 Background="{DynamicResource CardAltBrush}"
                 BorderBrush="{DynamicResource CardBorderBrush}"
                 BorderThickness="{StaticResource AppCardBorderThickness}"
@@ -399,7 +493,7 @@
         </Border>
 
         <!-- Compact 3-Row Preview Control Card (FE UX Rhythm) -->
-        <Border Grid.Row="2"
+        <Border Grid.Row="3"
                 Background="{DynamicResource CardAltBrush}"
                 BorderBrush="{DynamicResource CardBorderBrush}"
                 BorderThickness="{StaticResource AppCardBorderThickness}"
@@ -430,9 +524,12 @@
               </StackPanel>
 
               <ToggleButton x:Name="SarToggleButton" Content="SAR" Margin="0,0,6,4" Click="OnSarToggled" ToolTip.Tip="Toggle 1:1 storage pixels vs SAR display aspect ratio" />
+              <ToggleButton x:Name="LoupeToggleButton" Content="Loupe" Margin="0,0,6,4" Click="OnLoupeToggled" ToolTip.Tip="Pixel magnifier loupe (nearest-neighbor pixel grid)" />
               <ToggleButton x:Name="PipetteToggleButton" Content="Pipette" Margin="0,0,6,4" Click="OnPipetteToggled" ToolTip.Tip="Native bit-exact pixel pipette" />
+              <ToggleButton x:Name="CropToggleButton" Content="Crop" Margin="0,0,6,4" Click="OnCropToggled" ToolTip.Tip="Interactive crop overlay &amp; std.Crop generator" />
               <ToggleButton x:Name="FieldsToggleButton" Content="Fields" Margin="0,0,6,4" Click="OnViewOptionClicked" ToolTip.Tip="GPU separate fields view" />
-              <ToggleButton x:Name="PropsToggleButton" Content="Props" Margin="0,0,10,4" Click="OnPropsToggled" ToolTip.Tip="Toggle Frame Properties inspector" />
+              <ToggleButton x:Name="PropsToggleButton" Content="Inspector" Margin="0,0,6,4" Click="OnPropsToggled" ToolTip.Tip="Toggle Props / Basket / Scenes drawer" />
+              <Button Content="Save PNG (S)" Margin="0,0,10,4" Click="OnSavePngClicked" ToolTip.Tip="Export deterministic zimg reference PNG (S)" />
 
               <ComboBox x:Name="ToneMapComboBox" Width="122" Margin="0,0,6,4" SelectedIndex="0" SelectionChanged="OnViewOptionChanged" ToolTip.Tip="HDR Tone Mapping (OFF by default)">
                 <ComboBoxItem Content="HDR: Raw" Tag="passthrough" />

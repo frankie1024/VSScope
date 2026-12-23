@@ -230,6 +230,47 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.PixelSample)!;
     }
 
+    public async Task<PatchSampleResult> SamplePatchAsync(
+        uint cx,
+        uint cy,
+        uint radius = 7,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerSamplePatchRequest("sample_patch", reqId, cx, cy, radius),
+            WorkerJsonContext.Default.WorkerSamplePatchRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "patch_sampled");
+        var b64 = root.GetProperty("rgba_base64").GetString() ?? string.Empty;
+        return new PatchSampleResult(
+            root.GetProperty("width").GetUInt32(),
+            root.GetProperty("height").GetUInt32(),
+            Convert.FromBase64String(b64));
+    }
+
+    public async Task<PngExportResult> ExportPngAsync(
+        int outputIndex,
+        uint frameNumber,
+        string path,
+        CropRect? crop = null,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerExportPngRequest("export_png", reqId, outputIndex, frameNumber, path, crop),
+            WorkerJsonContext.Default.WorkerExportPngRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "png_exported");
+        return new PngExportResult(
+            root.GetProperty("path").GetString() ?? path,
+            root.GetProperty("width").GetUInt32(),
+            root.GetProperty("height").GetUInt32(),
+            root.GetProperty("elapsed_ms").GetDouble());
+    }
+
     private static JsonElement EnsureOkEvent(JsonElement root, string expectedEvent)
     {
         var ev = root.GetProperty("event").GetString();

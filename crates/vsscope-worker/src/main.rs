@@ -1,4 +1,5 @@
 mod bench_m0;
+mod export;
 mod shm;
 
 use std::collections::{HashMap, VecDeque};
@@ -484,6 +485,64 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 let sample = frame.sample_pixel(x, y, alpha.as_ref());
                 emit(&WorkerResponse::PixelSampled { request_id, sample })?;
             }
+            WorkerRequest::SamplePatch {
+                request_id,
+                cx,
+                cy,
+                radius,
+            } => {
+                let Some(pipe) = gpu.as_mut() else {
+                    emit(&WorkerResponse::Error {
+                        request_id,
+                        message: "GPU pipeline not initialized".into(),
+                    })?;
+                    continue;
+                };
+                match pipe.read_output_patch(cx, cy, radius) {
+                    Ok((width, height, rgba)) => emit(&WorkerResponse::PatchSampled {
+                        request_id,
+                        width,
+                        height,
+                        rgba_base64: export::encode_base64(&rgba),
+                    })?,
+                    Err(e) => emit(&WorkerResponse::Error {
+                        request_id,
+                        message: e.to_string(),
+                    })?,
+                }
+            }
+            WorkerRequest::ExportPng {
+                request_id,
+                output_index,
+                frame_number,
+                path,
+                crop,
+            } => {
+                let t0 = Instant::now();
+                let rgb24 = match session.get_reference_rgb24_frame(output_index, frame_number) {
+                    Ok(f) => f,
+                    Err(e) => {
+                        emit(&WorkerResponse::Error {
+                            request_id,
+                            message: e.to_string(),
+                        })?;
+                        continue;
+                    }
+                };
+                match export::write_rgb24_png(&rgb24, std::path::Path::new(&path), crop) {
+                    Ok((width, height)) => emit(&WorkerResponse::PngExported {
+                        request_id,
+                        path,
+                        width,
+                        height,
+                        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                    })?,
+                    Err(e) => emit(&WorkerResponse::Error {
+                        request_id,
+                        message: e.to_string(),
+                    })?,
+                }
+            }
             WorkerRequest::IntrospectPlugins { request_id } => {
                 let t0 = Instant::now();
                 let plugins = session.introspect_plugins();
@@ -622,6 +681,50 @@ b.set_output(1)
             assert_eq!(&px[10 * 4..10 * 4 + 3], &[20, 40, 60]);
             assert_eq!(&px[300 * 4..300 * 4 + 3], &[220, 140, 80]);
         }
+    }
+
+    #[test]
+    fn deterministic_png_export_and_loupe_patch() {
+        use vsscope_proto::CropRect;
+
+        let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+clip = core.std.BlankClip(width=160, height=90, format=vs.YUV420P10, length=1, color=[512, 410, 620])
+clip = clip.std.SetFrameProps(_Matrix=1, _Transfer=1, _Primaries=1, _Range=0, _ChromaLocation=0)
+clip.set_output(0)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "exp.vpy", None, false)
+            .expect("eval");
+        let rgb24 = sess.get_reference_rgb24_frame(0, 0).expect("zimg rgb24");
+        let tmp = std::env::temp_dir().join("vsscope_test_export.png");
+        let (w, h) = export::write_rgb24_png(
+            &rgb24,
+            &tmp,
+            Some(CropRect {
+                left: 10,
+                right: 10,
+                top: 5,
+                bottom: 5,
+            }),
+        )
+        .expect("write png");
+        assert_eq!((w, h), (140, 80));
+        let bytes = std::fs::read(&tmp).expect("read png");
+        assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n");
+        let _ = std::fs::remove_file(&tmp);
+
+        let mut gpu = VulkanVideoPipeline::new(None).expect("gpu");
+        let frame = sess.get_frame(0, 0).expect("frame");
+        let color = frame.color_props();
+        let _ = gpu
+            .render_frame(&frame, Some((1, 0, 0)), &color, &Default::default(), false, false)
+            .expect("render");
+        let (pw, ph, patch) = gpu.read_output_patch(80, 45, 7).expect("patch");
+        assert_eq!((pw, ph), (15, 15));
+        assert_eq!(patch.len(), 15 * 15 * 4);
+        assert_eq!(patch[3], 255);
     }
 
     #[cfg(windows)]

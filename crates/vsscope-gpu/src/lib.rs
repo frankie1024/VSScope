@@ -337,6 +337,8 @@ pub struct VulkanVideoPipeline {
     pub external_memory_supported: bool,
     pub validation_enabled: bool,
     last_uploaded_key: Option<(u64, u32, u32, bool)>,
+    last_out_is_external: bool,
+    last_out_dims: (u32, u32),
 }
 
 impl VulkanVideoPipeline {
@@ -816,6 +818,8 @@ impl VulkanVideoPipeline {
             external_memory_supported,
             validation_enabled,
             last_uploaded_key: None,
+            last_out_is_external: false,
+            last_out_dims: (0, 0),
         };
         this.update_descriptors(this.out_img.view);
         Ok(this)
@@ -1462,6 +1466,9 @@ impl VulkanVideoPipeline {
             None
         };
 
+        self.last_out_is_external = using_external;
+        self.last_out_dims = (width, height);
+
         Ok(GpuRenderTimings {
             upload_ms,
             dispatch_ms,
@@ -1479,6 +1486,165 @@ impl VulkanVideoPipeline {
 
     pub fn has_pinned_snapshot(&self) -> bool {
         self.pinned_img.is_some()
+    }
+
+    /// Reads a small clamped RGBA8 patch directly from the already-rendered GPU output image
+    /// for Loupe magnification (works identically for Zero-Copy GPU and SHM modes).
+    pub fn read_output_patch(
+        &mut self,
+        cx: u32,
+        cy: u32,
+        radius: u32,
+    ) -> Result<(u32, u32, Vec<u8>), GpuError> {
+        let (out_w, out_h) = self.last_out_dims;
+        if out_w == 0 || out_h == 0 {
+            return Err(GpuError::ExternalSurface("No frame rendered yet".into()));
+        }
+        let r = radius.clamp(1, 32) as i32;
+        let side = (r * 2 + 1) as u32;
+        let x0 = (cx as i32 - r).clamp(0, (out_w as i32 - 1).max(0)) as u32;
+        let y0 = (cy as i32 - r).clamp(0, (out_h as i32 - 1).max(0)) as u32;
+        let copy_w = side.min(out_w - x0);
+        let copy_h = side.min(out_h - y0);
+
+        let using_ext = self.last_out_is_external;
+        let (src_img, old_layout) = if using_ext {
+            #[cfg(windows)]
+            {
+                let surf = self
+                    .ext_surface
+                    .as_ref()
+                    .ok_or_else(|| GpuError::ExternalSurface("External surface missing".into()))?;
+                (surf.image, vk::ImageLayout::GENERAL)
+            }
+            #[cfg(not(windows))]
+            {
+                return Err(GpuError::ExternalSurface("External surface unsupported".into()));
+            }
+        } else {
+            (self.out_img.image, self.out_img.layout)
+        };
+
+        unsafe {
+            self.device.reset_fences(&[self.fence])?;
+            self.device
+                .reset_command_buffer(self.command_buffer, vk::CommandBufferResetFlags::empty())?;
+            self.device.begin_command_buffer(
+                self.command_buffer,
+                &vk::CommandBufferBeginInfo::default()
+                    .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+            )?;
+
+            if old_layout != vk::ImageLayout::TRANSFER_SRC_OPTIMAL {
+                let to_src = image_barrier(
+                    src_img,
+                    old_layout,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    vk::AccessFlags::SHADER_WRITE,
+                    vk::AccessFlags::TRANSFER_READ,
+                );
+                self.device.cmd_pipeline_barrier(
+                    self.command_buffer,
+                    vk::PipelineStageFlags::COMPUTE_SHADER,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[to_src],
+                );
+            }
+
+            let copy = vk::BufferImageCopy::default()
+                .image_subresource(vk::ImageSubresourceLayers {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                })
+                .image_offset(vk::Offset3D {
+                    x: x0 as i32,
+                    y: y0 as i32,
+                    z: 0,
+                })
+                .image_extent(vk::Extent3D {
+                    width: copy_w,
+                    height: copy_h,
+                    depth: 1,
+                });
+            self.device.cmd_copy_image_to_buffer(
+                self.command_buffer,
+                src_img,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                self.readback_buf.buffer,
+                &[copy],
+            );
+
+            if using_ext {
+                let back = image_barrier(
+                    src_img,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    vk::ImageLayout::GENERAL,
+                    vk::AccessFlags::TRANSFER_READ,
+                    vk::AccessFlags::empty(),
+                );
+                self.device.cmd_pipeline_barrier(
+                    self.command_buffer,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[back],
+                );
+            } else {
+                self.out_img.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+            }
+            self.device.end_command_buffer(self.command_buffer)?;
+
+            #[cfg(windows)]
+            if using_ext {
+                let surf = self.ext_surface.as_ref().expect("external surface");
+                let syncs = [surf.memory];
+                let keys = [0u64];
+                let timeouts = [u32::MAX];
+                let mut km = vk::Win32KeyedMutexAcquireReleaseInfoKHR::default()
+                    .acquire_syncs(&syncs)
+                    .acquire_keys(&keys)
+                    .acquire_timeouts(&timeouts)
+                    .release_syncs(&syncs)
+                    .release_keys(&keys);
+                let submit = vk::SubmitInfo::default()
+                    .push_next(&mut km)
+                    .command_buffers(std::slice::from_ref(&self.command_buffer));
+                self.device.queue_submit(self.queue, &[submit], self.fence)?;
+            } else {
+                let submit = vk::SubmitInfo::default()
+                    .command_buffers(std::slice::from_ref(&self.command_buffer));
+                self.device.queue_submit(self.queue, &[submit], self.fence)?;
+            }
+
+            #[cfg(not(windows))]
+            {
+                let submit = vk::SubmitInfo::default()
+                    .command_buffers(std::slice::from_ref(&self.command_buffer));
+                self.device.queue_submit(self.queue, &[submit], self.fence)?;
+            }
+            self.device.wait_for_fences(&[self.fence], true, u64::MAX)?;
+        }
+
+        let raw = self.output_rgba_slice(copy_w, copy_h);
+        // Place copied subrect into centered side x side grid (edge pixels clamped).
+        let mut grid = vec![0u8; (side * side * 4) as usize];
+        for dy in 0..side {
+            let sy = (cy as i32 - r + dy as i32).clamp(y0 as i32, (y0 + copy_h - 1) as i32) as u32 - y0;
+            for dx in 0..side {
+                let sx = (cx as i32 - r + dx as i32).clamp(x0 as i32, (x0 + copy_w - 1) as i32) as u32 - x0;
+                let si = ((sy * copy_w + sx) * 4) as usize;
+                let di = ((dy * side + dx) * 4) as usize;
+                grid[di..di + 4].copy_from_slice(&raw[si..si + 4]);
+            }
+        }
+        Ok((side, side, grid))
     }
 
     pub fn pin_snapshot(
@@ -1899,6 +2065,9 @@ impl VulkanVideoPipeline {
         } else {
             None
         };
+
+        self.last_out_is_external = using_external;
+        self.last_out_dims = (out_w, out_h);
 
         Ok((
             out_w,

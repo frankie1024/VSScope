@@ -232,6 +232,14 @@ impl Default for CompareParams {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CropRect {
+    pub left: u32,
+    pub right: u32,
+    pub top: u32,
+    pub bottom: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SharedSurfaceInfo {
     pub surface_id: u64,
@@ -294,6 +302,19 @@ pub enum WorkerRequest {
         x: u32,
         y: u32,
     },
+    SamplePatch {
+        request_id: u64,
+        cx: u32,
+        cy: u32,
+        radius: u32,
+    },
+    ExportPng {
+        request_id: u64,
+        output_index: i32,
+        frame_number: u32,
+        path: String,
+        crop: Option<CropRect>,
+    },
     IntrospectPlugins {
         request_id: u64,
     },
@@ -339,6 +360,19 @@ pub enum WorkerResponse {
         request_id: u64,
         width: u32,
         height: u32,
+    },
+    PatchSampled {
+        request_id: u64,
+        width: u32,
+        height: u32,
+        rgba_base64: String,
+    },
+    PngExported {
+        request_id: u64,
+        path: String,
+        width: u32,
+        height: u32,
+        elapsed_ms: f64,
     },
     PluginsIntrospected {
         request_id: u64,

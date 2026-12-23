@@ -144,4 +144,29 @@ public sealed class WorkbenchCoreTests
         Assert.Single(nodeEval.Outputs);
         Assert.Equal("src @ L4", nodeEval.Outputs[0].Name);
     }
+
+    [Fact]
+    public void Crop_Scening_And_Basket_Helpers()
+    {
+        var odd = new CropRect(3, 2, 1, 2);
+        var check = CropHelper.Validate(odd, 1920, 1080, subsamplingW: 1, subsamplingH: 1);
+        Assert.True(check.IsValid);
+        Assert.False(check.ParityAligned);
+        Assert.NotNull(check.Warning);
+
+        var aligned = CropHelper.AlignToSubsampling(odd, 1920, 1080, 1, 1);
+        Assert.Equal(new CropRect(2, 2, 0, 2), aligned);
+        Assert.Equal("clip = core.std.Crop(clip, left=2, right=2, bottom=2)", CropHelper.BuildStdCropSnippet("clip", aligned));
+
+        SceneRange[] ranges = [SceneRangeHelper.Normalize(200, 100), new(500, 550)];
+        Assert.Equal("clip = replace_ranges(clip, flt, [(100, 200), (500, 550)])", SceneRangeHelper.BuildReplaceRangesSnippet(ranges));
+        Assert.Equal("100,200,b=1.0/500,550,b=1.0", SceneRangeHelper.BuildEncoderZones(ranges));
+        Assert.Contains("100 201 svt-av1", SceneRangeHelper.BuildAv1anZones(ranges));
+
+        var basket = new ComparisonBasket();
+        Assert.True(basket.Add(120, "00:00:05.000"));
+        Assert.False(basket.Add(120, "00:00:05.000"));
+        Assert.True(basket.Add(10, "00:00:00.417"));
+        Assert.Equal([10u, 120u], basket.Items.Select(i => i.FrameNumber).ToArray());
+    }
 }

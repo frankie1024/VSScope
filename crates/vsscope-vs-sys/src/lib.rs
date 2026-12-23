@@ -548,6 +548,125 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             ptr: f,
         }))
     }
+
+    /// Deterministic CPU reference RGB24 frame via VapourSynth's built-in zimg (`resize.Bicubic`),
+    /// or direct passthrough for RGB24 clips (0 GPU driver variance for PNG / slow.pics exports).
+    pub fn get_reference_rgb24_frame(
+        &self,
+        output_index: i32,
+        frame_number: u32,
+    ) -> Result<VsFrameRef, VsError> {
+        let slot = self
+            .outputs
+            .iter()
+            .find(|s| s.index == output_index)
+            .ok_or(VsError::OutputNotFound(output_index))?;
+
+        let raw = self.get_frame(output_index, frame_number)?;
+        let fmt = raw.format();
+        if fmt.colorFamily == CF_RGB && fmt.sampleType == ST_INTEGER && fmt.bitsPerSample == 8 {
+            return Ok(raw);
+        }
+
+        let core = unsafe { (self.runtime.vsscript.getCore)(self.handle) };
+        let resize_plugin =
+            unsafe { (self.runtime.vsapi.getPluginByNamespace)(c"resize".as_ptr(), core) };
+        if resize_plugin.is_null() {
+            return Err(VsError::FrameFailed {
+                frame: frame_number,
+                message: "VapourSynth resize plugin not available".into(),
+            });
+        }
+
+        let rgb24_id = unsafe {
+            (self.runtime.vsapi.queryVideoFormatID)(CF_RGB, ST_INTEGER, 8, 0, 0, core)
+        };
+        let color = raw.color_props();
+        let w = raw.width(0);
+        let h = raw.height(0);
+        let is_rgb = fmt.colorFamily == CF_RGB;
+
+        let args = unsafe { (self.runtime.vsapi.createMap)() };
+        unsafe {
+            (self.runtime.vsapi.mapSetNode)(args, c"clip".as_ptr(), slot.node, 0);
+            (self.runtime.vsapi.mapSetInt)(args, c"format".as_ptr(), rgb24_id as i64, 0);
+            if !is_rgb {
+                (self.runtime.vsapi.mapSetInt)(
+                    args,
+                    c"matrix_in".as_ptr(),
+                    color.effective_matrix(w, h, false) as i64,
+                    0,
+                );
+                (self.runtime.vsapi.mapSetInt)(
+                    args,
+                    c"range_in".as_ptr(),
+                    i64::from(color.effective_full_range(false)),
+                    0,
+                );
+                if fmt.subSamplingW > 0 || fmt.subSamplingH > 0 {
+                    (self.runtime.vsapi.mapSetInt)(
+                        args,
+                        c"chromaloc_in".as_ptr(),
+                        color.effective_chroma_location(w, h) as i64,
+                        0,
+                    );
+                }
+            }
+        }
+
+        let ret = unsafe { (self.runtime.vsapi.invoke)(resize_plugin, c"Bicubic".as_ptr(), args) };
+        unsafe { (self.runtime.vsapi.freeMap)(args) };
+        if ret.is_null() {
+            return Err(VsError::FrameFailed {
+                frame: frame_number,
+                message: "resize.Bicubic returned null map".into(),
+            });
+        }
+
+        let err_ptr = unsafe { (self.runtime.vsapi.mapGetError)(ret) };
+        if !err_ptr.is_null() {
+            let msg = unsafe { CStr::from_ptr(err_ptr) }.to_string_lossy().into_owned();
+            unsafe { (self.runtime.vsapi.freeMap)(ret) };
+            return Err(VsError::FrameFailed {
+                frame: frame_number,
+                message: msg,
+            });
+        }
+
+        let mut map_err: c_int = 0;
+        let rgb_node = unsafe { (self.runtime.vsapi.mapGetNode)(ret, c"clip".as_ptr(), 0, &mut map_err) };
+        unsafe { (self.runtime.vsapi.freeMap)(ret) };
+        if rgb_node.is_null() || map_err != PE_SUCCESS {
+            return Err(VsError::FrameFailed {
+                frame: frame_number,
+                message: "resize.Bicubic did not return a clip node".into(),
+            });
+        }
+
+        let mut err_buf = [0 as c_char; 1024];
+        let f = unsafe {
+            (self.runtime.vsapi.getFrame)(
+                frame_number as c_int,
+                rgb_node,
+                err_buf.as_mut_ptr(),
+                err_buf.len() as c_int,
+            )
+        };
+        unsafe { (self.runtime.vsapi.freeNode)(rgb_node) };
+        if f.is_null() {
+            let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }
+                .to_string_lossy()
+                .into_owned();
+            return Err(VsError::FrameFailed {
+                frame: frame_number,
+                message: msg,
+            });
+        }
+        Ok(VsFrameRef {
+            runtime: Arc::clone(&self.runtime),
+            ptr: f,
+        })
+    }
 }
 
 impl Drop for VsScriptSession {

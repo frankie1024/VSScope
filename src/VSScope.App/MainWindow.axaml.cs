@@ -37,6 +37,7 @@ public sealed partial class MainWindow : Window
         string LabelB);
 
     private readonly record struct PipetteRequest(int OutputIndex, uint FrameNumber, uint X, uint Y);
+    private readonly record struct LoupeRequest(uint X, uint Y);
 
     private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -57,10 +58,14 @@ public sealed partial class MainWindow : Window
     private readonly SharedFrameBuffer _shm = new();
     private readonly LatestWinsScheduler<FrameRenderRequest> _renderScheduler;
     private readonly LatestWinsScheduler<PipetteRequest> _pipetteScheduler;
+    private readonly LatestWinsScheduler<LoupeRequest> _loupeScheduler;
     private readonly DispatcherTimer _playbackTimer = new();
     private readonly DispatcherTimer _blinkTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly List<ScriptDocument> _documents = [];
     private readonly StringBuilder _logBuffer = new();
+    private readonly ComparisonBasket _basket = new();
+    private readonly List<SceneRange> _sceneRanges = [];
+    private uint? _pendingSceneIn;
 
     private ScriptDocument _activeDoc;
     private IReadOnlyList<OutputDescriptor> _outputs = [];
@@ -94,6 +99,9 @@ public sealed partial class MainWindow : Window
         _pipetteScheduler = new LatestWinsScheduler<PipetteRequest>(
             ExecutePipetteRequestAsync,
             _ => { });
+        _loupeScheduler = new LatestWinsScheduler<LoupeRequest>(
+            ExecuteLoupeRequestAsync,
+            _ => { });
 
         ScriptEditor.SyntaxHighlighting = PythonHighlighting.Definition;
         SecondaryEditor.SyntaxHighlighting = PythonHighlighting.Definition;
@@ -106,7 +114,11 @@ public sealed partial class MainWindow : Window
         ScriptEditor.TextArea.Caret.PositionChanged += (_, _) => UpdateCursorIndicator();
         PreviewHost.ZoomChanged += OnViewportZoomChanged;
         PreviewHost.PixelHovered += OnViewportPixelHovered;
-        PreviewHost.DisplayRectChanged += UpdateWipeHandlePosition;
+        PreviewHost.DisplayRectChanged += rect =>
+        {
+            UpdateWipeHandlePosition(rect);
+            UpdateCropOverlayVisual(rect);
+        };
 
         _worker.StderrReceived += line => Dispatcher.UIThread.Post(() => AppendLog($"[worker] {line}"));
         _playbackTimer.Tick += OnPlaybackTick;
@@ -127,6 +139,8 @@ public sealed partial class MainWindow : Window
             _blinkTimer.Stop();
             _renderScheduler.Dispose();
             _pipetteScheduler.Dispose();
+            _loupeScheduler.Dispose();
+            LoupeView.Dispose();
             PreviewHost.Dispose();
             _shm.Dispose();
             await _worker.DisposeAsync();
@@ -549,6 +563,14 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
                 SeekToFrame(_activeOutput.NumFrames - 1);
                 break;
+            case Key.S when !ctrl:
+                e.Handled = true;
+                await ExportCurrentFramePngAsync();
+                break;
+            case Key.B when !ctrl:
+                e.Handled = true;
+                BookmarkCurrentFrame();
+                break;
             case >= Key.D0 and <= Key.D9 when !ctrl:
                 var targetIdx = e.Key - Key.D0;
                 if (SelectOutputByIndex(targetIdx)) e.Handled = true;
@@ -889,6 +911,327 @@ public sealed partial class MainWindow : Window
         {
             PipetteHudBorder.IsVisible = false;
         }
+    }
+
+    private void OnLoupeToggled(object? sender, RoutedEventArgs e)
+    {
+        if (LoupeToggleButton.IsChecked != true)
+        {
+            LoupeHudBorder.IsVisible = false;
+        }
+    }
+
+    private void OnCropToggled(object? sender, RoutedEventArgs e)
+    {
+        var active = CropToggleButton.IsChecked == true;
+        CropBarBorder.IsVisible = active;
+        CropOverlay.IsVisible = active;
+        UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+    }
+
+    private CropRect CurrentCropRect() => new(
+        (uint)Math.Max(0, (long)(CropLeftBox.Value ?? 0)),
+        (uint)Math.Max(0, (long)(CropRightBox.Value ?? 0)),
+        (uint)Math.Max(0, (long)(CropTopBox.Value ?? 0)),
+        (uint)Math.Max(0, (long)(CropBottomBox.Value ?? 0)));
+
+    private void OnCropValueChanged(object? sender, NumericUpDownValueChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+    }
+
+    private void UpdateCropOverlayVisual(Rect displayRect)
+    {
+        if (_activeOutput is null) return;
+        var crop = CurrentCropRect();
+        var check = CropHelper.Validate(crop, _activeOutput.Width, _activeOutput.Height, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
+        CropStatusText.Text = check.IsValid
+            ? (check.Warning is null
+                ? $"{check.ResultWidth}×{check.ResultHeight} (mod{check.ModX}/mod{check.ModY} OK)"
+                : $"{check.ResultWidth}×{check.ResultHeight} · ⚠ {check.Warning}")
+            : $"⚠ {check.Warning}";
+        CropOverlay.UpdateState(displayRect, _activeOutput.Width, _activeOutput.Height, crop);
+    }
+
+    private void OnCropAlignClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOutput is null) return;
+        var aligned = CropHelper.AlignToSubsampling(
+            CurrentCropRect(), _activeOutput.Width, _activeOutput.Height, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
+        SetCropBoxes(aligned);
+        UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+    }
+
+    private void OnCropResetClicked(object? sender, RoutedEventArgs e)
+    {
+        SetCropBoxes(new CropRect(0, 0, 0, 0));
+        UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+    }
+
+    private void SetCropBoxes(CropRect crop)
+    {
+        _suppressUiEvents = true;
+        try
+        {
+            CropLeftBox.Value = crop.Left;
+            CropRightBox.Value = crop.Right;
+            CropTopBox.Value = crop.Top;
+            CropBottomBox.Value = crop.Bottom;
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+    }
+
+    private void OnInsertCropClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOutput is null) return;
+        var crop = CurrentCropRect();
+        var check = CropHelper.Validate(crop, _activeOutput.Width, _activeOutput.Height, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
+        if (!check.IsValid || crop.IsEmpty)
+        {
+            StatusText.Text = crop.IsEmpty ? "Crop is 0 on all sides." : (check.Warning ?? "Invalid crop.");
+            return;
+        }
+        var clipVar = ScriptPipeline.FindNodeAtOrBeforeLine(_activeDoc.Content, ScriptEditor.TextArea.Caret.Line)?.Name ?? "clip";
+        InsertSnippetIntoEditor(CropHelper.BuildStdCropSnippet(clipVar, crop));
+    }
+
+    private void InsertSnippetIntoEditor(string snippet)
+    {
+        if (string.IsNullOrWhiteSpace(snippet)) return;
+        var doc = ScriptEditor.Document;
+        var offset = ScriptEditor.CaretOffset;
+        var prefix = offset > 0 && doc.GetCharAt(offset - 1) != '\n' ? Environment.NewLine : string.Empty;
+        doc.Insert(offset, prefix + snippet + Environment.NewLine);
+        StatusText.Text = $"Inserted: {snippet.Split('\n')[0]}";
+    }
+
+    private void OnInspectorTabClicked(object? sender, RoutedEventArgs e)
+    {
+        var isProps = ReferenceEquals(sender, TabPropsButton);
+        var isBasket = ReferenceEquals(sender, TabBasketButton);
+        var isScenes = ReferenceEquals(sender, TabScenesButton);
+        TabPropsButton.IsChecked = isProps;
+        TabBasketButton.IsChecked = isBasket;
+        TabScenesButton.IsChecked = isScenes;
+        InspectorPropsPanel.IsVisible = isProps;
+        InspectorBasketPanel.IsVisible = isBasket;
+        InspectorScenesPanel.IsVisible = isScenes;
+        if (isProps && PropsToggleButton.IsChecked == true) ScheduleActiveFrameRender();
+    }
+
+    private void OnBasketAddClicked(object? sender, RoutedEventArgs e) => BookmarkCurrentFrame();
+
+    private void BookmarkCurrentFrame()
+    {
+        if (_activeOutput is null) return;
+        var tc = VideoMetrics.FormatTimecode(_currentFrame, _activeOutput.FpsNum, _activeOutput.FpsDen);
+        if (_basket.Add(_currentFrame, tc))
+        {
+            RebuildBasketList();
+            BasketStatusText.Text = $"Bookmarked frame #{_currentFrame} ({_basket.Items.Count} total).";
+            StatusText.Text = BasketStatusText.Text;
+        }
+    }
+
+    private void OnBasketClearClicked(object? sender, RoutedEventArgs e)
+    {
+        _basket.Clear();
+        RebuildBasketList();
+        BasketStatusText.Text = "Basket cleared.";
+    }
+
+    private void RebuildBasketList()
+    {
+        BasketListPanel.Children.Clear();
+        foreach (var item in _basket.Items)
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 4 };
+            var jumpBtn = new Button
+            {
+                Content = item.Label,
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+                Padding = new Thickness(6, 3),
+                FontFamily = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default,
+                FontSize = 11.5
+            };
+            jumpBtn.Click += (_, _) => SeekToFrame(item.FrameNumber);
+            var delBtn = new Button { Content = "×", Padding = new Thickness(6, 2) };
+            delBtn.Click += (_, _) =>
+            {
+                _basket.Remove(item.FrameNumber);
+                RebuildBasketList();
+            };
+            Grid.SetColumn(delBtn, 1);
+            row.Children.Add(jumpBtn);
+            row.Children.Add(delBtn);
+            BasketListPanel.Children.Add(row);
+        }
+    }
+
+    private async void OnSavePngClicked(object? sender, RoutedEventArgs e) => await ExportCurrentFramePngAsync();
+
+    private async Task ExportCurrentFramePngAsync()
+    {
+        if (_activeOutput is null || !_worker.IsRunning) return;
+        var suggested = $"{SanitizeFileName(_activeOutput.Name)}_f{_currentFrame:000000}.png";
+        var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export Reference PNG (zimg)",
+            SuggestedFileName = suggested,
+            DefaultExtension = "png",
+            FileTypeChoices = [new FilePickerFileType("PNG Image") { Patterns = ["*.png"] }]
+        });
+        var path = picked?.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        try
+        {
+            CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
+            var res = await _worker.ExportPngAsync(_activeOutput.Index, _currentFrame, path, crop);
+            StatusText.Text = $"Exported zimg reference PNG ({res.Width}×{res.Height}) in {res.ElapsedMs:F1} ms -> {res.Path}";
+        }
+        catch (Exception ex)
+        {
+            ReportError("PNG export failed", ex.Message);
+        }
+    }
+
+    private async void OnExportBasketClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOutput is null || !_worker.IsRunning || _basket.Items.Count == 0)
+        {
+            BasketStatusText.Text = "Add at least one frame to the basket first.";
+            return;
+        }
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Select Folder for Basket PNG Export",
+            AllowMultiple = false
+        });
+        var dir = folders.FirstOrDefault()?.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(dir)) return;
+
+        try
+        {
+            CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
+            var exported = 0;
+            foreach (var item in _basket.Items)
+            {
+                foreach (var output in _outputs)
+                {
+                    if (output.NumFrames == 0) continue;
+                    var frameNum = Math.Min(item.FrameNumber, output.NumFrames - 1);
+                    var outputCrop = crop is not null
+                        && crop.Left + crop.Right < output.Width
+                        && crop.Top + crop.Bottom < output.Height
+                        ? crop
+                        : null;
+                    var fileName = $"f{frameNum:000000}_{output.Index}_{SanitizeFileName(output.Name)}.png";
+                    await _worker.ExportPngAsync(output.Index, frameNum, Path.Combine(dir, fileName), outputCrop);
+                    exported++;
+                }
+            }
+            BasketStatusText.Text = $"Exported {exported} deterministic PNG(s) to {dir}";
+            StatusText.Text = BasketStatusText.Text;
+        }
+        catch (Exception ex)
+        {
+            ReportError("Basket export failed", ex.Message);
+        }
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var sb = new StringBuilder(name.Length);
+        foreach (var ch in name)
+        {
+            sb.Append(invalid.Contains(ch) || char.IsWhiteSpace(ch) ? '_' : ch);
+        }
+        return sb.Length > 0 ? sb.ToString() : "output";
+    }
+
+    private void OnSceneMarkInClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOutput is null) return;
+        _pendingSceneIn = _currentFrame;
+        PendingSceneInText.Text = $"In: #{_currentFrame} (seek and click Mark Out)";
+        PendingSceneInText.IsVisible = true;
+    }
+
+    private void OnSceneMarkOutClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOutput is null) return;
+        var start = _pendingSceneIn ?? _currentFrame;
+        _pendingSceneIn = null;
+        PendingSceneInText.IsVisible = false;
+        _sceneRanges.Add(SceneRangeHelper.Normalize(start, _currentFrame));
+        _sceneRanges.Sort((a, b) => a.StartFrame.CompareTo(b.StartFrame));
+        RebuildSceneRangesList();
+    }
+
+    private void OnSceneClearClicked(object? sender, RoutedEventArgs e)
+    {
+        _pendingSceneIn = null;
+        PendingSceneInText.IsVisible = false;
+        _sceneRanges.Clear();
+        RebuildSceneRangesList();
+    }
+
+    private void RebuildSceneRangesList()
+    {
+        SceneRangesListPanel.Children.Clear();
+        foreach (var range in _sceneRanges.ToArray())
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 4 };
+            var jumpBtn = new Button
+            {
+                Content = range.Label,
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+                Padding = new Thickness(6, 3),
+                FontFamily = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default,
+                FontSize = 11.5
+            };
+            jumpBtn.Click += (_, _) => SeekToFrame(range.StartFrame);
+            var delBtn = new Button { Content = "×", Padding = new Thickness(6, 2) };
+            delBtn.Click += (_, _) =>
+            {
+                _sceneRanges.Remove(range);
+                RebuildSceneRangesList();
+            };
+            Grid.SetColumn(delBtn, 1);
+            row.Children.Add(jumpBtn);
+            row.Children.Add(delBtn);
+            SceneRangesListPanel.Children.Add(row);
+        }
+    }
+
+    private void OnInsertReplaceRangesClicked(object? sender, RoutedEventArgs e)
+    {
+        var clipVar = ScriptPipeline.FindNodeAtOrBeforeLine(_activeDoc.Content, ScriptEditor.TextArea.Caret.Line)?.Name ?? "clip";
+        InsertSnippetIntoEditor(SceneRangeHelper.BuildReplaceRangesSnippet(_sceneRanges, clipVar, "flt"));
+    }
+
+    private async void OnCopyReplaceRangesClicked(object? sender, RoutedEventArgs e) =>
+        await CopySnippetAsync(SceneRangeHelper.BuildReplaceRangesSnippet(_sceneRanges));
+
+    private async void OnCopyZonesClicked(object? sender, RoutedEventArgs e) =>
+        await CopySnippetAsync(SceneRangeHelper.BuildEncoderZones(_sceneRanges));
+
+    private async void OnCopyAv1anZonesClicked(object? sender, RoutedEventArgs e) =>
+        await CopySnippetAsync(SceneRangeHelper.BuildAv1anZones(_sceneRanges));
+
+    private async Task CopySnippetAsync(string text)
+    {
+        if (Clipboard is null || string.IsNullOrWhiteSpace(text)) return;
+        await Clipboard.SetTextAsync(text);
+        StatusText.Text = "Copied to clipboard.";
     }
 
     private void OnPropsToggled(object? sender, RoutedEventArgs e)
@@ -1243,6 +1586,7 @@ public sealed partial class MainWindow : Window
                 CompareBadgeBText.Text = c.LabelB;
                 UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
             }
+            UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
             UpdatePreviewMetrics(output, rendered, req.View);
         });
     }
@@ -1284,7 +1628,25 @@ public sealed partial class MainWindow : Window
 
     private void OnViewportPixelHovered(uint? x, uint? y)
     {
-        if (PipetteToggleButton.IsChecked != true || _activeOutput is null || x is null || y is null)
+        var wantPipette = PipetteToggleButton.IsChecked == true;
+        var wantLoupe = LoupeToggleButton.IsChecked == true;
+        if (_activeOutput is null || x is null || y is null)
+        {
+            PipetteHudBorder.IsVisible = false;
+            LoupeHudBorder.IsVisible = false;
+            return;
+        }
+
+        if (wantLoupe)
+        {
+            _loupeScheduler.Schedule(new LoupeRequest(x.Value, y.Value));
+        }
+        else
+        {
+            LoupeHudBorder.IsVisible = false;
+        }
+
+        if (!wantPipette)
         {
             PipetteHudBorder.IsVisible = false;
             return;
@@ -1356,12 +1718,32 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    private async Task ExecuteLoupeRequestAsync(LoupeRequest req, CancellationToken ct)
+    {
+        if (!_worker.IsRunning) return;
+        var patch = await _worker.SamplePatchAsync(req.X, req.Y, radius: 7, ct).ConfigureAwait(false);
+        if (_isClosing) return;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (LoupeToggleButton.IsChecked == true)
+            {
+                LoupeView.UpdatePatch((int)patch.Width, (int)patch.Height, patch.Rgba);
+                LoupeCoordText.Text = $"Loupe ({req.X}, {req.Y})";
+                LoupeHudBorder.IsVisible = true;
+            }
+        });
+    }
+
     private async void OnRestartWorkerClicked(object? sender, RoutedEventArgs e)
     {
         StopPlayback();
         _blinkTimer.Stop();
         _renderScheduler.ClearPending();
         _pipetteScheduler.ClearPending();
+        _loupeScheduler.ClearPending();
+        LoupeHudBorder.IsVisible = false;
+        PipetteHudBorder.IsVisible = false;
         _activeOutput = null;
         _hasPinnedSnapshot = false;
         PreviewHost.ResetSurface();
