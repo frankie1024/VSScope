@@ -82,6 +82,7 @@ public sealed partial class MainWindow : Window
     private IReadOnlyList<PluginDescriptor> _pluginCatalog = [];
     private IReadOnlyList<ScriptDiagnostic> _latestDiagnostics = [];
     private CompletionWindow? _completionWindow;
+    private MonitorWindow? _monitorWindow;
     private uint? _pendingSceneIn;
     private string? _fePipeName;
 
@@ -186,6 +187,7 @@ public sealed partial class MainWindow : Window
         {
             _isClosing = true;
             _completionWindow?.Close();
+            _monitorWindow?.Close();
             _playbackTimer.Stop();
             _blinkTimer.Stop();
             _diagDebounceTimer.Stop();
@@ -571,6 +573,12 @@ public sealed partial class MainWindow : Window
             e.Handled = true;
             PreviewOnlyToggle.IsChecked = !(PreviewOnlyToggle.IsChecked == true);
             OnPreviewOnlyToggled(null, new RoutedEventArgs());
+            return;
+        }
+        if (e.Key == Key.F11)
+        {
+            e.Handled = true;
+            ToggleMonitorWindow();
             return;
         }
         if (e.Key == Key.F9)
@@ -1688,6 +1696,26 @@ public sealed partial class MainWindow : Window
 
     private async void OnSavePngClicked(object? sender, RoutedEventArgs e) => await ExportCurrentFramePngAsync();
 
+    private void OnMonitorWindowClicked(object? sender, RoutedEventArgs e) => ToggleMonitorWindow();
+
+    private void ToggleMonitorWindow()
+    {
+        if (_monitorWindow is not null)
+        {
+            _monitorWindow.Close();
+            return;
+        }
+        var mon = new MonitorWindow();
+        mon.MonitorKeyPressed += ev => OnWindowKeyDown(mon, ev);
+        mon.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_monitorWindow, mon)) _monitorWindow = null;
+        };
+        _monitorWindow = mon;
+        mon.Show();
+        ScheduleActiveFrameRender();
+    }
+
     private async Task ExportCurrentFramePngAsync()
     {
         if (_activeOutput is null || !_worker.IsRunning) return;
@@ -2245,11 +2273,23 @@ public sealed partial class MainWindow : Window
             {
                 await PreviewHost.PresentExternalSurfaceAsync(ext);
                 ViewportPlaceholder.IsVisible = false;
+                if (_monitorWindow is { IsVisible: true } mon && !_isClosing)
+                {
+                    var sar = VideoMetrics.ComputeSarRatio(rendered.Color.SarNum, rendered.Color.SarDen);
+                    var hud = $"#{rendered.FrameNumber} · {VideoMetrics.FormatTimecode(rendered.FrameNumber, output.FpsNum, output.FpsDen)} · {rendered.Width}×{rendered.Height} · {PreviewHost.ActiveTransportLabel}";
+                    await mon.PresentExternalAsync(ext, SarToggleButton.IsChecked == true, sar, hud);
+                }
             }
             else if (rendered.ShmBytesWritten == w * h * 4)
             {
                 PreviewHost.PresentShmFrame(_shm, w, h);
                 ViewportPlaceholder.IsVisible = false;
+                if (_monitorWindow is { IsVisible: true } mon && !_isClosing)
+                {
+                    var sar = VideoMetrics.ComputeSarRatio(rendered.Color.SarNum, rendered.Color.SarDen);
+                    var hud = $"#{rendered.FrameNumber} · {VideoMetrics.FormatTimecode(rendered.FrameNumber, output.FpsNum, output.FpsDen)} · {rendered.Width}×{rendered.Height} · SHM";
+                    mon.PresentShm(_shm, w, h, SarToggleButton.IsChecked == true, sar, hud);
+                }
             }
 
             if (req.Compare is { } c)
@@ -2424,6 +2464,7 @@ public sealed partial class MainWindow : Window
         WorstFramesListPanel.Children.Clear();
         WorstFramesScroll.IsVisible = false;
         PreviewHost.ResetSurface();
+        _monitorWindow?.ResetSurface();
         StatusText.Text = "Restarting isolated vsscope-worker...";
         await EnsureWorkerStartedAsync();
     }

@@ -1,0 +1,35 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:VSScope.App.Controls"
+        x:Class="VSScope.App.MonitorWindow"
+        Title="VSScope Monitor (F11)"
+        WindowState="FullScreen"
+        SystemDecorations="None"
+        Background="#FF000000">
+  <Grid Background="#FF000000">
+    <controls:GpuPreviewHost x:Name="MonitorHost" />
+
+    <!-- Minimal Fullscreen Monitor HUD -->
+    <Border x:Name="HudBar"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Bottom"
+            Margin="0,0,0,18"
+            Padding="14,7"
+            Background="#CC0E1116"
+            BorderBrush="#55FFFFFF"
+            BorderThickness="1"
+            CornerRadius="8">
+      <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+        <TextBlock x:Name="HudInfoText"
+                   FontFamily="{StaticResource AppMonoFont}"
+                   FontSize="12"
+                   Foreground="White"
+                   VerticalAlignment="Center"
+                   Text="Monitor ready" />
+        <Button Content="Fit" Padding="8,2" FontSize="11.5" Click="OnFitClicked" />
+        <Button Content="1:1" Padding="8,2" FontSize="11.5" Click="OnOneToOneClicked" />
+        <Button Content="Exit (F11 / Esc)" Padding="8,2" FontSize="11.5" Click="OnExitClicked" />
+      </StackPanel>
+    </Border>
+  </Grid>
+</Window>

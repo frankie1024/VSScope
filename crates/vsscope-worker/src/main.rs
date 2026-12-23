@@ -148,6 +148,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 let vs_version = session.version_summary();
                 match VulkanVideoPipeline::new_for_ui(preferred_luid, ui_pid) {
                     Ok(pipe) => {
+                        let _ = session.align_vulkan_device_to_luid(pipe.gpu_luid.or(preferred_luid));
                         let resp = WorkerResponse::Ready {
                             vs_version,
                             vs_api_version: runtime.vs_api_version,
@@ -970,5 +971,29 @@ b_shifted.set_output(3)
 
         let ok = "import vapoursynth as vs\ncore = vs.core\nc = core.std.BlankClip()\nc.set_output(0)\n";
         assert!(diagnostics::diagnose_script(ok, "ok.vpy", &plugins).is_empty());
+    }
+
+    #[test]
+    fn r82_vsvulkan4_enumerate_and_gpu_upload_roundtrip() {
+        let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
+        let vk_devs = runtime.enumerate_vulkan_devices();
+        assert!(!vk_devs.is_empty(), "R82 VSVULKANAPI should enumerate local Vulkan devices");
+
+        let mut sess = VsScriptSession::new(Arc::clone(&runtime)).expect("session");
+        let aligned = sess.align_vulkan_device_to_luid(None);
+        assert!(aligned.is_some(), "align_vulkan_device_to_luid should pick a usable Vulkan 1.4 device");
+
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+clip = core.std.BlankClip(width=128, height=72, format=vs.YUV420P8, length=2, color=[144, 128, 128])
+if hasattr(core.std, "GPUUpload"):
+    clip = core.std.GPUUpload(clip)
+clip.set_output(0)
+"#;
+        let outs = sess.reload(script, "gpu_upload.vpy", None, false).expect("eval GPUUpload");
+        assert_eq!(outs.len(), 1);
+        let frame = sess.get_frame(0, 0).expect("frame from GPUUpload");
+        assert_eq!(frame.sample_pixel(16, 16, None).planes[0].raw, 144.0);
     }
 }

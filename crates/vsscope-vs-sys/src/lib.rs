@@ -241,6 +241,59 @@ pub struct PluginFunctionInfo {
     pub return_type: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct VsVulkanDeviceInfo {
+    pub index: i32,
+    pub name: String,
+    pub api_version: u32,
+    pub usable: bool,
+    pub luid: Option<[u8; 8]>,
+}
+
+impl VsRuntime {
+    pub fn enumerate_vulkan_devices(&self) -> Vec<VsVulkanDeviceInfo> {
+        if self.vs_api_version < VAPOURSYNTH_API_43 {
+            return Vec::new();
+        }
+        let vk_api = unsafe { (self.vsapi.getVulkanAPI)() };
+        if vk_api.is_null() {
+            return Vec::new();
+        }
+        let mut err = [0 as c_char; 256];
+        let count = unsafe {
+            ((*vk_api).enumerateVulkanDevices)(ptr::null_mut(), 0, err.as_mut_ptr(), err.len() as c_int)
+        };
+        if count <= 0 {
+            return Vec::new();
+        }
+        let mut raw: Vec<VSVulkanDeviceListEntry> = (0..count as usize)
+            .map(|_| unsafe { std::mem::zeroed() })
+            .collect();
+        let written = unsafe {
+            ((*vk_api).enumerateVulkanDevices)(
+                raw.as_mut_ptr(),
+                count,
+                err.as_mut_ptr(),
+                err.len() as c_int,
+            )
+        };
+        if written <= 0 {
+            return Vec::new();
+        }
+        raw.into_iter()
+            .take(written as usize)
+            .enumerate()
+            .map(|(idx, e)| VsVulkanDeviceInfo {
+                index: idx as i32,
+                name: cstr_opt(e.deviceName.as_ptr()),
+                api_version: e.apiVersion,
+                usable: e.usable != 0,
+                luid: (e.deviceLUIDValid != 0).then_some(e.deviceLUID),
+            })
+            .collect()
+    }
+}
+
 const PREVIEW_SHIM_PRELUDE: &str = r#"
 def __vsscope_install_shims():
     import sys, types, vapoursynth as _vs
@@ -321,6 +374,56 @@ impl VsScriptSession {
     pub fn introspect_plugins(&self) -> Vec<PluginInfo> {
         let core = unsafe { (self.runtime.vsscript.getCore)(self.handle) };
         self.runtime.introspect_plugins_from_core(core)
+    }
+
+    /// Aligns VapourSynth R82's internal Vulkan 1.4 device to the same physical GPU LUID
+    /// as Avalonia / vsscope-gpu before any GPU filter activates.
+    pub fn align_vulkan_device_to_luid(&self, preferred_luid: Option<[u8; 8]>) -> Option<String> {
+        if self.runtime.vs_api_version < VAPOURSYNTH_API_43 {
+            return None;
+        }
+        let vk_api = unsafe { (self.runtime.vsapi.getVulkanAPI)() };
+        if vk_api.is_null() {
+            return None;
+        }
+        let core = unsafe { (self.runtime.vsscript.getCore)(self.handle) };
+        if core.is_null() {
+            return None;
+        }
+        let devices = self.runtime.enumerate_vulkan_devices();
+        let chosen = preferred_luid
+            .and_then(|want| {
+                devices
+                    .iter()
+                    .find(|d| d.usable && d.luid == Some(want))
+            })
+            .or_else(|| devices.iter().find(|d| d.usable))?;
+
+        let mut err = [0 as c_char; 256];
+        let rc = unsafe {
+            ((*vk_api).setVulkanDevice)(core, chosen.index, err.as_mut_ptr(), err.len() as c_int)
+        };
+        (rc == 0).then(|| chosen.name.clone())
+    }
+
+    pub fn vulkan_core_device_name(&self) -> Option<String> {
+        if self.runtime.vs_api_version < VAPOURSYNTH_API_43 {
+            return None;
+        }
+        let vk_api = unsafe { (self.runtime.vsapi.getVulkanAPI)() };
+        if vk_api.is_null() {
+            return None;
+        }
+        let core = unsafe { (self.runtime.vsscript.getCore)(self.handle) };
+        if core.is_null() {
+            return None;
+        }
+        let mut info: VSVulkanCoreInfo = unsafe { std::mem::zeroed() };
+        let mut err = [0 as c_char; 256];
+        let rc = unsafe {
+            ((*vk_api).getVulkanCoreInfo)(core, &mut info, err.as_mut_ptr(), err.len() as c_int)
+        };
+        (rc == 0).then(|| cstr_opt(info.deviceName.as_ptr()))
     }
 
     pub fn evaluate(

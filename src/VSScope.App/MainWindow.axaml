@@ -565,7 +565,8 @@
               <ToggleButton x:Name="CropToggleButton" Content="Crop" Margin="0,0,6,4" Click="OnCropToggled" ToolTip.Tip="Interactive crop overlay &amp; std.Crop generator" />
               <ToggleButton x:Name="FieldsToggleButton" Content="Fields" Margin="0,0,6,4" Click="OnViewOptionClicked" ToolTip.Tip="GPU separate fields view" />
               <ToggleButton x:Name="PropsToggleButton" Content="Inspector" Margin="0,0,6,4" Click="OnPropsToggled" ToolTip.Tip="Toggle Props / Basket / Scenes drawer" />
-              <Button Content="Save PNG (S)" Margin="0,0,10,4" Click="OnSavePngClicked" ToolTip.Tip="Export deterministic zimg reference PNG (S)" />
+              <Button Content="Save PNG (S)" Margin="0,0,6,4" Click="OnSavePngClicked" ToolTip.Tip="Export deterministic zimg reference PNG (S)" />
+              <Button Content="F11 Monitor" Margin="0,0,10,4" Click="OnMonitorWindowClicked" ToolTip.Tip="Open distraction-free fullscreen monitor window (F11)" />
 
               <ComboBox x:Name="ToneMapComboBox" Width="122" Margin="0,0,6,4" SelectedIndex="0" SelectionChanged="OnViewOptionChanged" ToolTip.Tip="HDR Tone Mapping (OFF by default)">
                 <ComboBoxItem Content="HDR: Raw" Tag="passthrough" />

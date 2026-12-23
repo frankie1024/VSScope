@@ -81,8 +81,76 @@ pub struct VSScript {
     _private: [u8; 0],
 }
 #[repr(C)]
+pub struct VSVulkanDeviceListEntry {
+    pub deviceName: [c_char; 256],
+    pub apiVersion: u32,
+    pub deviceType: c_int,
+    pub deviceMemory: i64,
+    pub usable: c_int,
+    pub unusableReason: [c_char; 256],
+    pub deviceUUID: [u8; 16],
+    pub deviceLUID: [u8; 8],
+    pub deviceNodeMask: u32,
+    pub deviceLUIDValid: c_int,
+}
+
+#[repr(C)]
+pub struct VSVulkanCoreInfo {
+    pub deviceName: [c_char; 256],
+    pub deviceMemory: i64,
+    pub budget: i64,
+    pub allocated: i64,
+    pub limit: i64,
+    pub deviceUUID: [u8; 16],
+    pub deviceLUID: [u8; 8],
+    pub deviceNodeMask: u32,
+    pub deviceLUIDValid: c_int,
+    pub exportHandleType: c_int,
+    pub semaphoreExportHandleType: c_int,
+    pub unifiedMemory: c_int,
+}
+
+#[repr(C)]
+pub struct VSVulkanPlaneInfo {
+    pub buffer: u64,
+    pub bufferSize: u64,
+    pub readySemaphore: u64,
+    pub readyValue: u64,
+}
+
+// Prefix of VSVULKANAPI matching VSVulkan4.h (VapourSynth API 4.3 / R82) exact field order.
+#[repr(C)]
 pub struct VSVULKANAPI {
-    _private: [u8; 0],
+    pub enumerateVulkanDevices: unsafe extern "C" fn(
+        entries: *mut VSVulkanDeviceListEntry,
+        maxEntries: c_int,
+        errorMessage: *mut c_char,
+        errorMessageSize: c_int,
+    ) -> c_int,
+    pub setVulkanDevice: unsafe extern "C" fn(
+        core: *mut VSCore,
+        deviceIndex: c_int,
+        errorMessage: *mut c_char,
+        errorMessageSize: c_int,
+    ) -> c_int,
+    pub getVulkanCoreInfo: unsafe extern "C" fn(
+        core: *mut VSCore,
+        info: *mut VSVulkanCoreInfo,
+        errorMessage: *mut c_char,
+        errorMessageSize: c_int,
+    ) -> c_int,
+    pub setMaxVRAMUse: unsafe extern "C" fn(bytes: i64, core: *mut VSCore) -> i64,
+    pub getVulkanHandles: *const c_void,
+    pub getVulkanFunctions: *const c_void,
+    pub lockVulkanQueue: unsafe extern "C" fn(core: *mut VSCore, queue: c_int),
+    pub unlockVulkanQueue: unsafe extern "C" fn(core: *mut VSCore, queue: c_int),
+    pub newGPUVideoFrame: *const c_void,
+    pub getGPUPlane: unsafe extern "C" fn(
+        frame: *const VSFrame,
+        plane: c_int,
+        info: *mut VSVulkanPlaneInfo,
+    ) -> c_int,
+    pub setGPUPlaneProducer: *const c_void,
 }
 
 #[repr(C)]

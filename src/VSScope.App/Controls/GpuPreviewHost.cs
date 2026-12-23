@@ -105,7 +105,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         UpdateLayoutAndRedraw();
     }
 
-    public async Task PresentExternalSurfaceAsync(SharedSurfaceInfo info)
+    public async Task PresentExternalSurfaceAsync(SharedSurfaceInfo info, bool takeHandleOwnership = true)
     {
         if (_interop is null || _surface is null || _interop.IsLost)
         {
@@ -130,7 +130,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
                 new PlatformHandle(handle, KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureNtHandle),
                 props);
             _importedSurfaceId = info.SurfaceId;
-            _ownedWin32Handle = handle;
+            _ownedWin32Handle = takeHandleOwnership ? handle : IntPtr.Zero;
         }
 
         if (info.KeyedMutex)
