@@ -3,6 +3,23 @@
 **/*.rs.bk
 *.pdb
 
+# .NET / Avalonia
+bin/
+obj/
+*.user
+*.suo
+TestResults/
+
+# Local dev notes, internal specs, early drafts, and scratch artifacts (NEVER push)
+.local/
+docs/internal/
+docs/drafts/
+scratch/
+*.draft.md
+*.notes.md
+NOTES.md
+TODO.local.md
+
 # Python / VapourSynth local artifacts
 __pycache__/
 *.py[cod]
