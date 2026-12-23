@@ -139,6 +139,35 @@ public static partial class ScriptPipeline
             """;
     }
 
+    public static string BuildCompareDraft(string pathA, string pathB)
+    {
+        static string EscapePy(string p) => p.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        var escA = EscapePy(pathA);
+        var escB = EscapePy(pathB);
+        var nameA = EscapePy(Path.GetFileName(pathA));
+        var nameB = EscapePy(Path.GetFileName(pathB));
+        return $$"""
+            import vapoursynth as vs
+            from vsview import set_output
+
+            core = vs.core
+
+            def _open_src(p):
+                if hasattr(core, "bs"):
+                    return core.bs.VideoSource(p)
+                if hasattr(core, "ffms2"):
+                    return core.ffms2.Source(p)
+                if hasattr(core, "lsmas"):
+                    return core.lsmas.LWLibavSource(p)
+                raise RuntimeError("No source plugin found (install bestsource, ffms2, or lsmas).")
+
+            src_a = _open_src("{{escA}}")
+            src_b = _open_src("{{escB}}")
+            set_output(src_a, "A: {{nameA}}", index=0)
+            set_output(src_b, "B: {{nameB}}", index=1)
+            """;
+    }
+
     public static bool TryParseErrorLine(string? errorMessage, out int lineNumber)
     {
         lineNumber = 0;

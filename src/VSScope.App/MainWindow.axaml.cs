@@ -38,6 +38,13 @@ public sealed partial class MainWindow : Window
 
     private readonly record struct PipetteRequest(int OutputIndex, uint FrameNumber, uint X, uint Y);
     private readonly record struct LoupeRequest(uint X, uint Y);
+    private readonly record struct PluginFunctionItem(string Namespace, string Name, string Arguments)
+    {
+        public string Display => string.IsNullOrEmpty(Arguments)
+            ? $"{Namespace}.{Name}()"
+            : $"{Namespace}.{Name}({Arguments})";
+        public override string ToString() => Display;
+    }
 
     private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -66,7 +73,11 @@ public sealed partial class MainWindow : Window
     private readonly ComparisonBasket _basket = new();
     private readonly List<SceneRange> _sceneRanges = [];
     private readonly List<ChapterEntry> _chapters = [];
+    private readonly InstanceBridgeServer _instanceBridge = new();
+    private readonly CliRequest? _initialRequest;
+    private readonly List<PluginFunctionItem> _allPluginFunctions = [];
     private uint? _pendingSceneIn;
+    private string? _fePipeName;
 
     private ScriptDocument _activeDoc;
     private IReadOnlyList<OutputDescriptor> _outputs = [];
@@ -89,10 +100,15 @@ public sealed partial class MainWindow : Window
     private bool _draggingWipe;
     private bool _blinkShowB;
 
-    public MainWindow()
+    public MainWindow() : this(null) { }
+
+    public MainWindow(CliRequest? initialRequest)
     {
+        _initialRequest = initialRequest;
+        _fePipeName = initialRequest?.FePipeName ?? Environment.GetEnvironmentVariable("VSSCOPE_FE_PIPE");
         InitializeComponent();
         _suppressUiEvents = false;
+        SendToFeButton.IsVisible = !string.IsNullOrWhiteSpace(_fePipeName);
 
         _renderScheduler = new LatestWinsScheduler<FrameRenderRequest>(
             ExecuteRenderRequestAsync,
@@ -132,7 +148,16 @@ public sealed partial class MainWindow : Window
 
         AddHandler(DragDrop.DropEvent, OnFileDropped);
         KeyDown += OnWindowKeyDown;
-        Opened += async (_, _) => await EnsureWorkerStartedAsync();
+        _instanceBridge.RequestReceived += req => Dispatcher.UIThread.Post(async () => await ApplyCliRequestAsync(req));
+        Opened += async (_, _) =>
+        {
+            _instanceBridge.Start();
+            await EnsureWorkerStartedAsync();
+            if (_initialRequest is not null)
+            {
+                await ApplyCliRequestAsync(_initialRequest);
+            }
+        };
         Closed += async (_, _) =>
         {
             _isClosing = true;
@@ -144,6 +169,7 @@ public sealed partial class MainWindow : Window
             LoupeView.Dispose();
             PreviewHost.Dispose();
             _shm.Dispose();
+            await _instanceBridge.DisposeAsync();
             await _worker.DisposeAsync();
         };
     }
@@ -182,6 +208,7 @@ public sealed partial class MainWindow : Window
             var transport = _workerSupportsZeroCopy ? "Zero-Copy GPU" : "SHM Fallback";
             RuntimeBadge.Text = $"{info.VsVersion} · {info.GpuName ?? "CPU"} · {transport}";
             StatusText.Text = "Worker ready.";
+            await LoadPluginCatalogAsync();
         }
         catch (Exception ex)
         {
@@ -510,6 +537,12 @@ public sealed partial class MainWindow : Window
             OnPreviewOnlyToggled(null, new RoutedEventArgs());
             return;
         }
+        if (e.Key == Key.F9)
+        {
+            e.Handled = true;
+            await SendOrExportCleanScriptAsync();
+            return;
+        }
         if (ctrl && e.Key == Key.S)
         {
             e.Handled = true;
@@ -536,8 +569,12 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // Preview navigation hotkeys apply only when text editor does not hold keyboard focus.
-        if (ScriptEditor.TextArea.IsFocused || SecondaryEditor.TextArea.IsFocused || FrameNumberBox.IsKeyboardFocusWithin || StepSizeBox.IsKeyboardFocusWithin)
+        // Preview navigation hotkeys apply only when text editor or input boxes do not hold keyboard focus.
+        if (ScriptEditor.TextArea.IsFocused
+            || SecondaryEditor.TextArea.IsFocused
+            || FrameNumberBox.IsKeyboardFocusWithin
+            || StepSizeBox.IsKeyboardFocusWithin
+            || e.Source is TextBox)
         {
             return;
         }
@@ -1221,13 +1258,183 @@ public sealed partial class MainWindow : Window
         var isProps = ReferenceEquals(sender, TabPropsButton);
         var isBasket = ReferenceEquals(sender, TabBasketButton);
         var isScenes = ReferenceEquals(sender, TabScenesButton);
+        var isPlugins = ReferenceEquals(sender, TabPluginsButton);
         TabPropsButton.IsChecked = isProps;
         TabBasketButton.IsChecked = isBasket;
         TabScenesButton.IsChecked = isScenes;
+        TabPluginsButton.IsChecked = isPlugins;
         InspectorPropsPanel.IsVisible = isProps;
         InspectorBasketPanel.IsVisible = isBasket;
         InspectorScenesPanel.IsVisible = isScenes;
+        InspectorPluginsPanel.IsVisible = isPlugins;
         if (isProps && PropsToggleButton.IsChecked == true) ScheduleActiveFrameRender();
+    }
+
+    private async Task LoadPluginCatalogAsync()
+    {
+        if (!_worker.IsRunning || _isClosing) return;
+        try
+        {
+            var res = await _worker.IntrospectPluginsAsync();
+            if (_isClosing) return;
+            _allPluginFunctions.Clear();
+            foreach (var p in res.Plugins)
+            {
+                foreach (var f in p.Functions)
+                {
+                    _allPluginFunctions.Add(new PluginFunctionItem(p.Namespace, f.Name, f.Arguments));
+                }
+            }
+            PluginSummaryText.Text = $"{res.PluginCount} plugins · {_allPluginFunctions.Count} funcs ({res.ElapsedMs:F2} ms)";
+            RefreshPluginFilter();
+        }
+        catch (Exception ex)
+        {
+            PluginSummaryText.Text = $"Introspection failed: {ex.Message}";
+        }
+    }
+
+    private void OnPluginSearchChanged(object? sender, TextChangedEventArgs e) => RefreshPluginFilter();
+
+    private void RefreshPluginFilter()
+    {
+        var query = PluginSearchBox.Text?.Trim();
+        if (string.IsNullOrEmpty(query))
+        {
+            PluginFunctionsList.ItemsSource = _allPluginFunctions.Take(250).ToArray();
+            return;
+        }
+
+        var filtered = _allPluginFunctions
+            .Where(item => item.Display.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .Take(250)
+            .ToArray();
+        PluginFunctionsList.ItemsSource = filtered;
+    }
+
+    private void OnPluginFunctionDoubleTapped(object? sender, TappedEventArgs e) => InsertSelectedPluginFunction();
+
+    private void OnInsertPluginFunctionClicked(object? sender, RoutedEventArgs e) => InsertSelectedPluginFunction();
+
+    private void InsertSelectedPluginFunction()
+    {
+        if (PluginFunctionsList.SelectedItem is not PluginFunctionItem item) return;
+        var clipVar = ScriptPipeline.FindNodeAtOrBeforeLine(_activeDoc.Content, ScriptEditor.TextArea.Caret.Line)?.Name ?? "clip";
+        var takesClip = item.Arguments.Contains(":vnode", StringComparison.OrdinalIgnoreCase)
+            || item.Arguments.StartsWith("clip:", StringComparison.OrdinalIgnoreCase);
+        var call = takesClip
+            ? $"{clipVar} = core.{item.Namespace}.{item.Name}({clipVar})"
+            : $"clip = core.{item.Namespace}.{item.Name}()";
+        InsertSnippetIntoEditor(call);
+    }
+
+    private async void OnSendToFeClicked(object? sender, RoutedEventArgs e) => await SendOrExportCleanScriptAsync();
+
+    private async Task SendOrExportCleanScriptAsync()
+    {
+        var cleaned = ScriptCleanupHelper.CleanForEncode(_activeDoc.Content);
+        if (string.IsNullOrWhiteSpace(cleaned))
+        {
+            StatusText.Text = "Script is empty.";
+            return;
+        }
+
+        var pipe = string.IsNullOrWhiteSpace(_fePipeName) ? FeBridgeClient.DefaultPipeName : _fePipeName;
+        var msg = new FeBridgeMessage("encode_script", _activeDoc.FilePath, cleaned, "ready");
+        var (sent, reply) = await FeBridgeClient.TrySendAsync(msg, pipe);
+        if (sent)
+        {
+            StatusText.Text = string.IsNullOrWhiteSpace(reply)
+                ? $"Sent cleaned script to FlowEncode ({pipe})."
+                : $"FlowEncode: {reply}";
+            return;
+        }
+
+        if (Clipboard is not null)
+        {
+            await Clipboard.SetTextAsync(cleaned);
+            StatusText.Text = "FlowEncode bridge not connected — cleaned encode script copied to clipboard.";
+        }
+        else
+        {
+            StatusText.Text = "FlowEncode bridge not connected.";
+        }
+    }
+
+    private async Task ApplyCliRequestAsync(CliRequest req)
+    {
+        if (_isClosing) return;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(req.FePipeName))
+            {
+                _fePipeName = req.FePipeName;
+                SendToFeButton.IsVisible = true;
+            }
+
+            if (req.Theme is "dark" or "light" or "system")
+            {
+                _suppressUiEvents = true;
+                try
+                {
+                    ThemeComboBox.SelectedIndex = req.Theme switch { "dark" => 1, "light" => 2, _ => 0 };
+                }
+                finally
+                {
+                    _suppressUiEvents = false;
+                }
+                OnThemeChanged(null, new SelectionChangedEventArgs(SelectingItemsControl.SelectionChangedEvent, Array.Empty<object>(), Array.Empty<object>()));
+            }
+
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+
+            switch (req.Action)
+            {
+                case "open" or "preview" when !string.IsNullOrWhiteSpace(req.Path) && File.Exists(req.Path):
+                    await OpenLocalPathAsync(req.Path);
+                    if (req.Frame is { } openFrame) SeekToFrame(openFrame);
+                    break;
+
+                case "compare" when !string.IsNullOrWhiteSpace(req.Path) && !string.IsNullOrWhiteSpace(req.PathB):
+                    if (!File.Exists(req.Path) || !File.Exists(req.PathB))
+                    {
+                        StatusText.Text = "Compare file not found.";
+                        break;
+                    }
+                    var draft = ScriptPipeline.BuildCompareDraft(req.Path, req.PathB);
+                    var tabTitle = $"Compare {Path.GetFileNameWithoutExtension(req.Path)} vs {Path.GetFileNameWithoutExtension(req.PathB)}.vpy";
+                    OpenOrCreateTab(tabTitle, draft, null);
+                    await EvaluateAndRenderAsync();
+                    if (_outputs.Count >= 2)
+                    {
+                        _suppressUiEvents = true;
+                        try
+                        {
+                            _compareMode = "wipe";
+                            CompareModeComboBox.SelectedIndex = 1;
+                            SelectComboByTag(CompareOutputAComboBox, _outputs[0].Index, 0);
+                            SelectComboByTag(CompareOutputBComboBox, _outputs[1].Index, 1);
+                        }
+                        finally
+                        {
+                            _suppressUiEvents = false;
+                        }
+                        UpdateCompareUiVisibility();
+                        if (req.Frame is { } cmpFrame) SeekToFrame(cmpFrame);
+                        else ScheduleActiveFrameRender();
+                    }
+                    break;
+
+                case "goto" when req.Frame is { } gotoFrame:
+                    SeekToFrame(gotoFrame);
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            ReportError("Bridge command failed", ex.Message);
+        }
     }
 
     private void OnBasketAddClicked(object? sender, RoutedEventArgs e) => BookmarkCurrentFrame();
@@ -1445,7 +1652,7 @@ public sealed partial class MainWindow : Window
     {
         var show = PropsToggleButton.IsChecked == true;
         InspectorBorder.IsVisible = show;
-        PreviewContentGrid.ColumnDefinitions[1].Width = show ? new GridLength(280) : new GridLength(0);
+        PreviewContentGrid.ColumnDefinitions[1].Width = show ? new GridLength(304) : new GridLength(0);
         if (show) ScheduleActiveFrameRender();
     }
 

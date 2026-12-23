@@ -204,4 +204,104 @@ public sealed class WorkbenchCoreTests
         ChapterHelper.Upsert(list, 500, "Mid");
         Assert.Equal([0u, 240u, 500u, 1440u], list.Select(c => c.FrameNumber).ToArray());
     }
+
+    [Fact]
+    public void CliParser_And_ScriptCleanupHelper_WorkAsExpected()
+    {
+        var cmp = CliParser.Parse(["compare", "a.mkv", "b.mkv", "--frame", "420", "--theme", "dark", "--fe-pipe", "FE.Pipe"]);
+        Assert.Equal("compare", cmp.Action);
+        Assert.EndsWith("a.mkv", cmp.Path);
+        Assert.EndsWith("b.mkv", cmp.PathB);
+        Assert.Equal(420u, cmp.Frame);
+        Assert.Equal("dark", cmp.Theme);
+        Assert.Equal("FE.Pipe", cmp.FePipeName);
+
+        var ctl = CliParser.Parse(["ctl", "goto", "999"]);
+        Assert.Equal("goto", ctl.Action);
+        Assert.Equal(999u, ctl.Frame);
+
+        const string previewScript = """
+            import vapoursynth as vs
+            from vsview import set_output, is_preview
+
+            core = vs.core
+            src = core.std.BlankClip(width=1920, height=1080, format=vs.YUV420P10)
+            flt = src.std.BoxBlur()
+            if is_preview():
+                dbg = flt.text.FrameProps()
+                vsview.set_output(dbg, "Debug", index=2)
+            else:
+                flt.std.Crop(2, 2).set_output(0)
+            """;
+
+        var cleaned = ScriptCleanupHelper.CleanForEncode(previewScript);
+        Assert.DoesNotContain("vsview", cleaned);
+        Assert.DoesNotContain("is_preview", cleaned);
+        Assert.DoesNotContain("FrameProps", cleaned);
+        Assert.DoesNotContain("else:", cleaned);
+        Assert.Contains("flt.std.Crop(2, 2).set_output(0)", cleaned);
+
+        const string nestedSetOutput = """
+            import vsview
+            vsview.set_output(flt.std.Crop(2, 2), "Cropped", index=0)
+            vsview.set_output(src, "Source", index=1)
+            """;
+        var cleanedNested = ScriptCleanupHelper.CleanForEncode(nestedSetOutput);
+        Assert.Equal("flt.std.Crop(2, 2).set_output(0)", cleanedNested);
+
+        var compareDraft = ScriptPipeline.BuildCompareDraft(@"C:\vid\a.mkv", @"C:\vid\b.mkv");
+        Assert.Contains("set_output(src_a", compareDraft);
+        Assert.Contains("set_output(src_b", compareDraft);
+    }
+
+    [Fact]
+    public async Task InstanceBridge_And_FeBridge_NamedPipeRoundTrip()
+    {
+        var pipeName = $"VSScope.Test.{Guid.NewGuid():N}";
+        var received = new TaskCompletionSource<CliRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var server = new InstanceBridgeServer(pipeName);
+        server.RequestReceived += req => received.TrySetResult(req);
+        server.Start();
+
+        var sent = await InstanceBridge.TryForwardToExistingInstanceAsync(
+            new CliRequest("goto", Frame: 777, Theme: "dark"),
+            pipeName,
+            timeoutMs: 2000);
+        Assert.True(sent);
+
+        var got = await received.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal("goto", got.Action);
+        Assert.Equal(777u, got.Frame);
+        Assert.Equal("dark", got.Theme);
+
+        // Live FeBridgeClient round-trip with a mock FlowEncode pipe server
+        var fePipe = $"FlowEncode.Test.{Guid.NewGuid():N}";
+        string? receivedFeLine = null;
+        var feServerTask = Task.Run(async () =>
+        {
+            using var feSrv = new System.IO.Pipes.NamedPipeServerStream(fePipe, System.IO.Pipes.PipeDirection.InOut, 1, System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.Asynchronous);
+            await feSrv.WaitForConnectionAsync();
+            using var r = new StreamReader(feSrv);
+            using var w = new StreamWriter(feSrv) { AutoFlush = true };
+            receivedFeLine = await r.ReadLineAsync();
+            await w.WriteLineAsync("queued");
+        });
+
+        var (feOk, feReply) = await FeBridgeClient.TrySendAsync(
+            new FeBridgeMessage("encode_script", "job.vpy", "clip.set_output(0)", "ready"),
+            fePipe,
+            timeoutMs: 2000);
+        await feServerTask.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(feOk);
+        Assert.Equal("queued", feReply);
+        Assert.Contains("clip.set_output(0)", receivedFeLine);
+
+        // Clean failure when server is absent
+        var (feSent, _) = await FeBridgeClient.TrySendAsync(
+            new FeBridgeMessage("encode_script", "test.vpy", "clip.set_output(0)"),
+            $"VSScope.Missing.{Guid.NewGuid():N}",
+            timeoutMs: 120);
+        Assert.False(feSent);
+    }
 }
