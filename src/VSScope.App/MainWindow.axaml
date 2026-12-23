@@ -204,7 +204,7 @@
 
               <TextBlock x:Name="ViewportPlaceholder"
                          Text="Press F5 to evaluate script or drop a video / .vpy file"
-                         Foreground="{DynamicResource SubtleTextBrush}"
+                         Foreground="#FF9AA0A6"
                          HorizontalAlignment="Center"
                          VerticalAlignment="Center"
                          IsHitTestVisible="False" />

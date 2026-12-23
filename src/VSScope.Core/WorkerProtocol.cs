@@ -161,7 +161,7 @@ public sealed record FrameRenderResult(
 
 internal sealed record WorkerInitRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
-    [property: JsonPropertyName("preferred_luid")] byte[]? PreferredLuid,
+    [property: JsonPropertyName("preferred_luid")] int[]? PreferredLuid,
     [property: JsonPropertyName("ui_pid")] uint? UiPid,
     [property: JsonPropertyName("cache_budget_mb")] int CacheBudgetMb);
 

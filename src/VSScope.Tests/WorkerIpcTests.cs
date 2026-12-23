@@ -33,6 +33,13 @@ public sealed partial class WorkerIpcTests
         Assert.False(string.IsNullOrWhiteSpace(ready.VsVersion));
         Assert.True(client.IsRunning);
 
+        // Verify non-null 8-byte GPU LUID round-trip serialization (must serialize as JSON integer array, not Base64)
+        if (ready.GpuLuid is { Length: 8 } realLuid)
+        {
+            var readyWithLuid = await client.StartAsync(workerPath, preferredLuid: realLuid, uiPid: (uint)Environment.ProcessId);
+            Assert.Equal(realLuid, readyWithLuid.GpuLuid);
+        }
+
         const string script = """
             import vapoursynth as vs
             from vsview import set_output

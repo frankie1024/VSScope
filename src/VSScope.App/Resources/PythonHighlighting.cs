@@ -6,14 +6,7 @@ namespace VSScope.App.Resources;
 
 internal static class PythonHighlighting
 {
-    private const string Xshd = """
-        <SyntaxDefinition name="Python" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
-          <Color name="Comment" foreground="#FF6A9955" />
-          <Color name="String" foreground="#FFCE9178" />
-          <Color name="Keyword" foreground="#FF569CD6" fontWeight="bold" />
-          <Color name="Control" foreground="#FFC586C0" fontWeight="bold" />
-          <Color name="Number" foreground="#FFB5CEA8" />
-          <Color name="Builtin" foreground="#FF4EC9B0" />
+    private const string RulesBody = """
           <RuleSet>
             <Span color="Comment" begin="#" />
             <Span color="String" multiline="true" begin="&quot;&quot;&quot;" end="&quot;&quot;&quot;" />
@@ -45,13 +38,37 @@ internal static class PythonHighlighting
         </SyntaxDefinition>
         """;
 
-    private static IHighlightingDefinition? _cached;
+    private static readonly string DarkXshd =
+        """
+        <SyntaxDefinition name="PythonDark" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+          <Color name="Comment" foreground="#FF6A9955" />
+          <Color name="String" foreground="#FFCE9178" />
+          <Color name="Keyword" foreground="#FF569CD6" fontWeight="bold" />
+          <Color name="Control" foreground="#FFC586C0" fontWeight="bold" />
+          <Color name="Number" foreground="#FFB5CEA8" />
+          <Color name="Builtin" foreground="#FF4EC9B0" />
+        """ + "\n" + RulesBody;
 
-    public static IHighlightingDefinition Definition => _cached ??= Load();
+    private static readonly string LightXshd =
+        """
+        <SyntaxDefinition name="PythonLight" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+          <Color name="Comment" foreground="#FF008000" />
+          <Color name="String" foreground="#FFA31515" />
+          <Color name="Keyword" foreground="#FF0000FF" fontWeight="bold" />
+          <Color name="Control" foreground="#FFAF00DB" fontWeight="bold" />
+          <Color name="Number" foreground="#FF098658" />
+          <Color name="Builtin" foreground="#FF0070C1" />
+        """ + "\n" + RulesBody;
 
-    private static IHighlightingDefinition Load()
+    private static IHighlightingDefinition? _dark;
+    private static IHighlightingDefinition? _light;
+
+    public static IHighlightingDefinition GetDefinition(bool isDark) =>
+        isDark ? (_dark ??= Load(DarkXshd)) : (_light ??= Load(LightXshd));
+
+    private static IHighlightingDefinition Load(string xshd)
     {
-        using var sr = new StringReader(Xshd);
+        using var sr = new StringReader(xshd);
         using var reader = XmlReader.Create(sr);
         return HighlightingLoader.Load(reader, HighlightingManager.Instance);
     }

@@ -137,8 +137,8 @@ public sealed partial class MainWindow : Window
             ScheduleDiagnostics();
         };
 
-        ScriptEditor.SyntaxHighlighting = PythonHighlighting.Definition;
-        SecondaryEditor.SyntaxHighlighting = PythonHighlighting.Definition;
+        ApplyEditorThemeHighlighting();
+        ActualThemeVariantChanged += (_, _) => ApplyEditorThemeHighlighting();
 
         _activeDoc = new ScriptDocument("Untitled 1.vpy", DefaultSampleScript);
         _documents.Add(_activeDoc);
@@ -549,6 +549,15 @@ public sealed partial class MainWindow : Window
             "light" => ThemeVariant.Light,
             _ => ThemeVariant.Default
         };
+        ApplyEditorThemeHighlighting();
+    }
+
+    private void ApplyEditorThemeHighlighting()
+    {
+        var isDark = ActualThemeVariant == ThemeVariant.Dark;
+        var def = PythonHighlighting.GetDefinition(isDark);
+        ScriptEditor.SyntaxHighlighting = def;
+        SecondaryEditor.SyntaxHighlighting = def;
     }
 
     private async void OnWindowKeyDown(object? sender, KeyEventArgs e)

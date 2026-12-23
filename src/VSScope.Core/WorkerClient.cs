@@ -44,8 +44,11 @@ public sealed class WorkerClient : IAsyncDisposable
             _process = proc;
             _stderrPump = Task.Run(() => PumpStderrAsync(proc.StandardError));
 
+            var luidArray = preferredLuid is { Length: 8 }
+                ? Array.ConvertAll(preferredLuid, static b => (int)b)
+                : null;
             var initCmd = JsonSerializer.Serialize(
-                new WorkerInitRequest("init", preferredLuid, uiPid, cacheBudgetMb),
+                new WorkerInitRequest("init", luidArray, uiPid, cacheBudgetMb),
                 WorkerJsonContext.Default.WorkerInitRequest);
             await proc.StandardInput.WriteLineAsync(initCmd.AsMemory(), ct).ConfigureAwait(false);
             var line = await proc.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false)
