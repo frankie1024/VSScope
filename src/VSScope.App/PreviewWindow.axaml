@@ -1,0 +1,512 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:VSScope.App.Controls"
+        x:Class="VSScope.App.PreviewWindow"
+        Title="Preview — VSScope"
+        Width="1360"
+        Height="860"
+        MinWidth="900"
+        MinHeight="580"
+        DragDrop.AllowDrop="True"
+        Background="{DynamicResource WindowBackgroundBrush}">
+  <Grid x:Name="RootGrid" RowDefinitions="*,Auto,Auto,Auto,Auto" Margin="8" RowSpacing="8">
+    <!-- Row 0: Full-Width Zero-Copy Viewport + Optional Right Inspector (Props / Basket / Scenes) -->
+    <Grid Grid.Row="0" x:Name="PreviewContentGrid" ColumnDefinitions="*,0">
+      <Border x:Name="ViewportCardBorder"
+              Grid.Column="0"
+              Background="{DynamicResource CardBrush}"
+              BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="{StaticResource AppCardBorderThickness}"
+              CornerRadius="{StaticResource AppCardCornerRadius}"
+              ClipToBounds="True">
+        <Grid Background="#FF0D0F12">
+          <controls:GpuPreviewHost x:Name="PreviewHost" />
+          <controls:CropOverlay x:Name="CropOverlay" IsVisible="False" />
+
+          <TextBlock x:Name="ViewportPlaceholder"
+                     Text="Press F5 to evaluate script or drop a video / .vpy file"
+                     Foreground="#FF9AA0A6"
+                     HorizontalAlignment="Center"
+                     VerticalAlignment="Center"
+                     IsHitTestVisible="False" />
+
+          <!-- Compare Overlay: Slot A/B Badges + Draggable Wipe Handle -->
+          <Grid x:Name="CompareOverlayLayer" IsVisible="False">
+            <Border x:Name="CompareBadgeA"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"
+                    Margin="10"
+                    Padding="9,5"
+                    Background="#D010141A"
+                    BorderBrush="{DynamicResource CompareSlotABrush}"
+                    BorderThickness="3,1,1,1"
+                    CornerRadius="5"
+                    IsHitTestVisible="False">
+              <TextBlock x:Name="CompareBadgeAText"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="11.5"
+                         Foreground="White" />
+            </Border>
+
+            <Border x:Name="CompareBadgeB"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Top"
+                    Margin="10"
+                    Padding="9,5"
+                    Background="#D010141A"
+                    BorderBrush="{DynamicResource CompareSlotBBrush}"
+                    BorderThickness="1,1,3,1"
+                    CornerRadius="5"
+                    IsHitTestVisible="False">
+              <TextBlock x:Name="CompareBadgeBText"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="11.5"
+                         Foreground="White" />
+            </Border>
+
+            <Grid x:Name="WipeDividerHandle"
+                  Width="24"
+                  HorizontalAlignment="Left"
+                  VerticalAlignment="Stretch"
+                  Background="Transparent"
+                  Cursor="SizeWestEast"
+                  IsVisible="False"
+                  PointerPressed="OnWipeHandlePressed"
+                  PointerMoved="OnWipeHandleMoved"
+                  PointerReleased="OnWipeHandleReleased"
+                  DoubleTapped="OnWipeCenterClicked">
+              <Border Width="4" HorizontalAlignment="Center" Background="#88000000" IsHitTestVisible="False" />
+              <Border Width="2" HorizontalAlignment="Center" Background="#F2FFFFFF" IsHitTestVisible="False" />
+              <Border Width="24"
+                      Height="28"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      Background="#DD1A1A1A"
+                      BorderBrush="#EEFFFFFF"
+                      BorderThickness="1.5"
+                      CornerRadius="12"
+                      IsHitTestVisible="False">
+                <TextBlock Text="‹›"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           Foreground="White" />
+              </Border>
+            </Grid>
+          </Grid>
+
+          <!-- Active Non-WYSIWYG / HDR / DV Diagnostic Badge Strip -->
+          <Border x:Name="DiagnosticBadgeBorder"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Top"
+                  Margin="0,10,0,0"
+                  Padding="10,5"
+                  Background="#D8161A20"
+                  BorderBrush="{DynamicResource AppWarningBrush}"
+                  BorderThickness="1"
+                  CornerRadius="6"
+                  IsVisible="False">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock x:Name="DiagnosticBadgeText"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="11.5"
+                         Foreground="#FFFFD54F"
+                         VerticalAlignment="Center" />
+              <Button Content="Reset WYSIWYG" Padding="6,2" FontSize="11" Click="OnResetWysiwygClicked" />
+            </StackPanel>
+          </Border>
+
+          <!-- Live Native Bit-Exact Pipette HUD -->
+          <Border x:Name="PipetteHudBorder"
+                  HorizontalAlignment="Left"
+                  VerticalAlignment="Bottom"
+                  Margin="10"
+                  Padding="10,5"
+                  Background="#D810141A"
+                  BorderBrush="{DynamicResource CompareSlotABrush}"
+                  BorderThickness="1"
+                  CornerRadius="6"
+                  IsHitTestVisible="False"
+                  IsVisible="False">
+            <TextBlock x:Name="PipetteHudText"
+                       FontFamily="{StaticResource AppMonoFont}"
+                       FontSize="11.5"
+                       Foreground="White" />
+          </Border>
+
+          <!-- Pixel Magnifier Loupe -->
+          <Border x:Name="LoupeHudBorder"
+                  HorizontalAlignment="Right"
+                  VerticalAlignment="Bottom"
+                  Margin="10"
+                  Padding="4"
+                  Background="#E610141A"
+                  BorderBrush="{DynamicResource CompareSlotABrush}"
+                  BorderThickness="1"
+                  CornerRadius="6"
+                  IsHitTestVisible="False"
+                  IsVisible="False">
+            <StackPanel Spacing="3">
+              <controls:LoupeOverlay x:Name="LoupeView" />
+              <TextBlock x:Name="LoupeCoordText"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="10.5"
+                         Foreground="White"
+                         HorizontalAlignment="Center" />
+            </StackPanel>
+          </Border>
+
+          <!-- Minimal Fullscreen Monitor HUD (visible only in F11 fullscreen mode) -->
+          <Border x:Name="FullscreenHudBar"
+                  HorizontalAlignment="Center"
+                  VerticalAlignment="Bottom"
+                  Margin="0,0,0,18"
+                  Padding="14,7"
+                  Background="#CC0E1116"
+                  BorderBrush="#55FFFFFF"
+                  BorderThickness="1"
+                  CornerRadius="8"
+                  IsVisible="False">
+            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+              <TextBlock x:Name="FullscreenHudText"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="12"
+                         Foreground="White"
+                         VerticalAlignment="Center" />
+              <Button Content="Fit" Padding="8,2" FontSize="11.5" Click="OnFullscreenFitClicked" />
+              <Button Content="1:1" Padding="8,2" FontSize="11.5" Click="OnFullscreenOneToOneClicked" />
+              <Button Content="Exit Fullscreen (F11 / Esc)" Padding="8,2" FontSize="11.5" Click="OnToggleFullscreenClicked" />
+            </StackPanel>
+          </Border>
+        </Grid>
+      </Border>
+
+      <!-- Collapsible Right Inspector Drawer (Props / Basket + Worst Scan / Scenes) -->
+      <Border x:Name="InspectorBorder"
+              Grid.Column="1"
+              Margin="8,0,0,0"
+              Background="{DynamicResource CardBrush}"
+              BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="{StaticResource AppCardBorderThickness}"
+              CornerRadius="{StaticResource AppCardCornerRadius}"
+              IsVisible="False">
+        <Grid RowDefinitions="Auto,*">
+          <Border Grid.Row="0"
+                  Background="{DynamicResource CardAltBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="0,0,0,1"
+                  Padding="6,5">
+            <UniformGrid Columns="3">
+              <ToggleButton x:Name="TabPropsButton" Content="Props" IsChecked="True" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnInspectorTabClicked" />
+              <ToggleButton x:Name="TabBasketButton" Content="Basket" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnInspectorTabClicked" />
+              <ToggleButton x:Name="TabScenesButton" Content="Scenes" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="OnInspectorTabClicked" />
+            </UniformGrid>
+          </Border>
+
+          <!-- Props Panel -->
+          <Grid x:Name="InspectorPropsPanel" Grid.Row="1" RowDefinitions="Auto,*">
+            <Border Grid.Row="0"
+                    Padding="10,6"
+                    BorderBrush="{DynamicResource CardBorderBrush}"
+                    BorderThickness="0,0,0,1">
+              <TextBlock x:Name="InspectorColorSummary"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="11.5"
+                         Foreground="{DynamicResource SubtleTextBrush}"
+                         TextWrapping="Wrap" />
+            </Border>
+            <ListBox x:Name="FramePropsList"
+                     Grid.Row="1"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     FontFamily="{StaticResource AppMonoFont}"
+                     FontSize="11.5" />
+          </Grid>
+
+          <!-- Comparison Basket & Worst-Frame Scan Panel -->
+          <Grid x:Name="InspectorBasketPanel" Grid.Row="1" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" Margin="8" RowSpacing="6" IsVisible="False">
+            <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+              <Button Content="+ Bookmark (B)" HorizontalAlignment="Stretch" Click="OnBasketAddClicked" />
+              <Button Grid.Column="1" Content="Clear" Click="OnBasketClearClicked" />
+            </Grid>
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+              <Button x:Name="ScanWorstButton" Content="Scan Worst (A vs B)" HorizontalAlignment="Stretch" Click="OnScanWorstFramesClicked" ToolTip.Tip="Sample frames between Slot A and Slot B to locate lowest-PSNR frames" />
+              <Button Grid.Column="1" Content="×" Padding="6,4" Click="OnClearWorstFramesClicked" ToolTip.Tip="Clear worst-frame scan list" />
+            </Grid>
+            <ScrollViewer x:Name="WorstFramesScroll" Grid.Row="2" MaxHeight="160" IsVisible="False">
+              <StackPanel x:Name="WorstFramesListPanel" Spacing="3" />
+            </ScrollViewer>
+            <ScrollViewer Grid.Row="3">
+              <StackPanel x:Name="BasketListPanel" Spacing="4" />
+            </ScrollViewer>
+            <Button Grid.Row="4" Classes="accent" Content="Export Basket PNGs..." HorizontalAlignment="Stretch" Click="OnExportBasketClicked" />
+            <TextBlock x:Name="BasketStatusText" Grid.Row="5" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
+          </Grid>
+
+          <!-- Scening / Ranges Panel -->
+          <Grid x:Name="InspectorScenesPanel" Grid.Row="1" RowDefinitions="Auto,Auto,*,Auto" Margin="8" RowSpacing="6" IsVisible="False">
+            <Grid Grid.Row="0" ColumnDefinitions="*,*,Auto" ColumnSpacing="4">
+              <Button Content="Mark In" HorizontalAlignment="Stretch" Padding="4,4" Click="OnSceneMarkInClicked" />
+              <Button Grid.Column="1" Content="Mark Out" HorizontalAlignment="Stretch" Padding="4,4" Click="OnSceneMarkOutClicked" />
+              <Button Grid.Column="2" Content="Clear" Padding="6,4" Click="OnSceneClearClicked" />
+            </Grid>
+            <TextBlock x:Name="PendingSceneInText" Grid.Row="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource AppWarningBrush}" IsVisible="False" />
+            <ScrollViewer Grid.Row="2">
+              <StackPanel x:Name="SceneRangesListPanel" Spacing="4" />
+            </ScrollViewer>
+            <StackPanel Grid.Row="3" Spacing="4">
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                <Button Content="Insert ranges" HorizontalAlignment="Stretch" Padding="4,4" Click="OnInsertReplaceRangesClicked" />
+                <Button Grid.Column="1" Content="Copy ranges" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyReplaceRangesClicked" />
+              </Grid>
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                <Button Content="Copy Zones" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyZonesClicked" />
+                <Button Grid.Column="1" Content="Av1an Zones" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyAv1anZonesClicked" />
+              </Grid>
+            </StackPanel>
+          </Grid>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- Row 1: Conditional Crop Bar -->
+    <Border x:Name="CropBarBorder"
+            Grid.Row="1"
+            Background="{DynamicResource CardAltBrush}"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="{StaticResource AppCardBorderThickness}"
+            CornerRadius="{StaticResource AppCardCornerRadius}"
+            Padding="10,6"
+            IsVisible="False">
+      <WrapPanel Orientation="Horizontal">
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,8,2" VerticalAlignment="Center">
+          <TextBlock Text="L" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+          <NumericUpDown x:Name="CropLeftBox" Width="78" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
+          <TextBlock Text="R" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
+          <NumericUpDown x:Name="CropRightBox" Width="78" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
+          <TextBlock Text="T" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
+          <NumericUpDown x:Name="CropTopBox" Width="78" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
+          <TextBlock Text="B" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
+          <NumericUpDown x:Name="CropBottomBox" Width="78" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
+        </StackPanel>
+        <Button x:Name="CropAutoDetectButton" Content="Auto Detect" Margin="0,0,6,2" Padding="8,4" Click="OnCropAutoDetectClicked" ToolTip.Tip="Sample frames and detect black letterbox/pillarbox borders" />
+        <Button Content="Align Mod" Margin="0,0,6,2" Padding="8,4" Click="OnCropAlignClicked" />
+        <Button Content="Reset" Margin="0,0,6,2" Padding="8,4" Click="OnCropResetClicked" />
+        <Button Classes="accent" Content="Insert std.Crop" Margin="0,0,8,2" Padding="8,4" Click="OnInsertCropClicked" />
+        <TextBlock x:Name="CropStatusText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+      </WrapPanel>
+    </Border>
+
+    <!-- Row 2: Conditional Compare Bar -->
+    <Border x:Name="CompareBarBorder"
+            Grid.Row="2"
+            Background="{DynamicResource CardAltBrush}"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="{StaticResource AppCardBorderThickness}"
+            CornerRadius="{StaticResource AppCardCornerRadius}"
+            Padding="10,6"
+            IsVisible="False">
+      <WrapPanel Orientation="Horizontal">
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,8,2" VerticalAlignment="Center">
+          <TextBlock Text="A" FontWeight="SemiBold" Foreground="{DynamicResource CompareSlotABrush}" VerticalAlignment="Center" />
+          <ComboBox x:Name="CompareOutputAComboBox" Width="170" SelectionChanged="OnCompareOptionChanged" />
+          <ComboBox x:Name="CompareSlotAHdrComboBox" Width="108" SelectedIndex="0" SelectionChanged="OnCompareOptionChanged" ToolTip.Tip="Independent Slot A HDR Tone Mapping">
+            <ComboBoxItem Content="A: Same HDR" Tag="inherit" />
+            <ComboBoxItem Content="A: Raw" Tag="passthrough" />
+            <ComboBoxItem Content="A: BT.2390" Tag="bt2390" />
+            <ComboBoxItem Content="A: Mobius" Tag="mobius" />
+          </ComboBox>
+        </StackPanel>
+
+        <Button Content="Swap A↔B" Margin="0,0,8,2" Padding="8,4" Click="OnSwapCompareClicked" />
+
+        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,8,2" VerticalAlignment="Center">
+          <TextBlock Text="B" FontWeight="SemiBold" Foreground="{DynamicResource CompareSlotBBrush}" VerticalAlignment="Center" />
+          <ComboBox x:Name="CompareOutputBComboBox" Width="170" SelectionChanged="OnCompareOptionChanged" />
+          <TextBlock Text="ΔB" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" ToolTip.Tip="Frame offset for Slot B" />
+          <NumericUpDown x:Name="CompareOffsetBBox" Width="82" Minimum="-10000" Maximum="10000" Value="0" Increment="1" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCompareOffsetChanged" />
+          <Button x:Name="CompareAlignButton" Content="Align" Padding="8,4" Click="OnCompareAlignClicked" ToolTip.Tip="Auto-detect temporal ΔB and subpixel spatial shift between Slot A and Slot B" />
+          <Button x:Name="CompareResetShiftButton" Content="Shift 0" Padding="6,4" IsVisible="False" Click="OnCompareResetShiftClicked" ToolTip.Tip="Reset spatial alignment shift on Slot B" />
+        </StackPanel>
+
+        <StackPanel x:Name="WipeControlsPanel" Orientation="Horizontal" Spacing="6" Margin="0,0,8,2" VerticalAlignment="Center" IsVisible="False">
+          <Button Content="Center" Padding="8,4" Click="OnWipeCenterClicked" />
+          <TextBlock x:Name="WipePercentText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="50%" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <StackPanel x:Name="DiffControlsPanel" Orientation="Horizontal" Spacing="6" Margin="0,0,8,2" VerticalAlignment="Center" IsVisible="False">
+          <ComboBox x:Name="DiffStyleComboBox" Width="100" SelectedIndex="0" SelectionChanged="OnCompareOptionChanged">
+            <ComboBoxItem Content="Absolute" Tag="absolute" />
+            <ComboBoxItem Content="Signed" Tag="signed" />
+            <ComboBoxItem Content="Heatmap" Tag="heatmap" />
+          </ComboBox>
+          <ComboBox x:Name="DiffGainComboBox" Width="76" SelectedIndex="2" SelectionChanged="OnCompareOptionChanged">
+            <ComboBoxItem Content="1×" Tag="1" />
+            <ComboBoxItem Content="2×" Tag="2" />
+            <ComboBoxItem Content="4×" Tag="4" />
+            <ComboBoxItem Content="8×" Tag="8" />
+            <ComboBoxItem Content="16×" Tag="16" />
+          </ComboBox>
+        </StackPanel>
+
+        <StackPanel x:Name="BlinkControlsPanel" Orientation="Horizontal" Spacing="6" Margin="0,0,8,2" VerticalAlignment="Center" IsVisible="False">
+          <Button x:Name="BlinkToggleSlotButton" Content="Show: A" Padding="8,4" Click="OnBlinkManualFlipClicked" />
+          <ToggleButton x:Name="BlinkAutoToggle" Content="Auto Blink" Click="OnBlinkAutoToggled" />
+        </StackPanel>
+      </WrapPanel>
+    </Border>
+
+    <!-- Row 3: Full-Width Preview Control Card -->
+    <Border x:Name="ControlCardBorder"
+            Grid.Row="3"
+            Background="{DynamicResource CardAltBrush}"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="{StaticResource AppCardBorderThickness}"
+            CornerRadius="{StaticResource AppCardCornerRadius}"
+            Padding="10,8">
+      <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6">
+        <WrapPanel Orientation="Horizontal">
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,10,4">
+            <TextBlock Text="Out" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+            <ComboBox x:Name="OutputSelectorComboBox" Width="178" SelectionChanged="OnOutputSelectionChanged" ToolTip.Tip="Output slot (0-9 keys)" />
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,10,4">
+            <TextBlock Text="Frame" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+            <NumericUpDown x:Name="FrameNumberBox" Width="108" Minimum="0" Increment="1" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnFrameNumberChanged" />
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,10,4">
+            <TextBlock Text="Zoom" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+            <ComboBox x:Name="ZoomModeComboBox" Width="106" SelectedIndex="0" SelectionChanged="OnZoomModeChanged">
+              <ComboBoxItem Content="Fit" Tag="fit" />
+              <ComboBoxItem Content="100% (1:1)" Tag="1.0" />
+              <ComboBoxItem Content="200%" Tag="2.0" />
+              <ComboBoxItem Content="400%" Tag="4.0" />
+              <ComboBoxItem Content="50%" Tag="0.5" />
+            </ComboBox>
+          </StackPanel>
+
+          <ToggleButton x:Name="SarToggleButton" Content="SAR" Margin="0,0,6,4" Click="OnSarToggled" ToolTip.Tip="Toggle 1:1 storage pixels vs SAR display aspect ratio" />
+          <ToggleButton x:Name="LoupeToggleButton" Content="Loupe" Margin="0,0,6,4" Click="OnLoupeToggled" ToolTip.Tip="Pixel magnifier loupe" />
+          <ToggleButton x:Name="PipetteToggleButton" Content="Pipette" Margin="0,0,6,4" Click="OnPipetteToggled" ToolTip.Tip="Native bit-exact pixel pipette" />
+          <ToggleButton x:Name="CropToggleButton" Content="Crop" Margin="0,0,6,4" Click="OnCropToggled" ToolTip.Tip="Interactive crop overlay &amp; std.Crop generator" />
+          <ToggleButton x:Name="FieldsToggleButton" Content="Fields" Margin="0,0,6,4" Click="OnViewOptionClicked" ToolTip.Tip="GPU separate fields view" />
+          <ToggleButton x:Name="PropsToggleButton" Content="Inspector" Margin="0,0,6,4" Click="OnPropsToggled" ToolTip.Tip="Toggle Props / Basket / Scenes drawer" />
+          <Button Content="Save PNG (S)" Margin="0,0,6,4" Click="OnSavePngClicked" ToolTip.Tip="Export deterministic zimg reference PNG (S)" />
+          <Button Content="Fullscreen (F11)" Margin="0,0,10,4" Click="OnToggleFullscreenClicked" ToolTip.Tip="Toggle borderless fullscreen monitor (F11)" />
+
+          <ComboBox x:Name="ToneMapComboBox" Width="116" Margin="0,0,6,4" SelectedIndex="0" SelectionChanged="OnViewOptionChanged" ToolTip.Tip="HDR Tone Mapping (OFF by default)">
+            <ComboBoxItem Content="HDR: Raw" Tag="passthrough" />
+            <ComboBoxItem Content="BT.2390" Tag="bt2390" />
+            <ComboBoxItem Content="Mobius" Tag="mobius" />
+            <ComboBoxItem Content="Reinhard" Tag="reinhard" />
+            <ComboBoxItem Content="Clip" Tag="clip" />
+            <ComboBoxItem Content="Nit Map" Tag="nit_heatmap" />
+          </ComboBox>
+
+          <StackPanel x:Name="NitsPanel" Orientation="Horizontal" Spacing="4" Margin="0,0,8,4" IsVisible="False" VerticalAlignment="Center">
+            <Slider x:Name="TargetNitsSlider" Width="88" Minimum="50" Maximum="1000" Value="203" ValueChanged="OnTargetNitsChanged" />
+            <TextBlock x:Name="TargetNitsText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Text="203 nit" VerticalAlignment="Center" />
+          </StackPanel>
+
+          <ComboBox x:Name="PlaneComboBox" Width="92" Margin="0,0,6,4" SelectedIndex="0" SelectionChanged="OnViewOptionChanged" ToolTip.Tip="Plane view">
+            <ComboBoxItem Content="Color" Tag="color" />
+            <ComboBoxItem Content="Plane 0" Tag="plane0" />
+            <ComboBoxItem Content="Plane 1" Tag="plane1" />
+            <ComboBoxItem Content="Plane 2" Tag="plane2" />
+            <ComboBoxItem Content="Alpha" Tag="alpha" />
+          </ComboBox>
+
+          <ComboBox x:Name="FilterComboBox" Width="120" Margin="0,0,6,4" SelectedIndex="0" SelectionChanged="OnViewOptionChanged" ToolTip.Tip="Diagnostic filter (OFF by default)">
+            <ComboBoxItem Content="Filter: Off" Tag="none" />
+            <ComboBoxItem Content="Legal Range" Tag="legal_range_alert" />
+            <ComboBoxItem Content="ShadowBoost" Tag="shadow_boost" />
+            <ComboBoxItem Content="Solar" Tag="solar" />
+            <ComboBoxItem Content="EdgeHighlight" Tag="edge_highlight" />
+          </ComboBox>
+
+          <ComboBox x:Name="ChromaKernelComboBox" Width="96" Margin="0,0,8,4" SelectedIndex="2" SelectionChanged="OnViewOptionChanged" ToolTip.Tip="Chroma upsampling kernel">
+            <ComboBoxItem Content="Point" Tag="point" />
+            <ComboBoxItem Content="Bilinear" Tag="bilinear" />
+            <ComboBoxItem Content="Bicubic" Tag="bicubic" />
+            <ComboBoxItem Content="Spline36" Tag="spline36" />
+          </ComboBox>
+
+          <ComboBox x:Name="CompareModeComboBox" Width="114" Margin="0,0,6,4" SelectedIndex="0" SelectionChanged="OnCompareModeChanged" ToolTip.Tip="A/B Compare mode">
+            <ComboBoxItem Content="Single" Tag="single" />
+            <ComboBoxItem Content="Wipe" Tag="wipe" />
+            <ComboBoxItem Content="Side-by-Side" Tag="side_by_side" />
+            <ComboBoxItem Content="Difference" Tag="difference" />
+            <ComboBoxItem Content="Blink" Tag="blink" />
+          </ComboBox>
+
+          <Button x:Name="PinSnapshotButton" Content="Pin A" Margin="0,0,0,4" Click="OnPinSnapshotClicked" ToolTip.Tip="Pin current frame in VRAM as Slot A for before/after hot-reload comparison" />
+        </WrapPanel>
+
+        <!-- Monospace Metrics Strip -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12">
+          <TextBlock x:Name="ColorMetricsText"
+                     FontFamily="{StaticResource AppMonoFont}"
+                     FontSize="11.5"
+                     Foreground="{DynamicResource SubtleTextBrush}"
+                     TextTrimming="CharacterEllipsis"
+                     Text="WYSIWYG ready" />
+          <TextBlock x:Name="FrameProgressText" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="0 / 0" />
+          <TextBlock x:Name="TimecodeText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="00:00:00.000" />
+          <TextBlock x:Name="ResolutionText" Grid.Column="3" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" />
+          <TextBlock x:Name="FormatText" Grid.Column="4" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" />
+          <TextBlock x:Name="FpsText" Grid.Column="5" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" />
+          <TextBlock x:Name="LatencyText" Grid.Column="6" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" />
+        </Grid>
+
+        <!-- Transport & Wide Timeline Scrub Bar -->
+        <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,84,*" ColumnSpacing="6">
+          <Button Grid.Column="0" Content="|&lt;" Padding="8,4" Click="OnFirstFrameClicked" ToolTip.Tip="First frame (Home)" />
+          <Button Grid.Column="1" Content="&lt;" Padding="10,4" Click="OnStepBackClicked" ToolTip.Tip="Step back (Left)" />
+          <Button Grid.Column="2" x:Name="PlayPauseButton" Content="Play" Width="58" Padding="8,4" Click="OnPlayPauseClicked" ToolTip.Tip="Play / Pause (Space)" />
+          <Button Grid.Column="3" Content="&gt;" Padding="10,4" Click="OnStepForwardClicked" ToolTip.Tip="Step forward (Right)" />
+          <Button Grid.Column="4" Content="&gt;|" Padding="8,4" Click="OnLastFrameClicked" ToolTip.Tip="Last frame (End)" />
+          <TextBlock Grid.Column="5" Text="Step" VerticalAlignment="Center" FontSize="12" Margin="4,0,0,0" Foreground="{DynamicResource SubtleTextBrush}" />
+          <NumericUpDown Grid.Column="6" x:Name="StepSizeBox" Minimum="1" Maximum="1000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" />
+          <Grid Grid.Column="7" VerticalAlignment="Center">
+            <controls:ChapterTimelineTrack x:Name="ChapterTrack" Height="22" VerticalAlignment="Center" />
+            <Slider x:Name="FrameSlider" Minimum="0" Maximum="0" Value="0" ValueChanged="OnFrameSliderChanged" VerticalAlignment="Center" />
+          </Grid>
+        </Grid>
+
+        <!-- Chapter Bar -->
+        <WrapPanel Grid.Row="3" Orientation="Horizontal">
+          <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,8,0" VerticalAlignment="Center">
+            <TextBlock Text="Ch" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+            <ComboBox x:Name="ChapterComboBox" Width="190" SelectionChanged="OnChapterSelectionChanged" ToolTip.Tip="Jump to chapter" />
+          </StackPanel>
+          <Button Content="&lt;Ch" Margin="0,0,4,0" Padding="7,3" Click="OnPrevChapterClicked" ToolTip.Tip="Previous chapter ([)" />
+          <Button Content="Ch&gt;" Margin="0,0,6,0" Padding="7,3" Click="OnNextChapterClicked" ToolTip.Tip="Next chapter (])" />
+          <Button Content="+Ch" Margin="0,0,4,0" Padding="7,3" Click="OnAddChapterClicked" ToolTip.Tip="Add chapter at current frame" />
+          <Button Content="-Ch" Margin="0,0,8,0" Padding="7,3" Click="OnRemoveChapterClicked" ToolTip.Tip="Remove chapter at current frame" />
+          <Button Content="Import OGM" Margin="0,0,4,0" Padding="7,3" Click="OnImportChaptersClicked" ToolTip.Tip="Import OGM chapter file (.txt)" />
+          <Button Content="Export OGM" Margin="0,0,8,0" Padding="7,3" Click="OnExportChaptersClicked" ToolTip.Tip="Export OGM chapter file (.txt)" />
+          <TextBlock x:Name="ChapterStatusText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Text="0 chapters" />
+        </WrapPanel>
+      </Grid>
+    </Border>
+
+    <!-- Row 4: Preview Window Status & Quick Editor Link Bar -->
+    <Border x:Name="StatusBarBorder"
+            Grid.Row="4"
+            Background="{DynamicResource CardAltBrush}"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="{StaticResource AppCardBorderThickness}"
+            CornerRadius="{StaticResource AppCardCornerRadius}"
+            Padding="10,4">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+        <TextBlock x:Name="StatusText" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" Text="Ready" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Content="Editor (F6)" Padding="8,2" FontSize="11.5" Click="OnFocusEditorClicked" ToolTip.Tip="Focus script editor window (F6)" />
+        <Button Grid.Column="2" Content="Reload (F5)" Padding="8,2" FontSize="11.5" Click="OnReloadRequestedClicked" ToolTip.Tip="Hot-reload current script from editor (F5)" />
+        <TextBlock x:Name="ZoomStatusText" Grid.Column="3" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="Zoom: Fit" VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

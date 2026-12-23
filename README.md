@@ -42,7 +42,7 @@ dotnet test src/VSScope.slnx -c Release
 | --- | --- |
 | `F5` | Evaluate & hot-reload preview |
 | `Shift+F5` | Preview filter variable at cursor line |
-| `F6` | Toggle Preview-Only layout |
+| `F6` | Open or focus separate preview window (from preview: focus editor) |
 | `F9` | Clean preview helpers & send to FlowEncode (or copy clean script) |
 | `F11` | Toggle fullscreen monitor window |
 | `0`–`9` | Switch output slot |

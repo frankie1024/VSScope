@@ -30,7 +30,8 @@ public sealed class SharedFrameBuffer : IDisposable
         }
         else
         {
-            _unixTempPath = Path.Combine(Path.GetTempPath(), $"vsscope-frame-{token}.shm");
+            var shmDir = Directory.Exists("/dev/shm") ? "/dev/shm" : Path.GetTempPath();
+            _unixTempPath = Path.Combine(shmDir, $"vsscope-frame-{token}.shm");
             Name = _unixTempPath;
             using var fs = new FileStream(_unixTempPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite);
             fs.SetLength(nextCap);

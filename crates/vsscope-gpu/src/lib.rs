@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod external_linux;
 #[cfg(windows)]
 mod external_win32;
 
