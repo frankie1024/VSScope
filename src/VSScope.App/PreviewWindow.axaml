@@ -100,24 +100,26 @@
           </Grid>
 
           <!-- Conditional Alpha 4-Mode Pill (shown only when clip has alpha plane) -->
-          <Border x:Name="AlphaBannerBorder"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Bottom"
-                  Margin="0,0,0,10"
-                  Padding="8,4"
-                  Background="#D8161A20"
-                  BorderBrush="{DynamicResource CardBorderBrush}"
-                  BorderThickness="1"
-                  CornerRadius="6"
-                  IsVisible="False">
-            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <TextBlock Text="Alpha" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="#FFD0D6E0" VerticalAlignment="Center" Margin="0,0,4,0" />
-              <ToggleButton x:Name="AlphaOffBtn" Classes="subtle" Content="Off" IsChecked="True" Padding="6,2" FontSize="11" Foreground="White" Tag="none" Click="OnAlphaModeButtonClicked" />
-              <ToggleButton x:Name="AlphaCheckerBtn" Classes="subtle" Content="Checker" Padding="6,2" FontSize="11" Foreground="White" Tag="checkerboard" Click="OnAlphaModeButtonClicked" />
-              <ToggleButton x:Name="AlphaTintBtn" Classes="subtle" Content="Mask Tint" Padding="6,2" FontSize="11" Foreground="White" Tag="mask_tint" Click="OnAlphaModeButtonClicked" />
-              <ToggleButton x:Name="AlphaPlaneBtn" Classes="subtle" Content="Alpha Plane" Padding="6,2" FontSize="11" Foreground="White" Tag="alpha_plane" Click="OnAlphaModeButtonClicked" />
-            </StackPanel>
-          </Border>
+          <ThemeVariantScope RequestedThemeVariant="Dark"
+                             HorizontalAlignment="Center"
+                             VerticalAlignment="Bottom"
+                             Margin="0,0,0,10">
+            <Border x:Name="AlphaBannerBorder"
+                    Padding="8,4"
+                    Background="#DD161A20"
+                    BorderBrush="#44FFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    IsVisible="False">
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                <TextBlock Text="Alpha" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="#FFD0D6E0" VerticalAlignment="Center" Margin="0,0,4,0" />
+                <ToggleButton x:Name="AlphaOffBtn" Classes="subtle" Content="Off" IsChecked="True" Padding="6,2" FontSize="11" Tag="none" Click="OnAlphaModeButtonClicked" />
+                <ToggleButton x:Name="AlphaCheckerBtn" Classes="subtle" Content="Checker" Padding="6,2" FontSize="11" Tag="checkerboard" Click="OnAlphaModeButtonClicked" />
+                <ToggleButton x:Name="AlphaTintBtn" Classes="subtle" Content="Mask Tint" Padding="6,2" FontSize="11" Tag="mask_tint" Click="OnAlphaModeButtonClicked" />
+                <ToggleButton x:Name="AlphaPlaneBtn" Classes="subtle" Content="Alpha Plane" Padding="6,2" FontSize="11" Tag="alpha_plane" Click="OnAlphaModeButtonClicked" />
+              </StackPanel>
+            </Border>
+          </ThemeVariantScope>
 
           <!-- Active Non-WYSIWYG / HDR / DV Diagnostic Badge Strip -->
           <Border x:Name="DiagnosticBadgeBorder"

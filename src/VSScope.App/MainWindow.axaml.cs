@@ -402,9 +402,12 @@ public sealed partial class MainWindow : Window
             var captured = node;
             var chip = new Button
             {
-                Content = $"{node.Name} (L{node.LineNumber})",
-                FontSize = 11.5,
-                FontFamily = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default
+                Content = new TextBlock
+                {
+                    Text = $"{node.Name} (L{node.LineNumber})",
+                    FontSize = 11.5,
+                    FontFamily = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default
+                }
             };
             chip.Classes.Add("chip");
             ToolTip.SetTip(chip, "Click: jump to line · Right-click: preview or compare with previous");
