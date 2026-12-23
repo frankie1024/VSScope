@@ -10,22 +10,21 @@ from pathlib import Path
 
 from . import __version__
 
-_HELP_TEXT = f"""VSScope {__version__} — VapourSynth Editor, Strict WYSIWYG Previewer & A/B Comparator
+_HELP_TEXT = f"""VSScope {__version__} — VapourSynth Editor & WYSIWYG Previewer
 
 Usage:
-  vsscope                                        Launch VSScope
-  vsscope <script.vpy | video | image>           Open and preview file
-  vsscope preview <file> [--frame N]             Open and seek to frame N
-  vsscope compare <fileA> <fileB> [--frame N]    Compare two videos or images (Wipe)
-  vsscope ctl goto <N>                           Seek running preview window to frame N
-  vsscope ctl focus                              Bring running VSScope window to front
+  vsscope                          Launch VSScope
+  vsscope <file> [-f N]            Open script / video / image (optional seek)
+  vsscope <a...> <b...> [-f N]     Compare 2+ videos or images side-by-side / wipe
+  vsscope goto <N>                 Seek running preview window to frame N
+  vsscope focus                    Bring running window to front
 
 Options:
-  --frame <N>                    Seek to frame N after opening
-  --theme <dark|light|system>    Override UI theme for this session
-  --fe-pipe <name>               Attach FlowEncode named pipe bridge (F9)
-  -h, --help                     Show this help message and exit
-  -V, --version                  Show version and exit
+  -f, --frame <N>                  Seek to frame N
+  -t, --theme <dark|light|system>  Override UI theme
+  --fe-pipe <name>                 Attach FlowEncode bridge (F9)
+  -h, --help                       Show help
+  -v, --version                    Show version
 """
 
 
@@ -69,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     if any(a in ("-h", "--help") for a in args):
         print(_HELP_TEXT, end="")
         return 0
-    if any(a in ("-V", "--version") for a in args):
+    if any(a in ("-v", "-V", "--version") for a in args):
         print(f"vsscope {__version__}")
         return 0
 
@@ -81,9 +80,9 @@ def main(argv: list[str] | None = None) -> int:
 
     env = _build_env()
     cmd = [str(binary), *args]
-    is_ctl = len(args) > 0 and args[0].lower() == "ctl"
+    is_ipc = len(args) > 0 and args[0].lower() in ("goto", "focus", "ctl")
 
-    if is_ctl:
+    if is_ipc:
         return subprocess.run(cmd, env=env, check=False).returncode
 
     if os.name == "nt":

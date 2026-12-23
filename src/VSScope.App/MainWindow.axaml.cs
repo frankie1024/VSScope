@@ -1831,13 +1831,16 @@ public sealed partial class MainWindow : Window
                     break;
 
                 case "compare" when !string.IsNullOrWhiteSpace(req.Path) && !string.IsNullOrWhiteSpace(req.PathB):
-                    if (!File.Exists(req.Path) || !File.Exists(req.PathB))
+                    var cmpList = req.Paths is { Count: >= 2 } ? req.Paths : [req.Path, req.PathB];
+                    if (cmpList.Any(p => !File.Exists(p)))
                     {
-                        StatusText.Text = "Compare file not found.";
+                        StatusText.Text = L.T("对比文件不存在。", "Compare file not found.");
                         break;
                     }
-                    var draft = ScriptPipeline.BuildCompareDraft(req.Path, req.PathB);
-                    var tabTitle = $"Compare {Path.GetFileNameWithoutExtension(req.Path)} vs {Path.GetFileNameWithoutExtension(req.PathB)}.vpy";
+                    var draft = ScriptPipeline.BuildMultiSourceDraft(cmpList);
+                    var tabTitle = cmpList.Count == 2
+                        ? $"Compare {Path.GetFileNameWithoutExtension(cmpList[0])} vs {Path.GetFileNameWithoutExtension(cmpList[1])}.vpy"
+                        : $"Compare ({cmpList.Count} sources).vpy";
                     OpenOrCreateTab(tabTitle, draft, null);
                     await EvaluateAndRenderAsync(enableCompareWipe: true);
                     if (req.Frame is { } cmpFrame) _previewWindow?.SeekToFrame(cmpFrame);
@@ -1845,6 +1848,10 @@ public sealed partial class MainWindow : Window
 
                 case "goto" when req.Frame is { } gotoFrame:
                     _previewWindow?.SeekToFrame(gotoFrame);
+                    break;
+
+                case "focus" when req.Frame is { } focusFrame:
+                    _previewWindow?.SeekToFrame(focusFrame);
                     break;
             }
         }

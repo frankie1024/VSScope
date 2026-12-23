@@ -230,6 +230,22 @@ public sealed class WorkbenchCoreTests
         Assert.Equal("goto", ctl.Action);
         Assert.Equal(999u, ctl.Frame);
 
+        // Simplified direct CLI forms
+        var directCmp = CliParser.Parse(["a.png", "b.png", "-f", "12", "-t", "light"]);
+        Assert.Equal("compare", directCmp.Action);
+        Assert.EndsWith("a.png", directCmp.Path);
+        Assert.EndsWith("b.png", directCmp.PathB);
+        Assert.Equal(12u, directCmp.Frame);
+        Assert.Equal("light", directCmp.Theme);
+
+        var directGoto = CliParser.Parse(["goto", "321"]);
+        Assert.Equal("goto", directGoto.Action);
+        Assert.Equal(321u, directGoto.Frame);
+
+        var flagOnlyGoto = CliParser.Parse(["-f", "88"]);
+        Assert.Equal("goto", flagOnlyGoto.Action);
+        Assert.Equal(88u, flagOnlyGoto.Frame);
+
         const string previewScript = """
             import vapoursynth as vs
             from vsview import set_output, is_preview
