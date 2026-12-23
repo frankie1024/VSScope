@@ -24,6 +24,10 @@ TODO.local.md
 __pycache__/
 *.py[cod]
 .venv/
+dist/
+build/
+*.egg-info/
+python/src/vsscope/bin/
 *.lwi
 *.ffindex
 *.dgi
