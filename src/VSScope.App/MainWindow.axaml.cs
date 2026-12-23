@@ -59,6 +59,7 @@ public sealed partial class MainWindow : Window
     private PreviewWindow? _previewWindow;
 
     private byte[]? _compositorLuid;
+    private AppSettings _settings;
     private bool _workerExternalMemorySupported;
     private bool _suppressUiEvents = true;
     private bool _activeDocWasDirty;
@@ -71,10 +72,11 @@ public sealed partial class MainWindow : Window
     public MainWindow(CliRequest? initialRequest)
     {
         _initialRequest = initialRequest;
+        _settings = AppSettingsStore.Load();
         _fePipeName = initialRequest?.FePipeName ?? Environment.GetEnvironmentVariable("VSSCOPE_FE_PIPE");
         InitializeComponent();
         _suppressUiEvents = false;
-        SendToFeButton.IsVisible = !string.IsNullOrWhiteSpace(_fePipeName);
+        ApplySettings(_settings, persist: false);
 
         _diagScheduler = new LatestWinsScheduler<(string Content, string Filename)>(
             ExecuteDiagnoseRequestAsync,
@@ -163,7 +165,8 @@ public sealed partial class MainWindow : Window
             var info = await _worker.StartAsync(
                 path,
                 preferredLuid: _compositorLuid,
-                uiPid: (uint)Environment.ProcessId);
+                uiPid: (uint)Environment.ProcessId,
+                cacheBudgetMb: _settings.CacheBudgetMb);
 
             _workerExternalMemorySupported = info.ExternalMemorySupported;
             var transport = info.ExternalMemorySupported ? "Zero-Copy GPU" : "SHM Fallback";
@@ -182,8 +185,9 @@ public sealed partial class MainWindow : Window
     {
         if (_previewWindow is null)
         {
-            var win = new PreviewWindow(_worker, _shm, () => _workerExternalMemorySupported);
+            var win = new PreviewWindow(_worker, _shm, () => _workerExternalMemorySupported, _settings);
             win.ReloadRequested += async () => await EvaluateAndRenderAsync();
+            win.SettingsRequested += async () => await OpenSettingsDialogAsync(win);
             win.FocusEditorRequested += () =>
             {
                 if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
@@ -505,17 +509,45 @@ public sealed partial class MainWindow : Window
         EditorWorkspaceGrid.ColumnDefinitions[1].Width = show ? new GridLength(300) : new GridLength(0);
     }
 
-    private void OnThemeChanged(object? sender, SelectionChangedEventArgs e)
+    private async void OnSettingsClicked(object? sender, RoutedEventArgs e) => await OpenSettingsDialogAsync(this);
+
+    private async Task OpenSettingsDialogAsync(Window owner)
     {
-        if (_suppressUiEvents || Application.Current is null) return;
-        var tag = (ThemeComboBox?.SelectedItem as ComboBoxItem)?.Tag as string;
-        Application.Current.RequestedThemeVariant = tag switch
+        var dlg = new SettingsWindow(_settings);
+        await dlg.ShowDialog(owner);
+        if (dlg.SavedSettings is { } updated)
         {
-            "dark" => ThemeVariant.Dark,
-            "light" => ThemeVariant.Light,
-            _ => ThemeVariant.Default
-        };
+            ApplySettings(updated, persist: true);
+            StatusText.Text = "Settings saved.";
+        }
+    }
+
+    private void ApplySettings(AppSettings s, bool persist)
+    {
+        _settings = AppSettingsStore.Normalize(s);
+        if (persist)
+        {
+            try { AppSettingsStore.Save(_settings); } catch { }
+        }
+
+        if (Application.Current is not null)
+        {
+            Application.Current.RequestedThemeVariant = _settings.Theme switch
+            {
+                "dark" => ThemeVariant.Dark,
+                "light" => ThemeVariant.Light,
+                _ => ThemeVariant.Default
+            };
+        }
+        ScriptEditor.FontSize = _settings.EditorFontSize;
+        SecondaryEditor.FontSize = _settings.EditorFontSize;
+        ScriptEditor.ShowLineNumbers = _settings.ShowLineNumbers;
+        SecondaryEditor.ShowLineNumbers = _settings.ShowLineNumbers;
+        DiagnosticsBadgeButton.IsVisible = _settings.AutoDiagnostics;
+        SendToFeButton.IsVisible = _settings.ShowSendToFe || !string.IsNullOrWhiteSpace(_fePipeName);
         ApplyEditorThemeHighlighting();
+        _previewWindow?.ApplySettings(_settings);
+        if (_settings.AutoDiagnostics) ScheduleDiagnostics();
     }
 
     private void ApplyEditorThemeHighlighting()
@@ -576,6 +608,12 @@ public sealed partial class MainWindow : Window
         {
             e.Handled = true;
             TriggerCompletion(SecondaryEditor.TextArea.IsFocused ? SecondaryEditor.TextArea : ScriptEditor.TextArea);
+            return;
+        }
+        if (ctrl && e.Key == Key.OemComma)
+        {
+            e.Handled = true;
+            await OpenSettingsDialogAsync(this);
             return;
         }
         if (ctrl && e.Key == Key.OemBackslash)
@@ -741,7 +779,7 @@ public sealed partial class MainWindow : Window
 
     private void ScheduleDiagnostics()
     {
-        if (!_worker.IsRunning || _isClosing) return;
+        if (!_settings.AutoDiagnostics || !_worker.IsRunning || _isClosing) return;
         _diagScheduler.Schedule((_activeDoc.Content, _activeDoc.FilePath ?? _activeDoc.Title));
     }
 
@@ -809,7 +847,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        var pipe = string.IsNullOrWhiteSpace(_fePipeName) ? FeBridgeClient.DefaultPipeName : _fePipeName;
+        var pipe = !string.IsNullOrWhiteSpace(_fePipeName) ? _fePipeName : _settings.FePipeName;
         var msg = new FeBridgeMessage("encode_script", _activeDoc.FilePath, cleaned, "ready");
         var (sent, reply) = await FeBridgeClient.TrySendAsync(msg, pipe);
         if (sent)
@@ -844,16 +882,7 @@ public sealed partial class MainWindow : Window
 
             if (req.Theme is "dark" or "light" or "system")
             {
-                _suppressUiEvents = true;
-                try
-                {
-                    ThemeComboBox.SelectedIndex = req.Theme switch { "dark" => 1, "light" => 2, _ => 0 };
-                }
-                finally
-                {
-                    _suppressUiEvents = false;
-                }
-                OnThemeChanged(null, new SelectionChangedEventArgs(SelectingItemsControl.SelectionChangedEvent, Array.Empty<object>(), Array.Empty<object>()));
+                ApplySettings(_settings with { Theme = req.Theme }, persist: false);
             }
 
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;

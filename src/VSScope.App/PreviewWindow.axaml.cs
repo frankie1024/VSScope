@@ -70,9 +70,11 @@ public sealed partial class PreviewWindow : Window
     private bool _blinkShowB;
     private float _compareShiftX;
     private float _compareShiftY;
+    private string _ditherMode = "ordered";
 
     public event Action? ReloadRequested;
     public event Action? FocusEditorRequested;
+    public event Action? SettingsRequested;
     public event Action<string>? SnippetInsertRequested;
     public event Action<string>? FileDropRequested;
     public event Action<string, string>? ErrorReported;
@@ -81,9 +83,9 @@ public sealed partial class PreviewWindow : Window
 
     public uint CurrentFrame => _currentFrame;
 
-    public PreviewWindow() : this(new WorkerClient(), new SharedFrameBuffer(), () => false) { }
+    public PreviewWindow() : this(new WorkerClient(), new SharedFrameBuffer(), () => false, new AppSettings()) { }
 
-    public PreviewWindow(WorkerClient worker, SharedFrameBuffer shm, Func<bool> workerSupportsZeroCopy)
+    public PreviewWindow(WorkerClient worker, SharedFrameBuffer shm, Func<bool> workerSupportsZeroCopy, AppSettings initialSettings)
     {
         _worker = worker;
         _shm = shm;
@@ -91,6 +93,7 @@ public sealed partial class PreviewWindow : Window
 
         InitializeComponent();
         _suppressUiEvents = false;
+        ApplySettings(initialSettings);
 
         _renderScheduler = new LatestWinsScheduler<FrameRenderRequest>(
             ExecuteRenderRequestAsync,
@@ -139,6 +142,23 @@ public sealed partial class PreviewWindow : Window
             LoupeView.Dispose();
             PreviewHost.Dispose();
         };
+    }
+
+    public void ApplySettings(AppSettings settings)
+    {
+        _ditherMode = settings.DitherMode;
+        _suppressUiEvents = true;
+        try
+        {
+            SelectComboByTag(ChromaKernelComboBox, settings.ChromaKernel, fallbackIndex: 2);
+            TargetNitsSlider.Value = settings.DefaultTargetPeakNits;
+            TargetNitsText.Text = $"{Math.Round(settings.DefaultTargetPeakNits):0} nit";
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+        ScheduleActiveFrameRender();
     }
 
     public async Task EnsureGpuInteropReadyAsync()
@@ -274,6 +294,12 @@ public sealed partial class PreviewWindow : Window
             ToggleFullscreen();
             return;
         }
+        if (ctrl && e.Key == Key.OemComma)
+        {
+            e.Handled = true;
+            SettingsRequested?.Invoke();
+            return;
+        }
 
         if (FrameNumberBox.IsKeyboardFocusWithin || StepSizeBox.IsKeyboardFocusWithin || e.Source is TextBox)
         {
@@ -340,6 +366,7 @@ public sealed partial class PreviewWindow : Window
             StatusBarBorder.IsVisible = false;
             CropBarBorder.IsVisible = false;
             CompareBarBorder.IsVisible = false;
+            ChapterBarBorder.IsVisible = false;
             InspectorBorder.IsVisible = false;
             PreviewContentGrid.ColumnDefinitions[1].Width = new GridLength(0);
             FullscreenHudBar.IsVisible = true;
@@ -359,6 +386,7 @@ public sealed partial class PreviewWindow : Window
             StatusBarBorder.IsVisible = true;
             CropBarBorder.IsVisible = CropToggleButton.IsChecked == true;
             CompareBarBorder.IsVisible = _compareMode != "single";
+            ChapterBarBorder.IsVisible = ChaptersToggleButton.IsChecked == true;
             var showInspector = PropsToggleButton.IsChecked == true;
             InspectorBorder.IsVisible = showInspector;
             PreviewContentGrid.ColumnDefinitions[1].Width = showInspector ? new GridLength(290) : new GridLength(0);
@@ -369,6 +397,10 @@ public sealed partial class PreviewWindow : Window
     private void OnFullscreenOneToOneClicked(object? sender, RoutedEventArgs e) => PreviewHost.SetZoom(fit: false, factor: 1.0);
     private void OnFocusEditorClicked(object? sender, RoutedEventArgs e) => FocusEditorRequested?.Invoke();
     private void OnReloadRequestedClicked(object? sender, RoutedEventArgs e) => ReloadRequested?.Invoke();
+    private void OnSettingsClicked(object? sender, RoutedEventArgs e) => SettingsRequested?.Invoke();
+
+    private void OnChaptersBarToggled(object? sender, RoutedEventArgs e) =>
+        ChapterBarBorder.IsVisible = ChaptersToggleButton.IsChecked == true && !_isFullscreen;
 
     private void PopulateOutputSelector()
     {
@@ -578,6 +610,11 @@ public sealed partial class PreviewWindow : Window
             var parsed = ChapterHelper.ParseOgmChapters(text, fpsNum, fpsDen, maxFrame);
             _chapters.Clear();
             _chapters.AddRange(parsed);
+            if (_chapters.Count > 0)
+            {
+                ChaptersToggleButton.IsChecked = true;
+                ChapterBarBorder.IsVisible = !_isFullscreen;
+            }
             UpdateChapterUi();
             StatusText.Text = $"Imported {_chapters.Count} chapter(s) from {Path.GetFileName(path)}.";
         }
@@ -1221,6 +1258,7 @@ public sealed partial class PreviewWindow : Window
             TargetPeakNits: nits,
             PlaneMode: plane,
             DisplayFilter: filter,
+            DitherMode: _ditherMode,
             SeparateFields: fields);
     }
 

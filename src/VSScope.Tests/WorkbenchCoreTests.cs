@@ -337,4 +337,38 @@ public sealed class WorkbenchCoreTests
         Assert.Contains(q3.Items, i => i.Label == "set_output");
         Assert.Contains(q3.Items, i => i.Label == "std");
     }
+
+    [Fact]
+    public void AppSettingsStore_PersistsAndNormalizesSettings()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"vsscope_settings_{Guid.NewGuid():N}.json");
+        try
+        {
+            var raw = new AppSettings
+            {
+                Theme = "dark",
+                EditorFontSize = 99,
+                ChromaKernel = "spline36",
+                DitherMode = "none",
+                DefaultTargetPeakNits = 400,
+                CacheBudgetMb = 2048,
+                ShowSendToFe = true,
+                FePipeName = "FE.Custom"
+            };
+            AppSettingsStore.Save(raw, tmp);
+            var loaded = AppSettingsStore.Load(tmp);
+            Assert.Equal("dark", loaded.Theme);
+            Assert.Equal(24.0, loaded.EditorFontSize);
+            Assert.Equal("spline36", loaded.ChromaKernel);
+            Assert.Equal("none", loaded.DitherMode);
+            Assert.Equal(400.0f, loaded.DefaultTargetPeakNits);
+            Assert.Equal(2048, loaded.CacheBudgetMb);
+            Assert.True(loaded.ShowSendToFe);
+            Assert.Equal("FE.Custom", loaded.FePipeName);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
 }
