@@ -1,0 +1,63 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="VSScope.App.SmartSampleWindow"
+        Title="Smart Frame Sampling — VSScope"
+        Width="420"
+        Height="380"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        TransparencyLevelHint="Mica,AcrylicBlur,None"
+        TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
+        Background="Transparent">
+  <Border Margin="12"
+          Background="{DynamicResource CardBrush}"
+          BorderBrush="{DynamicResource CardBorderBrush}"
+          BorderThickness="{StaticResource AppCardBorderThickness}"
+          CornerRadius="{StaticResource AppCardCornerRadius}"
+          Padding="14,12">
+    <Grid RowDefinitions="*,Auto" RowSpacing="12">
+      <StackPanel Spacing="10">
+        <TextBlock Text="Sample Representative Frames into Basket" FontWeight="SemiBold" FontSize="13.5" />
+
+        <Grid ColumnDefinitions="*,110,12,*,110">
+          <TextBlock Text="Start" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+          <NumericUpDown x:Name="StartFrameBox" Grid.Column="1" Minimum="0" Increment="10" FormatString="0" ShowButtonSpinner="False" />
+          <TextBlock Grid.Column="3" Text="End" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+          <NumericUpDown x:Name="EndFrameBox" Grid.Column="4" Minimum="0" Increment="10" FormatString="0" ShowButtonSpinner="False" />
+        </Grid>
+
+        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+          <StackPanel Spacing="4">
+            <TextBlock Text="Normal" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+            <NumericUpDown x:Name="NormalCountBox" Minimum="0" Maximum="60" Value="6" Increment="1" FormatString="0" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" Spacing="4">
+            <TextBlock Text="Dark" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+            <NumericUpDown x:Name="DarkCountBox" Minimum="0" Maximum="60" Value="2" Increment="1" FormatString="0" />
+          </StackPanel>
+          <StackPanel Grid.Column="2" Spacing="4">
+            <TextBlock Text="Light" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+            <NumericUpDown x:Name="LightCountBox" Minimum="0" Maximum="60" Value="2" Increment="1" FormatString="0" />
+          </StackPanel>
+        </Grid>
+
+        <StackPanel Spacing="4">
+          <TextBlock Text="Allowed Picture Types (leave all unchecked for any)" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+          <StackPanel Orientation="Horizontal" Spacing="14">
+            <CheckBox x:Name="PictICheck" Content="I-Frame" />
+            <CheckBox x:Name="PictPCheck" Content="P-Frame" />
+            <CheckBox x:Name="PictBCheck" Content="B-Frame" />
+          </StackPanel>
+        </StackPanel>
+
+        <CheckBox x:Name="RequireSamePictCheck" Content="Require matching _PictType across outputs" IsChecked="True" />
+        <CheckBox x:Name="SkipCombedCheck" Content="Skip combed frames (_Combed=1)" />
+      </StackPanel>
+
+      <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+        <Button Grid.Column="1" Content="Cancel" Width="80" Click="OnCancelClicked" />
+        <Button Grid.Column="2" Classes="accent" Content="Sample" Width="90" Click="OnConfirmClicked" />
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

@@ -235,6 +235,20 @@ public sealed partial class WorkerIpcTests
         var align = await client.AlignClipsAsync(0, 1, frameA: 2, maxTemporalOffset: 2, maxSpatialShift: 2);
         Assert.Equal(0, align.FrameOffsetB);
 
+        var sampled = await client.SampleComparisonFramesAsync(
+            primaryOutput: 0,
+            targets: [new SampleTarget(0, 0), new SampleTarget(1, 0)],
+            startFrame: 0,
+            endFrame: 9,
+            normalCount: 2,
+            darkCount: 1,
+            lightCount: 0,
+            pictureTypes: [],
+            requireSamePictType: false,
+            skipCombed: false);
+        Assert.Equal(3, sampled.Frames.Count);
+        Assert.True(sampled.ProbedCount >= 3);
+
         var diagBad = await client.DiagnoseScriptAsync("import vapoursynth as vs\ncore = vs.core\nc = core.std.NoSuchFunc()\nc.set_output(0)\n", "diag.vpy");
         Assert.Contains(diagBad.Diagnostics, d => d.Severity == "warning" && d.Message.Contains("NoSuchFunc"));
 

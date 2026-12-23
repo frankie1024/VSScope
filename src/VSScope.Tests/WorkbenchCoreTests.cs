@@ -474,4 +474,114 @@ public sealed class WorkbenchCoreTests
             if (File.Exists(tmp)) File.Delete(tmp);
         }
     }
+
+    [Fact]
+    public void ComparisonNamingRule_FormatsExtractsRegexSanitizesAndDeduplicates()
+    {
+        var opts = new ComparisonNamingOptions(
+            Template: "f{frame:000000}_{output:00}_{role}_{params}_{crf}.png",
+            Pattern: @"(?<params>x265_(?<crf>crf\d+))",
+            Parameters: "");
+        var rule = new ComparisonNamingRule(opts, documentName: "ep01.vpy", sourceName: "BDMV.mkv", encodeName: "ep01_x265_crf16.mkv");
+
+        var n1 = rule.BuildFileName(1200, 0, 1200, "Source", "A: BDMV");
+        var n2 = rule.BuildFileName(1200, 0, 1200, "Source", "A: BDMV");
+        Assert.Equal("f001200_00_Source_x265_crf16_crf16.png", n1);
+        Assert.Equal("f001200_00_Source_x265_crf16_crf16_2.png", n2);
+
+        // Windows reserved name protection
+        var reservedRule = new ComparisonNamingRule(new ComparisonNamingOptions("{role}.png"));
+        Assert.Equal("_CON.png", reservedRule.BuildFileName(0, 0, 0, "CON", "CON"));
+    }
+
+    [Fact]
+    public async Task OfflineHtmlExporter_WritesEmbeddedAndLinkedHtml()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"vsscope_html_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var pngPath = Path.Combine(tmpDir, "a.png");
+            await File.WriteAllBytesAsync(pngPath, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+            ComparisonHtmlGroup[] groups =
+            [
+                new("#100 00:00:04.170", 100, [new ComparisonHtmlImage("Source", pngPath, "images/a.png")])
+            ];
+
+            var embeddedHtml = Path.Combine(tmpDir, "embedded.html");
+            await OfflineHtmlExporter.WriteAsync(embeddedHtml, "Test <Title>", groups, embedImages: true);
+            var embeddedText = await File.ReadAllTextAsync(embeddedHtml);
+            Assert.Contains("data:image/png;base64,iVBORw0KGgo=", embeddedText);
+            Assert.Contains("Test &lt;Title&gt;", embeddedText);
+
+            var linkedHtml = Path.Combine(tmpDir, "linked.html");
+            await OfflineHtmlExporter.WriteAsync(linkedHtml, "Linked", groups, embedImages: false);
+            var linkedText = await File.ReadAllTextAsync(linkedHtml);
+            Assert.Contains("images/a.png", linkedText);
+            Assert.DoesNotContain("data:image/png;base64,", linkedText);
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    private sealed class MockSlowPicsHandler(System.Net.CookieContainer cookies) : HttpMessageHandler
+    {
+        public int UploadedImages { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri?.AbsolutePath ?? string.Empty;
+            if (path == "/comparison")
+            {
+                cookies.Add(new Uri(SlowPicsUploader.BaseUrl), new System.Net.Cookie("XSRF-TOKEN", "test-xsrf", "/"));
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("<html></html>") });
+            }
+            if (path == "/upload/comparison")
+            {
+                const string json = """{"collectionUuid":"col-1","key":"AbCdEf","images":[["img-0","img-1"]],"completeImageUuids":["img-0"]}""";
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(json) });
+            }
+            if (path.StartsWith("/upload/image/", StringComparison.Ordinal))
+            {
+                UploadedImages++;
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK));
+            }
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+        }
+    }
+
+    [Fact]
+    public async Task SlowPicsUploader_UploadsOnlyPendingImagesAndReturnsUrl()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"vsscope_sp_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var pA = Path.Combine(tmpDir, "a.png");
+            var pB = Path.Combine(tmpDir, "b.png");
+            await File.WriteAllBytesAsync(pA, [1, 2, 3, 4]);
+            await File.WriteAllBytesAsync(pB, [5, 6, 7, 8]);
+
+            MockSlowPicsHandler? captured = null;
+            var uploader = new SlowPicsUploader(cookies => captured = new MockSlowPicsHandler(cookies));
+            var req = new SlowPicsUploadRequest(
+                "Episode 01",
+                [
+                    new SlowPicsSourceGroup("Source", [new SlowPicsImageItem(pA, 100, "00:00:04.170")]),
+                    new SlowPicsSourceGroup("Encode", [new SlowPicsImageItem(pB, 100, "00:00:04.170")])
+                ]);
+
+            var res = await uploader.UploadAsync(req);
+            Assert.Equal("https://slow.pics/c/AbCdEf", res.CollectionUrl);
+            Assert.Equal(1, res.SkippedCount);
+            Assert.Equal(1, res.UploadedCount);
+            Assert.Equal(1, captured?.UploadedImages);
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+    }
 }

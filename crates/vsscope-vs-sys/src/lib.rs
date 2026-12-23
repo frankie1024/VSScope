@@ -911,6 +911,11 @@ impl VsFrameRef {
         extract_all_props(self.runtime.vsapi, map)
     }
 
+    pub fn is_combed(&self) -> bool {
+        let map = unsafe { (self.runtime.vsapi.getFramePropertiesRO)(self.ptr) };
+        read_map_int(self.runtime.vsapi, map, "_Combed").unwrap_or(0) != 0
+    }
+
     pub fn sample_pixel(&self, x: u32, y: u32, alpha: Option<&VsFrameRef>) -> PixelSample {
         let fmt = self.format();
         let w0 = self.width(0).max(1);

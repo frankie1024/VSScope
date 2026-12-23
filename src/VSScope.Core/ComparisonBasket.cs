@@ -1,8 +1,10 @@
 namespace VSScope.Core;
 
-public sealed record BasketItem(uint FrameNumber, string Timecode)
+public sealed record BasketItem(uint FrameNumber, string Timecode, string? Tag = null)
 {
-    public string Label => $"#{FrameNumber}  {Timecode}";
+    public string Label => string.IsNullOrWhiteSpace(Tag)
+        ? $"#{FrameNumber}  {Timecode}"
+        : $"#{FrameNumber}  {Timecode}  [{Tag}]";
 }
 
 public sealed class ComparisonBasket
@@ -11,10 +13,10 @@ public sealed class ComparisonBasket
 
     public IReadOnlyList<BasketItem> Items => _items;
 
-    public bool Add(uint frameNumber, string timecode)
+    public bool Add(uint frameNumber, string timecode, string? tag = null)
     {
         if (_items.Any(i => i.FrameNumber == frameNumber)) return false;
-        _items.Add(new BasketItem(frameNumber, timecode));
+        _items.Add(new BasketItem(frameNumber, timecode, tag));
         _items.Sort((a, b) => a.FrameNumber.CompareTo(b.FrameNumber));
         return true;
     }

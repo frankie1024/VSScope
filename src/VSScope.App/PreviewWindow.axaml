@@ -228,10 +228,11 @@
           </Grid>
 
           <!-- Comparison Basket & Worst-Frame Scan Panel -->
-          <Grid x:Name="InspectorBasketPanel" Grid.Row="1" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" Margin="8" RowSpacing="6" IsVisible="False">
-            <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+          <Grid x:Name="InspectorBasketPanel" Grid.Row="1" RowDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto" Margin="8" RowSpacing="6" IsVisible="False">
+            <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
               <Button Content="+ Bookmark (B)" HorizontalAlignment="Stretch" Click="OnBasketAddClicked" />
-              <Button Grid.Column="1" Classes="subtle" Content="Clear" Click="OnBasketClearClicked" />
+              <Button x:Name="SmartSampleButton" Grid.Column="1" Classes="subtle" Content="Sample..." Click="OnSmartSampleClicked" ToolTip.Tip="Smart sample Normal/Dark/Light frames into Basket" />
+              <Button Grid.Column="2" Classes="subtle" Content="Clear" Click="OnBasketClearClicked" />
             </Grid>
             <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="4">
               <Button x:Name="ScanWorstButton" Content="Scan Worst (A vs B)" HorizontalAlignment="Stretch" Click="OnScanWorstFramesClicked" ToolTip.Tip="Sample frames between Slot A and Slot B to locate lowest-PSNR frames" />
@@ -245,8 +246,15 @@
             <ScrollViewer Grid.Row="3">
               <StackPanel x:Name="BasketListPanel" Spacing="4" />
             </ScrollViewer>
-            <Button Grid.Row="4" Classes="accent" Content="Export Basket PNGs..." HorizontalAlignment="Stretch" Click="OnExportBasketClicked" />
-            <TextBlock x:Name="BasketStatusText" Grid.Row="5" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
+            <Grid Grid.Row="4" ColumnDefinitions="*,Auto" ColumnSpacing="4">
+              <Button x:Name="ExportBasketButton" Classes="accent" Content="Export / slow.pics..." HorizontalAlignment="Stretch" Click="OnOpenComparisonExportClicked" />
+              <Button Grid.Column="1" Classes="subtle" Content="PNGs" Click="OnExportBasketClicked" ToolTip.Tip="Quick export PNG pack using current naming rule" />
+            </Grid>
+            <StackPanel x:Name="SlowPicsResultPanel" Grid.Row="5" Orientation="Horizontal" Spacing="4" IsVisible="False">
+              <Button x:Name="CopySlowPicsUrlButton" Classes="subtle" Content="Copy URL" Padding="6,2" FontSize="11" Click="OnCopySlowPicsUrlClicked" />
+              <Button x:Name="OpenSlowPicsUrlButton" Classes="accentSubtle" Content="Open slow.pics" Padding="6,2" FontSize="11" Click="OnOpenSlowPicsUrlClicked" />
+            </StackPanel>
+            <TextBlock x:Name="BasketStatusText" Grid.Row="6" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
           </Grid>
 
           <!-- Scening / Ranges Panel -->

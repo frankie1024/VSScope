@@ -141,6 +141,21 @@ public sealed record PixelSample(
     [property: JsonPropertyName("planes")] IReadOnlyList<PlaneSample> Planes,
     [property: JsonPropertyName("alpha")] PlaneSample? Alpha);
 
+public sealed record SampleTarget(
+    [property: JsonPropertyName("output_index")] int OutputIndex,
+    [property: JsonPropertyName("frame_offset")] int FrameOffset);
+
+public sealed record SampledComparisonFrame(
+    [property: JsonPropertyName("frame_number")] uint FrameNumber,
+    [property: JsonPropertyName("category")] string Category,
+    [property: JsonPropertyName("pict_type")] string? PictType,
+    [property: JsonPropertyName("avg_luma")] double AvgLuma);
+
+public sealed record ComparisonFramesSampledResult(
+    uint ProbedCount,
+    double ElapsedMs,
+    IReadOnlyList<SampledComparisonFrame> Frames);
+
 public sealed record ScriptEvalResult(
     double EvalMs,
     IReadOnlyList<OutputDescriptor> Outputs);
@@ -252,6 +267,20 @@ internal sealed record WorkerAlignClipsRequest(
     [property: JsonPropertyName("max_temporal_offset")] int MaxTemporalOffset,
     [property: JsonPropertyName("max_spatial_shift")] int MaxSpatialShift);
 
+internal sealed record WorkerSampleComparisonFramesRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("primary_output")] int PrimaryOutput,
+    [property: JsonPropertyName("targets")] SampleTarget[] Targets,
+    [property: JsonPropertyName("start_frame")] uint StartFrame,
+    [property: JsonPropertyName("end_frame")] uint EndFrame,
+    [property: JsonPropertyName("normal_count")] uint NormalCount,
+    [property: JsonPropertyName("dark_count")] uint DarkCount,
+    [property: JsonPropertyName("light_count")] uint LightCount,
+    [property: JsonPropertyName("picture_types")] string[] PictureTypes,
+    [property: JsonPropertyName("require_same_pict_type")] bool RequireSamePictType,
+    [property: JsonPropertyName("skip_combed")] bool SkipCombed);
+
 internal sealed record WorkerIntrospectPluginsRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
     [property: JsonPropertyName("request_id")] long RequestId);
@@ -274,9 +303,12 @@ internal sealed record WorkerDiagnoseScriptRequest(
 [JsonSerializable(typeof(WorkerAutoCropRequest))]
 [JsonSerializable(typeof(WorkerScanWorstFramesRequest))]
 [JsonSerializable(typeof(WorkerAlignClipsRequest))]
+[JsonSerializable(typeof(WorkerSampleComparisonFramesRequest))]
 [JsonSerializable(typeof(WorkerIntrospectPluginsRequest))]
 [JsonSerializable(typeof(WorkerDiagnoseScriptRequest))]
 [JsonSerializable(typeof(CropRect))]
+[JsonSerializable(typeof(SampleTarget[]))]
+[JsonSerializable(typeof(SampledComparisonFrame[]))]
 [JsonSerializable(typeof(OutputDescriptor[]))]
 [JsonSerializable(typeof(SharedSurfaceInfo))]
 [JsonSerializable(typeof(FrameColorProps))]

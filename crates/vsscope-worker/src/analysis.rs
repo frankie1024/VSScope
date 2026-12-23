@@ -1,6 +1,11 @@
-use vsscope_proto::WorstFrameEntry;
+use vsscope_proto::{SampleTarget, SampledComparisonFrame, WorstFrameEntry};
 use vsscope_vs_sys::ffi::{ST_FLOAT, ST_INTEGER};
 use vsscope_vs_sys::{VsError, VsFrameRef, VsScriptSession};
+
+pub struct SampleComparisonOutput {
+    pub probed_count: u32,
+    pub frames: Vec<SampledComparisonFrame>,
+}
 
 pub struct WorstScanOutput {
     pub sampled_frames: u32,
@@ -195,6 +200,227 @@ pub fn align_clips(
         mae_before,
         mae_after: best_sp_mae,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn sample_comparison_frames(
+    session: &VsScriptSession,
+    primary_output: i32,
+    targets: &[SampleTarget],
+    start_frame: u32,
+    end_frame: u32,
+    normal_count: u32,
+    dark_count: u32,
+    light_count: u32,
+    picture_types: &[String],
+    require_same_pict_type: bool,
+    skip_combed: bool,
+) -> Result<SampleComparisonOutput, VsError> {
+    let outputs = session.outputs();
+    let primary = outputs
+        .iter()
+        .find(|o| o.index == primary_output)
+        .ok_or(VsError::OutputNotFound(primary_output))?;
+    if primary.num_frames == 0 {
+        return Ok(SampleComparisonOutput {
+            probed_count: 0,
+            frames: Vec::new(),
+        });
+    }
+
+    let want_normal = normal_count.min(60) as usize;
+    let want_dark = dark_count.min(60) as usize;
+    let want_light = light_count.min(60) as usize;
+    let total_want = want_normal + want_dark + want_light;
+    if total_want == 0 {
+        return Ok(SampleComparisonOutput {
+            probed_count: 0,
+            frames: Vec::new(),
+        });
+    }
+
+    let lo = start_frame.min(primary.num_frames - 1);
+    let hi = end_frame.min(primary.num_frames - 1).max(lo);
+    let span = hi - lo + 1;
+    let allowed_types: Vec<String> = picture_types
+        .iter()
+        .map(|s| s.trim().to_ascii_uppercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let effective_targets: Vec<SampleTarget> = if targets.is_empty() {
+        vec![SampleTarget {
+            output_index: primary_output,
+            frame_offset: 0,
+        }]
+    } else {
+        targets.to_vec()
+    };
+
+    let max_probes = ((total_want * 10).clamp(24, 240) as u32).min(span);
+    let mut probed = 0u32;
+    let mut normal_picked = Vec::with_capacity(want_normal);
+    let mut dark_picked = Vec::with_capacity(want_dark);
+    let mut light_picked = Vec::with_capacity(want_light);
+    let mut overflow = Vec::new();
+
+    for i in 0..max_probes {
+        let frame_num = if max_probes == 1 {
+            lo + (hi - lo) / 2
+        } else {
+            lo + (((hi - lo) as u64 * i as u64) / (max_probes as u64 - 1)) as u32
+        };
+
+        let primary_frame = session.get_frame(primary_output, frame_num)?;
+        probed += 1;
+
+        if skip_combed && primary_frame.is_combed() {
+            continue;
+        }
+
+        let primary_pict = primary_frame
+            .color_props()
+            .pict_type
+            .map(|s| s.trim().to_ascii_uppercase());
+
+        if !allowed_types.is_empty()
+            && let Some(ref pt) = primary_pict
+            && !allowed_types.contains(pt)
+        {
+            continue;
+        }
+
+        let mut target_ok = true;
+        if effective_targets.len() > 1 && (require_same_pict_type || skip_combed) {
+            for t in &effective_targets {
+                if t.output_index == primary_output && t.frame_offset == 0 {
+                    continue;
+                }
+                let Some(out_desc) = outputs.iter().find(|o| o.index == t.output_index) else {
+                    continue;
+                };
+                if out_desc.num_frames == 0 {
+                    target_ok = false;
+                    break;
+                }
+                let tf = (frame_num as i64 + t.frame_offset as i64)
+                    .clamp(0, out_desc.num_frames as i64 - 1) as u32;
+                let other = session.get_frame(t.output_index, tf)?;
+                if skip_combed && other.is_combed() {
+                    target_ok = false;
+                    break;
+                }
+                if require_same_pict_type
+                    && let (Some(p0), Some(p1)) = (
+                        primary_pict.as_deref(),
+                        other.color_props().pict_type.as_deref(),
+                    )
+                    && !p0.eq_ignore_ascii_case(p1.trim())
+                {
+                    target_ok = false;
+                    break;
+                }
+            }
+        }
+        if !target_ok {
+            continue;
+        }
+
+        let luma = mean_plane0_norm(&primary_frame);
+        let category = if luma < 0.28 {
+            "dark"
+        } else if luma > 0.72 {
+            "light"
+        } else {
+            "normal"
+        };
+        let entry = SampledComparisonFrame {
+            frame_number: frame_num,
+            category: category.to_string(),
+            pict_type: primary_pict,
+            avg_luma: (luma * 1000.0).round() / 1000.0,
+        };
+
+        match category {
+            "dark" if dark_picked.len() < want_dark => dark_picked.push(entry),
+            "light" if light_picked.len() < want_light => light_picked.push(entry),
+            "normal" if normal_picked.len() < want_normal => normal_picked.push(entry),
+            _ => overflow.push(entry),
+        }
+
+        if normal_picked.len() >= want_normal
+            && dark_picked.len() >= want_dark
+            && light_picked.len() >= want_light
+        {
+            break;
+        }
+    }
+
+    // Fill any unmet dark/light/normal quotas with closest-luma candidates from overflow.
+    if dark_picked.len() < want_dark && !overflow.is_empty() {
+        overflow.sort_by(|a, b| a.avg_luma.total_cmp(&b.avg_luma));
+        let need = (want_dark - dark_picked.len()).min(overflow.len());
+        for mut e in overflow.drain(..need) {
+            e.category = "dark".to_string();
+            dark_picked.push(e);
+        }
+    }
+    if light_picked.len() < want_light && !overflow.is_empty() {
+        overflow.sort_by(|a, b| b.avg_luma.total_cmp(&a.avg_luma));
+        let need = (want_light - light_picked.len()).min(overflow.len());
+        for mut e in overflow.drain(..need) {
+            e.category = "light".to_string();
+            light_picked.push(e);
+        }
+    }
+    if normal_picked.len() < want_normal && !overflow.is_empty() {
+        overflow.sort_by(|a, b| (a.avg_luma - 0.5).abs().total_cmp(&(b.avg_luma - 0.5).abs()));
+        let need = (want_normal - normal_picked.len()).min(overflow.len());
+        for mut e in overflow.drain(..need) {
+            e.category = "normal".to_string();
+            normal_picked.push(e);
+        }
+    }
+
+    let mut frames = Vec::with_capacity(total_want);
+    frames.extend(normal_picked);
+    frames.extend(dark_picked);
+    frames.extend(light_picked);
+    frames.sort_by_key(|f| f.frame_number);
+    frames.dedup_by_key(|f| f.frame_number);
+
+    Ok(SampleComparisonOutput {
+        probed_count: probed,
+        frames,
+    })
+}
+
+fn mean_plane0_norm(frame: &VsFrameRef) -> f64 {
+    let Some(view) = Plane0View::from_frame(frame) else {
+        return 0.5;
+    };
+    if view.w == 0 || view.h == 0 {
+        return 0.5;
+    }
+    let step_x = (view.w / 96).max(1);
+    let step_y = (view.h / 54).max(1);
+    let mut sum = 0.0f64;
+    let mut n = 0u64;
+    let mut y = 0;
+    while y < view.h {
+        let mut x = 0;
+        while x < view.w {
+            sum += view.read_255(x, y);
+            n += 1;
+            x += step_x;
+        }
+        y += step_y;
+    }
+    if n == 0 {
+        0.5
+    } else {
+        (sum / (n as f64 * 255.0)).clamp(0.0, 1.0)
+    }
 }
 
 fn parabolic_subpixel(e_minus: f64, e_center: f64, e_plus: f64) -> f32 {

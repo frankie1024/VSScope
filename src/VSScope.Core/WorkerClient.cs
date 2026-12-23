@@ -344,6 +344,47 @@ public sealed class WorkerClient : IAsyncDisposable
             root.GetProperty("elapsed_ms").GetDouble());
     }
 
+    public async Task<ComparisonFramesSampledResult> SampleComparisonFramesAsync(
+        int primaryOutput,
+        IReadOnlyList<SampleTarget> targets,
+        uint startFrame,
+        uint endFrame,
+        uint normalCount = 6,
+        uint darkCount = 2,
+        uint lightCount = 2,
+        IReadOnlyList<string>? pictureTypes = null,
+        bool requireSamePictType = true,
+        bool skipCombed = false,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerSampleComparisonFramesRequest(
+                "sample_comparison_frames",
+                reqId,
+                primaryOutput,
+                [.. targets],
+                startFrame,
+                endFrame,
+                normalCount,
+                darkCount,
+                lightCount,
+                pictureTypes is null ? [] : [.. pictureTypes],
+                requireSamePictType,
+                skipCombed),
+            WorkerJsonContext.Default.WorkerSampleComparisonFramesRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "comparison_frames_sampled");
+        var frames = JsonSerializer.Deserialize(
+            root.GetProperty("frames").GetRawText(),
+            WorkerJsonContext.Default.SampledComparisonFrameArray) ?? [];
+        return new ComparisonFramesSampledResult(
+            root.GetProperty("probed_count").GetUInt32(),
+            root.GetProperty("elapsed_ms").GetDouble(),
+            frames);
+    }
+
     public async Task<PluginsIntrospectedResult> IntrospectPluginsAsync(CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);

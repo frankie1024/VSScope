@@ -72,6 +72,9 @@ public sealed partial class PreviewWindow : Window
     private float _compareShiftX;
     private float _compareShiftY;
     private string _ditherMode = "ordered";
+    private string _documentTitle = "script.vpy";
+    private ComparisonNamingOptions _namingOptions = new(ComparisonNamingRule.DefaultTemplate);
+    private string? _lastSlowPicsUrl;
 
     public event Action? ReloadRequested;
     public event Action? FocusEditorRequested;
@@ -80,6 +83,7 @@ public sealed partial class PreviewWindow : Window
     public event Action<int, CropRect>? SmartCropRequested;
     public event Action<int, IReadOnlyList<SceneRange>>? SmartRangesRequested;
     public event Action<int, int, float, float>? SmartAlignmentRequested;
+    public event Action<ComparisonNamingOptions>? NamingOptionsChanged;
     public event Action<string>? FileDropRequested;
     public event Action<string, string>? ErrorReported;
     public event Action<uint>? CurrentFrameChanged;
@@ -151,6 +155,10 @@ public sealed partial class PreviewWindow : Window
     public void ApplySettings(AppSettings settings)
     {
         _ditherMode = settings.DitherMode;
+        _namingOptions = new ComparisonNamingOptions(
+            settings.ComparisonNameTemplate,
+            settings.ComparisonNamePattern,
+            settings.ComparisonNameParams);
         _suppressUiEvents = true;
         try
         {
@@ -190,6 +198,7 @@ public sealed partial class PreviewWindow : Window
 
         _activeOutput = outputs.FirstOrDefault(o => o.Index == preferredOutputIndex) ?? outputs[0];
         _currentFrame = preferredFrame;
+        _documentTitle = string.IsNullOrWhiteSpace(titleHint) ? _activeOutput.Name : titleHint;
         Title = string.IsNullOrWhiteSpace(titleHint)
             ? $"[{_activeOutput.Index}] {_activeOutput.Name} — VSScope Preview"
             : $"{titleHint} — VSScope Preview";
@@ -922,7 +931,116 @@ public sealed partial class PreviewWindow : Window
     {
         _basket.Clear();
         RebuildBasketList();
+        SlowPicsResultPanel.IsVisible = false;
+        _lastSlowPicsUrl = null;
         BasketStatusText.Text = "Basket cleared.";
+    }
+
+    private async void OnSmartSampleClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOutput is null || !_worker.IsRunning || _activeOutput.NumFrames == 0)
+        {
+            BasketStatusText.Text = "Evaluate a clip first to run Smart Frame Sampling.";
+            return;
+        }
+
+        var dlg = new SmartSampleWindow(_activeOutput.NumFrames);
+        await dlg.ShowDialog(this);
+        if (dlg.Result is not { } opts) return;
+
+        SmartSampleButton.IsEnabled = false;
+        try
+        {
+            BasketStatusText.Text = "Sampling frames...";
+            var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
+            var outBIdx = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : -1;
+            var targets = _outputs.Select(o => new SampleTarget(o.Index, o.Index == outBIdx ? offsetB : 0)).ToArray();
+
+            var res = await _worker.SampleComparisonFramesAsync(
+                _activeOutput.Index,
+                targets,
+                opts.StartFrame,
+                opts.EndFrame,
+                opts.NormalCount,
+                opts.DarkCount,
+                opts.LightCount,
+                opts.PictureTypes,
+                opts.RequireSamePictType,
+                opts.SkipCombed);
+            if (_isClosing) return;
+
+            var added = 0;
+            foreach (var f in res.Frames)
+            {
+                var tc = VideoMetrics.FormatTimecode(f.FrameNumber, _activeOutput.FpsNum, _activeOutput.FpsDen);
+                var tag = string.IsNullOrWhiteSpace(f.PictType) ? f.Category : $"{f.Category}/{f.PictType}";
+                if (_basket.Add(f.FrameNumber, tc, tag)) added++;
+            }
+            RebuildBasketList();
+            BasketStatusText.Text = $"Sampled {added} frame(s) (probed {res.ProbedCount} in {res.ElapsedMs:F1} ms).";
+            StatusText.Text = BasketStatusText.Text;
+        }
+        catch (Exception ex)
+        {
+            ReportError("Smart frame sampling failed", ex.Message);
+        }
+        finally
+        {
+            SmartSampleButton.IsEnabled = true;
+        }
+    }
+
+    private async void OnOpenComparisonExportClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOutput is null || !_worker.IsRunning || _basket.Items.Count == 0)
+        {
+            BasketStatusText.Text = "Add or sample at least one frame into the Basket first.";
+            return;
+        }
+
+        var sourceName = _outputs.Count > 0 ? _outputs[0].Name : null;
+        var encodeName = _outputs.Count > 1 ? _outputs[1].Name : null;
+        var dlg = new ComparisonExportWindow(_namingOptions, _documentTitle, sourceName, encodeName);
+        await dlg.ShowDialog(this);
+        if (dlg.Result is not { } req) return;
+
+        _namingOptions = req.Naming;
+        NamingOptionsChanged?.Invoke(_namingOptions);
+
+        switch (req.Action)
+        {
+            case ComparisonExportAction.ExportPngPack:
+                await ExportBasketPngPackAsync(req.Naming);
+                break;
+            case ComparisonExportAction.ExportOfflineHtml:
+                await ExportBasketOfflineHtmlAsync(req.Naming, req.HtmlMode, req.CollectionName);
+                break;
+            case ComparisonExportAction.UploadSlowPics:
+                await UploadBasketToSlowPicsAsync(req);
+                break;
+        }
+    }
+
+    private async void OnCopySlowPicsUrlClicked(object? sender, RoutedEventArgs e)
+    {
+        if (Clipboard is not null && !string.IsNullOrWhiteSpace(_lastSlowPicsUrl))
+        {
+            await Clipboard.SetTextAsync(_lastSlowPicsUrl);
+            BasketStatusText.Text = $"Copied {_lastSlowPicsUrl}";
+        }
+    }
+
+    private void OnOpenSlowPicsUrlClicked(object? sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_lastSlowPicsUrl)) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_lastSlowPicsUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ReportError("Open URL failed", ex.Message);
+        }
     }
 
     private void OnClearWorstFramesClicked(object? sender, RoutedEventArgs e)
@@ -1056,7 +1174,10 @@ public sealed partial class PreviewWindow : Window
         }
     }
 
-    private async void OnExportBasketClicked(object? sender, RoutedEventArgs e)
+    private async void OnExportBasketClicked(object? sender, RoutedEventArgs e) =>
+        await ExportBasketPngPackAsync(_namingOptions);
+
+    private async Task ExportBasketPngPackAsync(ComparisonNamingOptions naming)
     {
         if (_activeOutput is null || !_worker.IsRunning || _basket.Items.Count == 0)
         {
@@ -1073,31 +1194,188 @@ public sealed partial class PreviewWindow : Window
 
         try
         {
-            CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
-            var exported = 0;
-            foreach (var item in _basket.Items)
-            {
-                foreach (var output in _outputs)
-                {
-                    if (output.NumFrames == 0) continue;
-                    var frameNum = Math.Min(item.FrameNumber, output.NumFrames - 1);
-                    var outputCrop = crop is not null
-                        && crop.Left + crop.Right < output.Width
-                        && crop.Top + crop.Bottom < output.Height
-                        ? crop
-                        : null;
-                    var fileName = $"f{frameNum:000000}_{output.Index}_{SanitizeFileName(output.Name)}.png";
-                    await _worker.ExportPngAsync(output.Index, frameNum, Path.Combine(dir, fileName), outputCrop);
-                    exported++;
-                }
-            }
-            BasketStatusText.Text = $"Exported {exported} deterministic PNG(s) to {dir}";
+            var exported = await RenderBasketPngsToDirectoryAsync(dir, naming);
+            BasketStatusText.Text = $"Exported {exported.TotalCount} PNG(s) to {dir}";
             StatusText.Text = BasketStatusText.Text;
         }
         catch (Exception ex)
         {
             ReportError("Basket export failed", ex.Message);
         }
+    }
+
+    private async Task ExportBasketOfflineHtmlAsync(ComparisonNamingOptions naming, HtmlPackageMode mode, string title)
+    {
+        if (_activeOutput is null || !_worker.IsRunning || _basket.Items.Count == 0) return;
+
+        var embed = OfflineHtmlExporter.ShouldEmbed(_basket.Items.Count, mode);
+        var defaultTitle = string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(_documentTitle) : title;
+
+        if (embed)
+        {
+            var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Save Self-Contained Offline Comparison HTML",
+                SuggestedFileName = $"{SanitizeFileName(defaultTitle)}_comparison.html",
+                DefaultExtension = "html",
+                FileTypeChoices = [new FilePickerFileType("HTML Document") { Patterns = ["*.html"] }]
+            });
+            var htmlPath = picked?.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(htmlPath)) return;
+
+            var tmpDir = Path.Combine(Path.GetTempPath(), $"vsscope_html_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tmpDir);
+            try
+            {
+                BasketStatusText.Text = "Rendering PNGs & embedding offline HTML...";
+                var rendered = await RenderBasketPngsToDirectoryAsync(tmpDir, naming);
+                await OfflineHtmlExporter.WriteAsync(htmlPath, defaultTitle, rendered.HtmlGroups, embedImages: true);
+                BasketStatusText.Text = $"Exported embedded HTML ({rendered.TotalCount} images) -> {htmlPath}";
+                StatusText.Text = BasketStatusText.Text;
+            }
+            catch (Exception ex)
+            {
+                ReportError("Offline HTML export failed", ex.Message);
+            }
+            finally
+            {
+                try { Directory.Delete(tmpDir, recursive: true); } catch { }
+            }
+        }
+        else
+        {
+            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = "Select Folder for Linked Offline HTML Package",
+                AllowMultiple = false
+            });
+            var dir = folders.FirstOrDefault()?.TryGetLocalPath();
+            if (string.IsNullOrWhiteSpace(dir)) return;
+
+            try
+            {
+                BasketStatusText.Text = "Rendering linked images/ & index.html...";
+                var imgDir = Path.Combine(dir, "images");
+                Directory.CreateDirectory(imgDir);
+                var rendered = await RenderBasketPngsToDirectoryAsync(imgDir, naming, relativePrefix: "images/");
+                var htmlPath = Path.Combine(dir, "index.html");
+                await OfflineHtmlExporter.WriteAsync(htmlPath, defaultTitle, rendered.HtmlGroups, embedImages: false);
+                BasketStatusText.Text = $"Exported linked HTML ({rendered.TotalCount} images) -> {htmlPath}";
+                StatusText.Text = BasketStatusText.Text;
+            }
+            catch (Exception ex)
+            {
+                ReportError("Offline HTML export failed", ex.Message);
+            }
+        }
+    }
+
+    private async Task UploadBasketToSlowPicsAsync(ComparisonExportRequest req)
+    {
+        if (_activeOutput is null || !_worker.IsRunning || _basket.Items.Count == 0) return;
+
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"vsscope_slowpics_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        ExportBasketButton.IsEnabled = false;
+        try
+        {
+            BasketStatusText.Text = "Rendering deterministic zimg PNGs for slow.pics...";
+            var rendered = await RenderBasketPngsToDirectoryAsync(tmpDir, req.Naming);
+            if (rendered.SlowPicsSources.Count == 0)
+            {
+                BasketStatusText.Text = "No images rendered for upload.";
+                return;
+            }
+
+            var uploader = new SlowPicsUploader();
+            var progress = new Progress<SlowPicsUploadProgress>(p =>
+                Dispatcher.UIThread.Post(() => BasketStatusText.Text = $"{p.Stage} ({p.Completed}/{p.Total})"));
+
+            var uploadReq = new SlowPicsUploadRequest(
+                string.IsNullOrWhiteSpace(req.CollectionName) ? Path.GetFileNameWithoutExtension(_documentTitle) : req.CollectionName,
+                rendered.SlowPicsSources,
+                req.SlowPicsPublic,
+                req.SlowPicsNsfw,
+                RemoveAfterDays: 0,
+                req.SlowPicsUsername,
+                req.SlowPicsPassword);
+
+            var result = await uploader.UploadAsync(uploadReq, progress);
+            _lastSlowPicsUrl = result.CollectionUrl;
+            SlowPicsResultPanel.IsVisible = true;
+            BasketStatusText.Text = $"Uploaded {result.UploadedCount} ({result.SkippedCount} reused): {result.CollectionUrl}";
+            StatusText.Text = $"slow.pics ready: {result.CollectionUrl}";
+        }
+        catch (Exception ex)
+        {
+            ReportError("slow.pics upload failed", ex.Message);
+        }
+        finally
+        {
+            ExportBasketButton.IsEnabled = true;
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
+    }
+
+    private readonly record struct BasketRenderPack(
+        int TotalCount,
+        IReadOnlyList<ComparisonHtmlGroup> HtmlGroups,
+        IReadOnlyList<SlowPicsSourceGroup> SlowPicsSources);
+
+    private async Task<BasketRenderPack> RenderBasketPngsToDirectoryAsync(
+        string directory,
+        ComparisonNamingOptions naming,
+        string? relativePrefix = null)
+    {
+        CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
+        var roles = ComparisonNamingRule.ResolveRoles(_outputs);
+        var sourceName = _outputs.Count > 0 ? _outputs[0].Name : null;
+        var encodeName = _outputs.Count > 1 ? _outputs[1].Name : null;
+        var rule = new ComparisonNamingRule(naming, _documentTitle, sourceName, encodeName);
+
+        var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
+        var outBIdx = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : -1;
+
+        var htmlGroups = new List<ComparisonHtmlGroup>(_basket.Items.Count);
+        var perSource = _outputs.Select(o => new List<SlowPicsImageItem>(_basket.Items.Count)).ToArray();
+        var total = 0;
+
+        foreach (var item in _basket.Items)
+        {
+            var groupImages = new List<ComparisonHtmlImage>(_outputs.Count);
+            for (var oi = 0; oi < _outputs.Count; oi++)
+            {
+                var output = _outputs[oi];
+                if (output.NumFrames == 0) continue;
+                var delta = output.Index == outBIdx ? offsetB : 0;
+                var targetFrame = (uint)Math.Clamp((long)item.FrameNumber + delta, 0, output.NumFrames - 1);
+                var outputCrop = crop is not null
+                    && crop.Left + crop.Right < output.Width
+                    && crop.Top + crop.Bottom < output.Height
+                    ? crop
+                    : null;
+
+                var fileName = rule.BuildFileName(item.FrameNumber, output.Index, targetFrame, roles[oi], output.Name);
+                var fullPath = Path.Combine(directory, fileName);
+                await _worker.ExportPngAsync(output.Index, targetFrame, fullPath, outputCrop);
+                total++;
+
+                var href = relativePrefix is null ? fileName : relativePrefix + fileName;
+                groupImages.Add(new ComparisonHtmlImage(output.Name, fullPath, href));
+                perSource[oi].Add(new SlowPicsImageItem(fullPath, targetFrame, item.Timecode, item.Label));
+            }
+            htmlGroups.Add(new ComparisonHtmlGroup(item.Label, item.FrameNumber, groupImages));
+        }
+
+        var slowPicsSources = new List<SlowPicsSourceGroup>(_outputs.Count);
+        for (var oi = 0; oi < _outputs.Count; oi++)
+        {
+            if (perSource[oi].Count > 0)
+            {
+                slowPicsSources.Add(new SlowPicsSourceGroup(_outputs[oi].Name, perSource[oi]));
+            }
+        }
+        return new BasketRenderPack(total, htmlGroups, slowPicsSources);
     }
 
     private static string SanitizeFileName(string name)

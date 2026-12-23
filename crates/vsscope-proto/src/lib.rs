@@ -265,6 +265,20 @@ pub struct WorstFrameEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SampleTarget {
+    pub output_index: i32,
+    pub frame_offset: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SampledComparisonFrame {
+    pub frame_number: u32,
+    pub category: String,
+    pub pict_type: Option<String>,
+    pub avg_luma: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScriptDiagnostic {
     pub line: u32,
     pub column: u32,
@@ -369,6 +383,19 @@ pub enum WorkerRequest {
         max_temporal_offset: i32,
         max_spatial_shift: i32,
     },
+    SampleComparisonFrames {
+        request_id: u64,
+        primary_output: i32,
+        targets: Vec<SampleTarget>,
+        start_frame: u32,
+        end_frame: u32,
+        normal_count: u32,
+        dark_count: u32,
+        light_count: u32,
+        picture_types: Vec<String>,
+        require_same_pict_type: bool,
+        skip_combed: bool,
+    },
     IntrospectPlugins {
         request_id: u64,
     },
@@ -454,6 +481,12 @@ pub enum WorkerResponse {
         mae_before: f64,
         mae_after: f64,
         elapsed_ms: f64,
+    },
+    ComparisonFramesSampled {
+        request_id: u64,
+        probed_count: u32,
+        elapsed_ms: f64,
+        frames: Vec<SampledComparisonFrame>,
     },
     PluginsIntrospected {
         request_id: u64,

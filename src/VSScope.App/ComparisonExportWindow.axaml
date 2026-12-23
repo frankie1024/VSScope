@@ -1,0 +1,84 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="VSScope.App.ComparisonExportWindow"
+        Title="Comparison Export &amp; Naming — VSScope"
+        Width="560"
+        Height="520"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        TransparencyLevelHint="Mica,AcrylicBlur,None"
+        TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
+        Background="Transparent">
+  <Border Margin="12"
+          Background="{DynamicResource CardBrush}"
+          BorderBrush="{DynamicResource CardBorderBrush}"
+          BorderThickness="{StaticResource AppCardBorderThickness}"
+          CornerRadius="{StaticResource AppCardCornerRadius}"
+          Padding="14,12">
+    <Grid RowDefinitions="*,Auto" RowSpacing="12">
+      <ScrollViewer Grid.Row="0">
+        <StackPanel Spacing="12">
+          <!-- Naming Rules -->
+          <StackPanel Spacing="6">
+            <TextBlock Text="Smart File Naming Rule" FontWeight="SemiBold" FontSize="13.5" />
+            <Grid ColumnDefinitions="92,*">
+              <TextBlock Text="Template" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <TextBox x:Name="TemplateBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" TextChanged="OnNamingInputChanged" />
+            </Grid>
+            <Grid ColumnDefinitions="92,*">
+              <TextBlock Text="Regex Pattern" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <TextBox x:Name="PatternBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Watermark="optional named groups, e.g. (?&lt;params&gt;crf\d+)" TextChanged="OnNamingInputChanged" />
+            </Grid>
+            <Grid ColumnDefinitions="92,*">
+              <TextBlock Text="Params" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <TextBox x:Name="ParamsBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Watermark="optional override for {params}" TextChanged="OnNamingInputChanged" />
+            </Grid>
+            <TextBlock x:Name="NamingPreviewText" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
+          </StackPanel>
+
+          <Border Height="1" Background="{DynamicResource CardBorderBrush}" />
+
+          <!-- Offline HTML Options -->
+          <StackPanel Spacing="6">
+            <TextBlock Text="Offline Comparison HTML" FontWeight="SemiBold" FontSize="13.5" />
+            <Grid ColumnDefinitions="92,*">
+              <TextBlock Text="Package Mode" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <ComboBox x:Name="HtmlModeBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0">
+                <ComboBoxItem Content="Auto (Single File ≤10 frames, Folder Linked &gt;10)" Tag="auto" />
+                <ComboBoxItem Content="Single-File Embedded (Base64 PNGs)" Tag="embedded" />
+                <ComboBoxItem Content="Folder Linked (images/ + index.html)" Tag="linked" />
+              </ComboBox>
+            </Grid>
+          </StackPanel>
+
+          <Border Height="1" Background="{DynamicResource CardBorderBrush}" />
+
+          <!-- slow.pics Options -->
+          <StackPanel Spacing="6">
+            <TextBlock Text="slow.pics Upload" FontWeight="SemiBold" FontSize="13.5" />
+            <Grid ColumnDefinitions="92,*">
+              <TextBlock Text="Collection" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <TextBox x:Name="CollectionNameBox" Grid.Column="1" Watermark="Collection title" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="16" Margin="92,0,0,0">
+              <CheckBox x:Name="SlowPicsPublicCheck" Content="Public" />
+              <CheckBox x:Name="SlowPicsNsfwCheck" Content="NSFW" />
+            </StackPanel>
+            <Grid ColumnDefinitions="92,*,8,*">
+              <TextBlock Text="Account" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <TextBox x:Name="SlowPicsUserBox" Grid.Column="1" Watermark="Username (optional)" />
+              <TextBox x:Name="SlowPicsPassBox" Grid.Column="3" PasswordChar="•" Watermark="Password (optional)" />
+            </Grid>
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+
+      <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+        <Button Classes="subtle" Content="Reset Naming" Click="OnResetNamingClicked" />
+        <Button Grid.Column="2" Content="Export PNGs" Click="OnExportPngClicked" />
+        <Button Grid.Column="3" Content="Offline HTML" Click="OnExportHtmlClicked" />
+        <Button Grid.Column="4" Classes="accent" Content="slow.pics" Click="OnUploadSlowPicsClicked" />
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

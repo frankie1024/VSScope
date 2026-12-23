@@ -631,6 +631,45 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     })?,
                 }
             }
+            WorkerRequest::SampleComparisonFrames {
+                request_id,
+                primary_output,
+                targets,
+                start_frame,
+                end_frame,
+                normal_count,
+                dark_count,
+                light_count,
+                picture_types,
+                require_same_pict_type,
+                skip_combed,
+            } => {
+                let t0 = Instant::now();
+                match analysis::sample_comparison_frames(
+                    &session,
+                    primary_output,
+                    &targets,
+                    start_frame,
+                    end_frame,
+                    normal_count,
+                    dark_count,
+                    light_count,
+                    &picture_types,
+                    require_same_pict_type,
+                    skip_combed,
+                ) {
+                    Ok(res) => emit(&WorkerResponse::ComparisonFramesSampled {
+                        request_id,
+                        probed_count: res.probed_count,
+                        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                        frames: res.frames,
+                    })?,
+                    Err(e) => emit(&WorkerResponse::Error {
+                        request_id,
+                        message: e.to_string(),
+                    })?,
+                }
+            }
             WorkerRequest::IntrospectPlugins { request_id } => {
                 let t0 = Instant::now();
                 cached_plugins = session.introspect_plugins();
@@ -995,5 +1034,46 @@ clip.set_output(0)
         assert_eq!(outs.len(), 1);
         let frame = sess.get_frame(0, 0).expect("frame from GPUUpload");
         assert_eq!(frame.sample_pixel(16, 16, None).planes[0].raw, 144.0);
+    }
+
+    #[test]
+    fn sample_comparison_frames_buckets_dark_normal_light_and_pict_type() {
+        let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+dark = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=10, color=[20]).std.SetFrameProps(_PictType="B")
+mid = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=10, color=[128]).std.SetFrameProps(_PictType="B")
+bright = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=10, color=[235]).std.SetFrameProps(_PictType="B")
+combed = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=10, color=[240]).std.SetFrameProps(_PictType="I", _Combed=1)
+clip = dark + mid + bright + combed
+clip.set_output(0)
+clip.set_output(1)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "sample.vpy", None, false)
+            .expect("eval");
+        let targets = vec![
+            vsscope_proto::SampleTarget { output_index: 0, frame_offset: 0 },
+            vsscope_proto::SampleTarget { output_index: 1, frame_offset: 0 },
+        ];
+        let res = analysis::sample_comparison_frames(
+            &sess,
+            0,
+            &targets,
+            0,
+            39,
+            2,
+            2,
+            2,
+            &["B".to_string()],
+            true,
+            true,
+        )
+        .expect("sample frames");
+        assert_eq!(res.frames.len(), 6);
+        assert_eq!(res.frames.iter().filter(|f| f.category == "dark").count(), 2);
+        assert_eq!(res.frames.iter().filter(|f| f.category == "normal").count(), 2);
+        assert_eq!(res.frames.iter().filter(|f| f.category == "light").count(), 2);
+        assert!(res.frames.iter().all(|f| f.frame_number < 30));
     }
 }

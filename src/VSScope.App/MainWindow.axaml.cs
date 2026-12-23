@@ -219,6 +219,15 @@ public sealed partial class MainWindow : Window
                 ApplySmartEditResult(res, $"Applied alignment to output [{outputIdx}] -> '{res.ResolvedVariableName}'.");
                 if (_previewWindow is not null) await EvaluateAndRenderAsync();
             };
+            win.NamingOptionsChanged += opts =>
+            {
+                ApplySettings(_settings with
+                {
+                    ComparisonNameTemplate = opts.Template,
+                    ComparisonNamePattern = opts.Pattern,
+                    ComparisonNameParams = opts.Parameters
+                }, persist: true);
+            };
             win.FileDropRequested += async path => await OpenLocalPathAsync(path);
             win.ErrorReported += ReportError;
             win.CurrentFrameChanged += frame => _activeDoc.CurrentFrame = frame;

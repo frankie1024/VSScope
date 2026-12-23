@@ -37,6 +37,15 @@ public sealed record AppSettings
 
     [JsonPropertyName("fe_pipe_name")]
     public string FePipeName { get; init; } = FeBridgeClient.DefaultPipeName;
+
+    [JsonPropertyName("comparison_name_template")]
+    public string ComparisonNameTemplate { get; init; } = ComparisonNamingRule.DefaultTemplate;
+
+    [JsonPropertyName("comparison_name_pattern")]
+    public string ComparisonNamePattern { get; init; } = string.Empty;
+
+    [JsonPropertyName("comparison_name_params")]
+    public string ComparisonNameParams { get; init; } = string.Empty;
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true)]
@@ -87,6 +96,7 @@ public static class AppSettingsStore
         DitherMode = s.DitherMode is "ordered" or "none" ? s.DitherMode : "ordered",
         DefaultTargetPeakNits = Math.Clamp(s.DefaultTargetPeakNits, 50.0f, 1000.0f),
         CacheBudgetMb = Math.Clamp(s.CacheBudgetMb, 128, 8192),
-        FePipeName = string.IsNullOrWhiteSpace(s.FePipeName) ? FeBridgeClient.DefaultPipeName : s.FePipeName.Trim()
+        FePipeName = string.IsNullOrWhiteSpace(s.FePipeName) ? FeBridgeClient.DefaultPipeName : s.FePipeName.Trim(),
+        ComparisonNameTemplate = string.IsNullOrWhiteSpace(s.ComparisonNameTemplate) ? ComparisonNamingRule.DefaultTemplate : s.ComparisonNameTemplate.Trim()
     };
 }
