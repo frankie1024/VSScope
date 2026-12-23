@@ -58,6 +58,15 @@ public sealed record RenderViewParams(
     [property: JsonPropertyName("subpixel_offset_x")] float SubpixelOffsetX = 0.0f,
     [property: JsonPropertyName("subpixel_offset_y")] float SubpixelOffsetY = 0.0f);
 
+public sealed record CompareParams(
+    [property: JsonPropertyName("mode")] string Mode = "wipe",
+    [property: JsonPropertyName("split_ratio")] float SplitRatio = 0.5f,
+    [property: JsonPropertyName("diff_style")] string DiffStyle = "absolute",
+    [property: JsonPropertyName("diff_gain")] float DiffGain = 4.0f,
+    [property: JsonPropertyName("blink_show_b")] bool BlinkShowB = false);
+
+public sealed record SnapshotPinnedResult(uint Width, uint Height);
+
 public sealed record FramePropertyEntry(
     [property: JsonPropertyName("key")] string Key,
     [property: JsonPropertyName("value")] string Value);
@@ -118,6 +127,28 @@ internal sealed record WorkerRenderFrameRequest(
     [property: JsonPropertyName("shm_capacity")] int? ShmCapacity,
     [property: JsonPropertyName("include_all_props")] bool IncludeAllProps);
 
+internal sealed record WorkerPinSnapshotRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("output_index")] int OutputIndex,
+    [property: JsonPropertyName("frame_number")] uint FrameNumber,
+    [property: JsonPropertyName("view")] RenderViewParams View);
+
+internal sealed record WorkerRenderCompareRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("slot_a_pinned")] bool SlotAPinned,
+    [property: JsonPropertyName("output_a")] int OutputA,
+    [property: JsonPropertyName("frame_a")] uint FrameA,
+    [property: JsonPropertyName("view_a")] RenderViewParams ViewA,
+    [property: JsonPropertyName("output_b")] int OutputB,
+    [property: JsonPropertyName("frame_b")] uint FrameB,
+    [property: JsonPropertyName("view_b")] RenderViewParams ViewB,
+    [property: JsonPropertyName("compare")] CompareParams Compare,
+    [property: JsonPropertyName("use_external_surface")] bool UseExternalSurface,
+    [property: JsonPropertyName("shm_name")] string? ShmName,
+    [property: JsonPropertyName("shm_capacity")] int? ShmCapacity);
+
 internal sealed record WorkerSamplePixelRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
     [property: JsonPropertyName("request_id")] long RequestId,
@@ -130,6 +161,8 @@ internal sealed record WorkerSamplePixelRequest(
 [JsonSerializable(typeof(WorkerInitRequest))]
 [JsonSerializable(typeof(WorkerEvalScriptRequest))]
 [JsonSerializable(typeof(WorkerRenderFrameRequest))]
+[JsonSerializable(typeof(WorkerPinSnapshotRequest))]
+[JsonSerializable(typeof(WorkerRenderCompareRequest))]
 [JsonSerializable(typeof(WorkerSamplePixelRequest))]
 [JsonSerializable(typeof(OutputDescriptor[]))]
 [JsonSerializable(typeof(SharedSurfaceInfo))]

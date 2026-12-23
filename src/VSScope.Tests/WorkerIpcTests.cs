@@ -106,6 +106,64 @@ public sealed partial class WorkerIpcTests
         Assert.Single(evalAfter.Outputs);
     }
 
+    [Fact]
+    public async Task Compare_MixedResolution_Wipe_Diff_SideBySide_And_PinSnapshot_IPC()
+    {
+        var workerPath = LocateWorker();
+        await using var client = new WorkerClient();
+        using var shm = new SharedFrameBuffer();
+
+        var ready = await client.StartAsync(workerPath, uiPid: (uint)Environment.ProcessId);
+        const string script = """
+            import vapoursynth as vs
+            from vsview import set_output
+            core = vs.core
+            a = core.std.BlankClip(width=160, height=90, format=vs.RGB24, length=4, color=[30, 60, 90])
+            b = core.std.BlankClip(width=320, height=180, format=vs.RGB24, length=4, color=[210, 120, 40])
+            set_output(a, "LowRes A", index=0)
+            set_output(b, "HighRes B", index=1)
+            """;
+
+        var eval = await client.EvalScriptAsync(script, "compare.vpy");
+        Assert.Equal(2, eval.Outputs.Count);
+
+        var view = new RenderViewParams();
+        shm.EnsureCapacity(640 * 180 * 4);
+
+        // 1. Mixed-resolution Wipe via SHM
+        var wipe = await client.RenderCompareAsync(
+            slotAPinned: false,
+            outputA: 0, frameA: 0, viewA: view,
+            outputB: 1, frameB: 0, viewB: view,
+            compare: new CompareParams("wipe", 0.5f, "absolute", 1.0f, false),
+            useExternalSurface: false,
+            shm: shm);
+        Assert.Equal(320u, wipe.Width);
+        Assert.Equal(180u, wipe.Height);
+        var px = shm.ReadBytes(320 * 180 * 4);
+        Assert.Equal(30, px[10 * 4]);
+        Assert.Equal(210, px[300 * 4]);
+
+        // 2. Pin Slot A in VRAM and compare via Zero-Copy External Surface on Windows
+        var pinned = await client.PinSnapshotAsync(0, 0, view);
+        Assert.Equal(160u, pinned.Width);
+        Assert.Equal(90u, pinned.Height);
+
+        if (OperatingSystem.IsWindows() && ready.ExternalMemorySupported)
+        {
+            var extCmp = await client.RenderCompareAsync(
+                slotAPinned: true,
+                outputA: 0, frameA: 0, viewA: view,
+                outputB: 1, frameB: 0, viewB: view,
+                compare: new CompareParams("difference", 0.5f, "heatmap", 4.0f, false),
+                useExternalSurface: true);
+            Assert.NotNull(extCmp.ExternalSurface);
+            Assert.Equal(320u, extCmp.ExternalSurface!.Width);
+            Assert.Equal(180u, extCmp.ExternalSurface.Height);
+            CloseHandle((IntPtr)extCmp.ExternalSurface.Handle);
+        }
+    }
+
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool CloseHandle(IntPtr handle);

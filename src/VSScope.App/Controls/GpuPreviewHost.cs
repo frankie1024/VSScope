@@ -37,9 +37,11 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     public string ActiveTransportLabel => _usingGpuSurface ? "Zero-Copy GPU" : "SHM Fallback";
     public bool FitToViewport => _fitToViewport;
     public double ZoomFactor => _zoomFactor;
+    public Rect CurrentDisplayRect => ComputeDisplayRect(Bounds.Size);
 
     public event Action<bool, double>? ZoomChanged;
     public event Action<uint?, uint?>? PixelHovered;
+    public event Action<Rect>? DisplayRectChanged;
 
     public GpuPreviewHost()
     {
@@ -185,10 +187,21 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         InvalidateVisual();
     }
 
+    private void UpdateLayoutAndRedraw()
+    {
+        UpdateSurfaceVisualLayout(Bounds.Size);
+        if (!_usingGpuSurface)
+        {
+            InvalidateVisual();
+        }
+        DisplayRectChanged?.Invoke(ComputeDisplayRect(Bounds.Size));
+    }
+
     protected override Size ArrangeOverride(Size finalSize)
     {
         var arranged = base.ArrangeOverride(finalSize);
         UpdateSurfaceVisualLayout(arranged);
+        DisplayRectChanged?.Invoke(ComputeDisplayRect(arranged));
         return arranged;
     }
 
@@ -334,15 +347,6 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         x = Math.Round(x * scale) / scale;
         y = Math.Round(y * scale) / scale;
         return new Rect(x, y, w, h);
-    }
-
-    private void UpdateLayoutAndRedraw()
-    {
-        UpdateSurfaceVisualLayout(Bounds.Size);
-        if (!_usingGpuSurface)
-        {
-            InvalidateVisual();
-        }
     }
 
     private void UpdateSurfaceVisualLayout(Size bounds)

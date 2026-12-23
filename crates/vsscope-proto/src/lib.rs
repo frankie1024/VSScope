@@ -194,6 +194,44 @@ pub struct PlaneSample {
     pub normalized: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompareMode {
+    Wipe,
+    SideBySide,
+    Difference,
+    Blink,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffStyle {
+    Absolute,
+    Signed,
+    Heatmap,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompareParams {
+    pub mode: CompareMode,
+    pub split_ratio: f32,
+    pub diff_style: DiffStyle,
+    pub diff_gain: f32,
+    pub blink_show_b: bool,
+}
+
+impl Default for CompareParams {
+    fn default() -> Self {
+        Self {
+            mode: CompareMode::Wipe,
+            split_ratio: 0.5,
+            diff_style: DiffStyle::Absolute,
+            diff_gain: 4.0,
+            blink_show_b: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SharedSurfaceInfo {
     pub surface_id: u64,
@@ -227,6 +265,27 @@ pub enum WorkerRequest {
         shm_name: Option<String>,
         shm_capacity: Option<usize>,
         include_all_props: bool,
+    },
+    PinSnapshot {
+        request_id: u64,
+        output_index: i32,
+        frame_number: u32,
+        view: RenderViewParams,
+    },
+    RenderCompare {
+        request_id: u64,
+        slot_a_pinned: bool,
+        output_a: i32,
+        frame_a: u32,
+        view_a: RenderViewParams,
+        output_b: i32,
+        frame_b: u32,
+        view_b: RenderViewParams,
+        compare: CompareParams,
+        #[serde(default)]
+        use_external_surface: bool,
+        shm_name: Option<String>,
+        shm_capacity: Option<usize>,
     },
     SamplePixel {
         request_id: u64,
@@ -275,6 +334,11 @@ pub enum WorkerResponse {
     PixelSampled {
         request_id: u64,
         sample: PixelSample,
+    },
+    SnapshotPinned {
+        request_id: u64,
+        width: u32,
+        height: u32,
     },
     PluginsIntrospected {
         request_id: u64,

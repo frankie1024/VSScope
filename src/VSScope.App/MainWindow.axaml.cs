@@ -19,7 +19,22 @@ public sealed partial class MainWindow : Window
         OutputDescriptor Output,
         uint FrameNumber,
         RenderViewParams View,
-        bool IncludeAllProps);
+        bool IncludeAllProps,
+        CompareRenderSpec? Compare = null);
+
+    private readonly record struct CompareRenderSpec(
+        bool SlotAPinned,
+        int OutputA,
+        uint FrameA,
+        RenderViewParams ViewA,
+        OutputDescriptor OutputB,
+        uint FrameB,
+        RenderViewParams ViewB,
+        CompareParams Params,
+        uint ExpectedWidth,
+        uint ExpectedHeight,
+        string LabelA,
+        string LabelB);
 
     private readonly record struct PipetteRequest(int OutputIndex, uint FrameNumber, uint X, uint Y);
 
@@ -43,6 +58,7 @@ public sealed partial class MainWindow : Window
     private readonly LatestWinsScheduler<FrameRenderRequest> _renderScheduler;
     private readonly LatestWinsScheduler<PipetteRequest> _pipetteScheduler;
     private readonly DispatcherTimer _playbackTimer = new();
+    private readonly DispatcherTimer _blinkTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly List<ScriptDocument> _documents = [];
     private readonly StringBuilder _logBuffer = new();
 
@@ -52,15 +68,25 @@ public sealed partial class MainWindow : Window
     private OutputDescriptor? _activeOutput;
     private uint _currentFrame;
     private bool _workerSupportsZeroCopy;
-    private bool _suppressUiEvents;
+    private bool _suppressUiEvents = true;
     private bool _isPlaying;
     private bool _activeDocWasDirty;
     private int _untitledCounter = 1;
     private bool _isClosing;
 
+    private string _compareMode = "single";
+    private bool _hasPinnedSnapshot;
+    private uint _pinnedWidth;
+    private uint _pinnedHeight;
+    private string _pinnedLabel = "Pinned A";
+    private double _wipeSplitRatio = 0.5;
+    private bool _draggingWipe;
+    private bool _blinkShowB;
+
     public MainWindow()
     {
         InitializeComponent();
+        _suppressUiEvents = false;
 
         _renderScheduler = new LatestWinsScheduler<FrameRenderRequest>(
             ExecuteRenderRequestAsync,
@@ -80,9 +106,16 @@ public sealed partial class MainWindow : Window
         ScriptEditor.TextArea.Caret.PositionChanged += (_, _) => UpdateCursorIndicator();
         PreviewHost.ZoomChanged += OnViewportZoomChanged;
         PreviewHost.PixelHovered += OnViewportPixelHovered;
+        PreviewHost.DisplayRectChanged += UpdateWipeHandlePosition;
 
         _worker.StderrReceived += line => Dispatcher.UIThread.Post(() => AppendLog($"[worker] {line}"));
         _playbackTimer.Tick += OnPlaybackTick;
+        _blinkTimer.Tick += (_, _) =>
+        {
+            _blinkShowB = !_blinkShowB;
+            BlinkToggleSlotButton.Content = _blinkShowB ? "Show: B" : "Show: A";
+            ScheduleActiveFrameRender();
+        };
 
         AddHandler(DragDrop.DropEvent, OnFileDropped);
         KeyDown += OnWindowKeyDown;
@@ -91,6 +124,7 @@ public sealed partial class MainWindow : Window
         {
             _isClosing = true;
             _playbackTimer.Stop();
+            _blinkTimer.Stop();
             _renderScheduler.Dispose();
             _pipetteScheduler.Dispose();
             PreviewHost.Dispose();
@@ -427,7 +461,7 @@ public sealed partial class MainWindow : Window
 
     private void OnThemeChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (Application.Current is null) return;
+        if (_suppressUiEvents || Application.Current is null) return;
         var tag = (ThemeComboBox?.SelectedItem as ComboBoxItem)?.Tag as string;
         Application.Current.RequestedThemeVariant = tag switch
         {
@@ -605,11 +639,47 @@ public sealed partial class MainWindow : Window
                 }
             }
             OutputSelectorComboBox.SelectedIndex = selectedIdx;
+
+            var prevA = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag;
+            var prevB = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag;
+            CompareOutputAComboBox.Items.Clear();
+            CompareOutputBComboBox.Items.Clear();
+
+            if (_hasPinnedSnapshot)
+            {
+                CompareOutputAComboBox.Items.Add(new ComboBoxItem { Content = $"📌 {_pinnedLabel}", Tag = "pinned" });
+            }
+            foreach (var o in _outputs)
+            {
+                CompareOutputAComboBox.Items.Add(new ComboBoxItem { Content = $"[{o.Index}] {o.Name}", Tag = o.Index });
+                CompareOutputBComboBox.Items.Add(new ComboBoxItem { Content = $"[{o.Index}] {o.Name}", Tag = o.Index });
+            }
+
+            SelectComboByTag(CompareOutputAComboBox, prevA, fallbackIndex: 0);
+            var defaultBIdx = _outputs.Count > 1 ? 1 : 0;
+            SelectComboByTag(CompareOutputBComboBox, prevB, fallbackIndex: defaultBIdx);
         }
         finally
         {
             _suppressUiEvents = false;
         }
+    }
+
+    private static void SelectComboByTag(ComboBox box, object? tag, int fallbackIndex)
+    {
+        if (box.Items.Count == 0) return;
+        if (tag is not null)
+        {
+            for (var i = 0; i < box.Items.Count; i++)
+            {
+                if (box.Items[i] is ComboBoxItem item && Equals(item.Tag, tag))
+                {
+                    box.SelectedIndex = i;
+                    return;
+                }
+            }
+        }
+        box.SelectedIndex = Math.Clamp(fallbackIndex, 0, box.Items.Count - 1);
     }
 
     private void ConfigureTimelineBounds(OutputDescriptor output)
@@ -840,9 +910,9 @@ public sealed partial class MainWindow : Window
 
     private void OnTargetNitsChanged(object? sender, RangeBaseValueChangedEventArgs e)
     {
-        if (TargetNitsText is null) return;
+        if (_suppressUiEvents || TargetNitsText is null) return;
         TargetNitsText.Text = $"{Math.Round(e.NewValue):0} nit";
-        if (!_suppressUiEvents) ScheduleActiveFrameRender();
+        ScheduleActiveFrameRender();
     }
 
     private void OnResetWysiwygClicked(object? sender, RoutedEventArgs e)
@@ -887,14 +957,221 @@ public sealed partial class MainWindow : Window
             SeparateFields: fields);
     }
 
+    private async void OnPinSnapshotClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOutput is null || !_worker.IsRunning) return;
+        try
+        {
+            var view = CurrentViewParams();
+            var pinned = await _worker.PinSnapshotAsync(_activeOutput.Index, _currentFrame, view);
+            _hasPinnedSnapshot = true;
+            _pinnedWidth = pinned.Width;
+            _pinnedHeight = pinned.Height;
+            _pinnedLabel = $"{_activeOutput.Name} #{_currentFrame}";
+            PopulateOutputSelector();
+            _suppressUiEvents = true;
+            try
+            {
+                SelectComboByTag(CompareOutputAComboBox, "pinned", 0);
+                if (_compareMode == "single")
+                {
+                    _compareMode = "wipe";
+                    CompareModeComboBox.SelectedIndex = 1;
+                }
+            }
+            finally
+            {
+                _suppressUiEvents = false;
+            }
+            UpdateCompareUiVisibility();
+            StatusText.Text = $"Pinned VRAM snapshot ({pinned.Width}×{pinned.Height}) as Slot A.";
+            ScheduleActiveFrameRender();
+        }
+        catch (Exception ex)
+        {
+            ReportError("Pin snapshot failed", ex.Message);
+        }
+    }
+
+    private void OnCompareModeChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        _compareMode = (CompareModeComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "single";
+        if (_compareMode != "blink")
+        {
+            _blinkTimer.Stop();
+            BlinkAutoToggle.IsChecked = false;
+        }
+        UpdateCompareUiVisibility();
+        ScheduleActiveFrameRender();
+    }
+
+    private void OnCompareOptionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        ScheduleActiveFrameRender();
+    }
+
+    private void OnCompareOffsetChanged(object? sender, NumericUpDownValueChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        ScheduleActiveFrameRender();
+    }
+
+    private void OnSwapCompareClicked(object? sender, RoutedEventArgs e)
+    {
+        var tagA = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag;
+        var tagB = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag;
+        if (tagA is not int idxA || tagB is not int idxB) return;
+
+        _suppressUiEvents = true;
+        try
+        {
+            SelectComboByTag(CompareOutputAComboBox, idxB, 0);
+            SelectComboByTag(CompareOutputBComboBox, idxA, 0);
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+        ScheduleActiveFrameRender();
+    }
+
+    private void OnWipeCenterClicked(object? sender, RoutedEventArgs e)
+    {
+        _wipeSplitRatio = 0.5;
+        WipePercentText.Text = "50%";
+        UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
+        ScheduleActiveFrameRender();
+    }
+
+    private void OnWipeHandlePressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(WipeDividerHandle).Properties.IsLeftButtonPressed) return;
+        _draggingWipe = true;
+        e.Pointer.Capture(WipeDividerHandle);
+        e.Handled = true;
+    }
+
+    private void OnWipeHandleMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_draggingWipe) return;
+        var rect = PreviewHost.CurrentDisplayRect;
+        if (rect.Width <= 1) return;
+        var pt = e.GetPosition(PreviewHost);
+        _wipeSplitRatio = Math.Clamp((pt.X - rect.X) / rect.Width, 0.0, 1.0);
+        WipePercentText.Text = $"{Math.Round(_wipeSplitRatio * 100.0):0}%";
+        UpdateWipeHandlePosition(rect);
+        ScheduleActiveFrameRender();
+        e.Handled = true;
+    }
+
+    private void OnWipeHandleReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_draggingWipe) return;
+        _draggingWipe = false;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
+    private void OnBlinkManualFlipClicked(object? sender, RoutedEventArgs e)
+    {
+        _blinkShowB = !_blinkShowB;
+        BlinkToggleSlotButton.Content = _blinkShowB ? "Show: B" : "Show: A";
+        ScheduleActiveFrameRender();
+    }
+
+    private void OnBlinkAutoToggled(object? sender, RoutedEventArgs e)
+    {
+        if (BlinkAutoToggle.IsChecked == true)
+        {
+            _blinkTimer.Start();
+        }
+        else
+        {
+            _blinkTimer.Stop();
+        }
+    }
+
+    private void UpdateCompareUiVisibility()
+    {
+        var comparing = _compareMode != "single";
+        CompareBarBorder.IsVisible = comparing;
+        CompareOverlayLayer.IsVisible = comparing;
+        WipeControlsPanel.IsVisible = _compareMode == "wipe";
+        WipeDividerHandle.IsVisible = _compareMode == "wipe";
+        DiffControlsPanel.IsVisible = _compareMode == "difference";
+        BlinkControlsPanel.IsVisible = _compareMode == "blink";
+        UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
+    }
+
+    private void UpdateWipeHandlePosition(Rect displayRect)
+    {
+        if (_compareMode != "wipe" || displayRect.Width <= 0) return;
+        var x = displayRect.X + displayRect.Width * _wipeSplitRatio - WipeDividerHandle.Width * 0.5;
+        WipeDividerHandle.Margin = new Thickness(x, 0, 0, 0);
+    }
+
     private void ScheduleActiveFrameRender()
     {
         if (_activeOutput is null || !_worker.IsRunning) return;
+        var baseView = CurrentViewParams();
+
+        if (_compareMode == "single")
+        {
+            _renderScheduler.Schedule(new FrameRenderRequest(
+                _activeOutput,
+                _currentFrame,
+                baseView,
+                PropsToggleButton.IsChecked == true));
+            return;
+        }
+
+        var tagA = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag;
+        var slotAPinned = Equals(tagA, "pinned") && _hasPinnedSnapshot;
+        var outAIdx = tagA is int ia ? ia : _activeOutput.Index;
+        var outA = _outputs.FirstOrDefault(o => o.Index == outAIdx) ?? _activeOutput;
+
+        var tagB = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag;
+        var outBIdx = tagB is int ib ? ib : _activeOutput.Index;
+        var outB = _outputs.FirstOrDefault(o => o.Index == outBIdx) ?? _activeOutput;
+
+        var frameA = outA.NumFrames > 0 ? Math.Min(_currentFrame, outA.NumFrames - 1) : 0u;
+        var offsetB = CompareOffsetBBox.Value is { } ob ? (long)ob : 0L;
+        var rawFrameB = Math.Clamp((long)_currentFrame + offsetB, 0, Math.Max(0, (long)outB.NumFrames - 1));
+        var frameB = (uint)rawFrameB;
+
+        var slotAHdr = (CompareSlotAHdrComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "inherit";
+        var viewA = slotAHdr == "inherit" ? baseView : baseView with { ToneMapMode = slotAHdr };
+
+        var diffStyle = (DiffStyleComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "absolute";
+        var diffGain = float.TryParse((DiffGainComboBox.SelectedItem as ComboBoxItem)?.Tag as string, System.Globalization.CultureInfo.InvariantCulture, out var g) ? g : 4.0f;
+
+        var cmpParams = new CompareParams(
+            Mode: _compareMode,
+            SplitRatio: (float)_wipeSplitRatio,
+            DiffStyle: diffStyle,
+            DiffGain: diffGain,
+            BlinkShowB: _blinkShowB);
+
+        var aW = slotAPinned ? _pinnedWidth : outA.Width;
+        var aH = slotAPinned ? _pinnedHeight : outA.Height;
+        var maxW = Math.Max(aW, outB.Width);
+        var expectedW = _compareMode == "side_by_side" ? maxW * 2 : maxW;
+        var expectedH = Math.Max(aH, outB.Height);
+
+        var labelA = slotAPinned ? $"A: 📌 {_pinnedLabel}" : $"A: [{outA.Index}] {outA.Name} #{frameA}";
+        var labelB = $"B: [{outB.Index}] {outB.Name} #{frameB}";
+
         _renderScheduler.Schedule(new FrameRenderRequest(
-            _activeOutput,
-            _currentFrame,
-            CurrentViewParams(),
-            PropsToggleButton.IsChecked == true));
+            outB,
+            frameB,
+            baseView,
+            IncludeAllProps: false,
+            Compare: new CompareRenderSpec(
+                slotAPinned, outA.Index, frameA, viewA,
+                outB, frameB, baseView, cmpParams,
+                expectedW, expectedH, labelA, labelB)));
     }
 
     private async Task ExecuteRenderRequestAsync(FrameRenderRequest req, CancellationToken ct)
@@ -905,25 +1182,47 @@ public sealed partial class MainWindow : Window
         SharedFrameBuffer? shmArg = null;
         if (!_workerSupportsZeroCopy)
         {
-            var requiredBytes = checked((int)output.Width * (int)output.Height * 4);
+            var needW = req.Compare?.ExpectedWidth ?? output.Width;
+            var needH = req.Compare?.ExpectedHeight ?? output.Height;
+            var requiredBytes = checked((int)Math.Max(needW, 1u) * (int)Math.Max(needH, 1u) * 4);
             _shm.EnsureCapacity(requiredBytes);
             shmArg = _shm;
         }
 
-        var rendered = await _worker.RenderFrameAsync(
-            output.Index,
-            req.FrameNumber,
-            req.View,
-            useExternalSurface: _workerSupportsZeroCopy,
-            shm: shmArg,
-            includeAllProps: req.IncludeAllProps,
-            ct: ct).ConfigureAwait(false);
+        FrameRenderResult rendered;
+        if (req.Compare is { } cmp)
+        {
+            rendered = await _worker.RenderCompareAsync(
+                cmp.SlotAPinned,
+                cmp.OutputA,
+                cmp.FrameA,
+                cmp.ViewA,
+                cmp.OutputB.Index,
+                cmp.FrameB,
+                cmp.ViewB,
+                cmp.Params,
+                useExternalSurface: _workerSupportsZeroCopy,
+                shm: shmArg,
+                ct: ct).ConfigureAwait(false);
+        }
+        else
+        {
+            rendered = await _worker.RenderFrameAsync(
+                output.Index,
+                req.FrameNumber,
+                req.View,
+                useExternalSurface: _workerSupportsZeroCopy,
+                shm: shmArg,
+                includeAllProps: req.IncludeAllProps,
+                ct: ct).ConfigureAwait(false);
+        }
 
         if (_isClosing) return;
 
         await Dispatcher.UIThread.InvokeAsync(async () =>
         {
-            if (_isClosing || !ReferenceEquals(_activeOutput, output)) return;
+            if (_isClosing) return;
+            if (req.Compare is null && !ReferenceEquals(_activeOutput, output)) return;
             var w = (int)rendered.Width;
             var h = (int)rendered.Height;
 
@@ -938,6 +1237,12 @@ public sealed partial class MainWindow : Window
                 ViewportPlaceholder.IsVisible = false;
             }
 
+            if (req.Compare is { } c)
+            {
+                CompareBadgeAText.Text = c.LabelA;
+                CompareBadgeBText.Text = c.LabelB;
+                UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
+            }
             UpdatePreviewMetrics(output, rendered, req.View);
         });
     }
@@ -984,7 +1289,46 @@ public sealed partial class MainWindow : Window
             PipetteHudBorder.IsVisible = false;
             return;
         }
-        _pipetteScheduler.Schedule(new PipetteRequest(_activeOutput.Index, _currentFrame, x.Value, y.Value));
+
+        if (_compareMode == "single")
+        {
+            _pipetteScheduler.Schedule(new PipetteRequest(_activeOutput.Index, _currentFrame, x.Value, y.Value));
+            return;
+        }
+
+        var tagA = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag;
+        var tagB = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag;
+        var outA = tagA is int ia ? _outputs.FirstOrDefault(o => o.Index == ia) : null;
+        var outB = tagB is int ib ? _outputs.FirstOrDefault(o => o.Index == ib) : _activeOutput;
+        var target = outB ?? _activeOutput;
+        var px = x.Value;
+        var py = y.Value;
+
+        if (_compareMode == "side_by_side" && outA is not null && outB is not null)
+        {
+            var halfW = Math.Max(outA.Width, outB.Width);
+            if (px < halfW)
+            {
+                target = outA;
+                px = Math.Min(px, Math.Max(1u, outA.Width) - 1);
+            }
+            else
+            {
+                target = outB;
+                px = Math.Min(px - halfW, Math.Max(1u, outB.Width) - 1);
+            }
+        }
+        else if (_compareMode == "wipe" && outA is not null && outB is not null)
+        {
+            var maxW = Math.Max(outA.Width, outB.Width);
+            if (px < (uint)Math.Round(_wipeSplitRatio * maxW))
+            {
+                target = outA;
+            }
+        }
+
+        var frame = target.NumFrames > 0 ? Math.Min(_currentFrame, target.NumFrames - 1) : 0u;
+        _pipetteScheduler.Schedule(new PipetteRequest(target.Index, frame, px, py));
     }
 
     private async Task ExecutePipetteRequestAsync(PipetteRequest req, CancellationToken ct)
@@ -1015,9 +1359,11 @@ public sealed partial class MainWindow : Window
     private async void OnRestartWorkerClicked(object? sender, RoutedEventArgs e)
     {
         StopPlayback();
+        _blinkTimer.Stop();
         _renderScheduler.ClearPending();
         _pipetteScheduler.ClearPending();
         _activeOutput = null;
+        _hasPinnedSnapshot = false;
         PreviewHost.ResetSurface();
         StatusText.Text = "Restarting isolated vsscope-worker...";
         await EnsureWorkerStartedAsync();

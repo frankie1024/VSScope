@@ -6,9 +6,25 @@ use std::io::{self, BufRead, Write};
 use std::sync::Arc;
 use std::time::Instant;
 
-use vsscope_gpu::VulkanVideoPipeline;
+use vsscope_gpu::{CompareSlotInput, VulkanVideoPipeline};
 use vsscope_proto::{PlaneViewMode, WorkerRequest, WorkerResponse};
 use vsscope_vs_sys::{VsFrameRef, VsRuntime, VsScriptSession};
+
+fn fetch_cached_frame(
+    session: &VsScriptSession,
+    cache: &mut FrameLruCache,
+    generation: u64,
+    output_index: i32,
+    frame_number: u32,
+) -> Result<(VsFrameRef, bool), vsscope_vs_sys::VsError> {
+    let key = (generation, output_index, frame_number);
+    if let Some(cached) = cache.get(key) {
+        return Ok((cached, true));
+    }
+    let f = session.get_frame(output_index, frame_number)?;
+    cache.insert(key, f.clone());
+    Ok((f, false))
+}
 
 struct FrameLruCache {
     budget_bytes: usize,
@@ -283,6 +299,163 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
             }
+            WorkerRequest::PinSnapshot {
+                request_id,
+                output_index,
+                frame_number,
+                view,
+            } => {
+                let frame = match fetch_cached_frame(&session, &mut cache, generation, output_index, frame_number) {
+                    Ok((f, _)) => f,
+                    Err(e) => {
+                        emit(&WorkerResponse::Error {
+                            request_id,
+                            message: e.to_string(),
+                        })?;
+                        continue;
+                    }
+                };
+                let Some(pipe) = gpu.as_mut() else {
+                    emit(&WorkerResponse::Error {
+                        request_id,
+                        message: "GPU pipeline not initialized".into(),
+                    })?;
+                    continue;
+                };
+                let color = frame.color_props();
+                match pipe.pin_snapshot(&frame, Some((generation, output_index as u32, frame_number)), &color, &view) {
+                    Ok((width, height)) => emit(&WorkerResponse::SnapshotPinned {
+                        request_id,
+                        width,
+                        height,
+                    })?,
+                    Err(e) => emit(&WorkerResponse::Error {
+                        request_id,
+                        message: e.to_string(),
+                    })?,
+                }
+            }
+            WorkerRequest::RenderCompare {
+                request_id,
+                slot_a_pinned,
+                output_a,
+                frame_a,
+                view_a,
+                output_b,
+                frame_b,
+                view_b,
+                compare,
+                use_external_surface,
+                shm_name,
+                shm_capacity,
+            } => {
+                let t_all = Instant::now();
+                let t_vs = Instant::now();
+                let frame_a_res = if slot_a_pinned {
+                    None
+                } else {
+                    match fetch_cached_frame(&session, &mut cache, generation, output_a, frame_a) {
+                        Ok(v) => Some(v),
+                        Err(e) => {
+                            emit(&WorkerResponse::Error {
+                                request_id,
+                                message: e.to_string(),
+                            })?;
+                            continue;
+                        }
+                    }
+                };
+                let (frame_b_ref, hit_b) =
+                    match fetch_cached_frame(&session, &mut cache, generation, output_b, frame_b) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            emit(&WorkerResponse::Error {
+                                request_id,
+                                message: e.to_string(),
+                            })?;
+                            continue;
+                        }
+                    };
+                let vs_decode_ms = t_vs.elapsed().as_secs_f64() * 1000.0;
+                let cache_hit = hit_b && frame_a_res.as_ref().is_none_or(|(_, h)| *h);
+                let color_a = frame_a_res.as_ref().map(|(f, _)| f.color_props());
+                let color_b = frame_b_ref.color_props();
+
+                let Some(pipe) = gpu.as_mut() else {
+                    emit(&WorkerResponse::Error {
+                        request_id,
+                        message: "GPU pipeline not initialized".into(),
+                    })?;
+                    continue;
+                };
+                if slot_a_pinned && !pipe.has_pinned_snapshot() {
+                    emit(&WorkerResponse::Error {
+                        request_id,
+                        message: "No pinned snapshot available".into(),
+                    })?;
+                    continue;
+                }
+
+                let use_ext = use_external_surface && pipe.supports_zero_copy_surface();
+                let need_shm = !use_ext && shm_name.is_some() && shm_capacity.is_some();
+
+                let slot_a_arg = frame_a_res.as_ref().zip(color_a.as_ref()).map(|((f, _), c)| {
+                    CompareSlotInput {
+                        frame: f,
+                        key: (generation, output_a, frame_a),
+                        color: c,
+                        view: &view_a,
+                    }
+                });
+                let slot_b_arg = CompareSlotInput {
+                    frame: &frame_b_ref,
+                    key: (generation, output_b, frame_b),
+                    color: &color_b,
+                    view: &view_b,
+                };
+
+                match pipe.render_compare(slot_a_pinned, slot_a_arg, slot_b_arg, &compare, use_ext, need_shm) {
+                    Ok((width, height, timings)) => {
+                        let shm_bytes_written = if need_shm
+                            && let (Some(name), Some(cap)) = (shm_name, shm_capacity)
+                        {
+                            let rgba = pipe.output_rgba_slice(width, height);
+                            match shm.write(&name, cap, rgba) {
+                                Ok(n) => Some(n),
+                                Err(e) => {
+                                    emit(&WorkerResponse::Error {
+                                        request_id,
+                                        message: format!("Shared memory write failed: {e}"),
+                                    })?;
+                                    continue;
+                                }
+                            }
+                        } else {
+                            None
+                        };
+
+                        emit(&WorkerResponse::FrameRendered {
+                            request_id,
+                            output_index: output_b,
+                            frame_number: frame_b,
+                            width,
+                            height,
+                            cache_hit,
+                            vs_decode_ms,
+                            gpu_render_ms: timings.gpu_kernel_ms,
+                            total_ms: t_all.elapsed().as_secs_f64() * 1000.0,
+                            external_surface: timings.external_surface,
+                            shm_bytes_written,
+                            color: color_b,
+                            properties: Vec::new(),
+                        })?;
+                    }
+                    Err(e) => emit(&WorkerResponse::Error {
+                        request_id,
+                        message: e.to_string(),
+                    })?,
+                }
+            }
             WorkerRequest::SamplePixel {
                 request_id,
                 output_index,
@@ -361,6 +534,94 @@ set_output(clip, "FP16 Named Output")
         assert!((sample.planes[0].raw - 0.25).abs() < 1e-3);
         assert!((sample.planes[1].raw - 0.50).abs() < 1e-3);
         assert!((sample.planes[2].raw - 0.75).abs() < 1e-3);
+    }
+
+    #[test]
+    fn compare_wipe_diff_sidebyside_and_pin_all_gpus() {
+        use vsscope_proto::{CompareMode, CompareParams, DiffStyle, RenderViewParams};
+
+        let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+a = core.std.BlankClip(width=160, height=90, format=vs.RGB24, length=1, color=[20, 40, 60])
+b = core.std.BlankClip(width=320, height=180, format=vs.RGB24, length=1, color=[220, 140, 80])
+a.set_output(0)
+b.set_output(1)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "cmp.vpy", None, false)
+            .expect("eval");
+        let fa = sess.get_frame(0, 0).expect("frame a");
+        let fb = sess.get_frame(1, 0).expect("frame b");
+        let ca = fa.color_props();
+        let cb = fb.color_props();
+        let view = RenderViewParams::default();
+
+        for adapter in VulkanVideoPipeline::enumerate_gpus().expect("gpus") {
+            let mut gpu = VulkanVideoPipeline::new_for_adapter_index(adapter.index).expect("gpu");
+
+            let mk_a = || CompareSlotInput {
+                frame: &fa,
+                key: (1, 0, 0),
+                color: &ca,
+                view: &view,
+            };
+            let mk_b = || CompareSlotInput {
+                frame: &fb,
+                key: (1, 1, 0),
+                color: &cb,
+                view: &view,
+            };
+
+            // Mixed-resolution Wipe (160x90 A vs 320x180 B -> 320x180 output)
+            let wipe = CompareParams {
+                mode: CompareMode::Wipe,
+                split_ratio: 0.5,
+                ..Default::default()
+            };
+            let (w, h, _) = gpu
+                .render_compare(false, Some(mk_a()), mk_b(), &wipe, false, true)
+                .expect("wipe");
+            assert_eq!((w, h), (320, 180));
+            let px = gpu.output_rgba_slice(w, h);
+            assert_eq!(&px[10 * 4..10 * 4 + 3], &[20, 40, 60]);
+            assert_eq!(&px[300 * 4..300 * 4 + 3], &[220, 140, 80]);
+
+            // Difference Absolute gain=1 -> |B-A| = [200, 100, 20]
+            let diff = CompareParams {
+                mode: CompareMode::Difference,
+                diff_style: DiffStyle::Absolute,
+                diff_gain: 1.0,
+                ..Default::default()
+            };
+            let (w, h, _) = gpu
+                .render_compare(false, Some(mk_a()), mk_b(), &diff, false, true)
+                .expect("diff");
+            let px = gpu.output_rgba_slice(w, h);
+            assert!((px[0] as i32 - 200).abs() <= 1);
+            assert!((px[1] as i32 - 100).abs() <= 1);
+            assert!((px[2] as i32 - 20).abs() <= 1);
+
+            // Side-by-Side -> 640x180
+            let sbs = CompareParams {
+                mode: CompareMode::SideBySide,
+                ..Default::default()
+            };
+            let (w, h, _) = gpu
+                .render_compare(false, Some(mk_a()), mk_b(), &sbs, false, true)
+                .expect("sbs");
+            assert_eq!((w, h), (640, 180));
+
+            // Snapshot Pin -> compare pinned A against B
+            let (pw, ph) = gpu.pin_snapshot(&fa, Some((1, 0, 0)), &ca, &view).expect("pin");
+            assert_eq!((pw, ph), (160, 90));
+            let (w, h, _) = gpu
+                .render_compare(true, None, mk_b(), &wipe, false, true)
+                .expect("pinned wipe");
+            let px = gpu.output_rgba_slice(w, h);
+            assert_eq!(&px[10 * 4..10 * 4 + 3], &[20, 40, 60]);
+            assert_eq!(&px[300 * 4..300 * 4 + 3], &[220, 140, 80]);
+        }
     }
 
     #[cfg(windows)]

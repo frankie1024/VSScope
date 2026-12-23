@@ -125,8 +125,64 @@ public sealed class WorkerClient : IAsyncDisposable
             WorkerJsonContext.Default.WorkerRenderFrameRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
-        var root = EnsureOkEvent(doc.RootElement, "frame_rendered");
+        return ParseFrameRendered(EnsureOkEvent(doc.RootElement, "frame_rendered"));
+    }
 
+    public async Task<SnapshotPinnedResult> PinSnapshotAsync(
+        int outputIndex,
+        uint frameNumber,
+        RenderViewParams view,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerPinSnapshotRequest("pin_snapshot", reqId, outputIndex, frameNumber, view),
+            WorkerJsonContext.Default.WorkerPinSnapshotRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "snapshot_pinned");
+        return new SnapshotPinnedResult(
+            root.GetProperty("width").GetUInt32(),
+            root.GetProperty("height").GetUInt32());
+    }
+
+    public async Task<FrameRenderResult> RenderCompareAsync(
+        bool slotAPinned,
+        int outputA,
+        uint frameA,
+        RenderViewParams viewA,
+        int outputB,
+        uint frameB,
+        RenderViewParams viewB,
+        CompareParams compare,
+        bool useExternalSurface = false,
+        SharedFrameBuffer? shm = null,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerRenderCompareRequest(
+                "render_compare",
+                reqId,
+                slotAPinned,
+                outputA,
+                frameA,
+                viewA,
+                outputB,
+                frameB,
+                viewB,
+                compare,
+                useExternalSurface,
+                shm?.Name,
+                shm?.Capacity),
+            WorkerJsonContext.Default.WorkerRenderCompareRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        return ParseFrameRendered(EnsureOkEvent(doc.RootElement, "frame_rendered"));
+    }
+
+    private static FrameRenderResult ParseFrameRendered(JsonElement root)
+    {
         var color = JsonSerializer.Deserialize(
             root.GetProperty("color").GetRawText(),
             WorkerJsonContext.Default.FrameColorProps)!;
