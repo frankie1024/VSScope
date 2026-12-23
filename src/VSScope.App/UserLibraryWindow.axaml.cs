@@ -1,0 +1,208 @@
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using VSScope.Core;
+
+namespace VSScope.App;
+
+public sealed partial class UserLibraryWindow : Window
+{
+    private readonly record struct LibraryItemRow(string Id, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private readonly string _currentScript;
+    private UserLibraryDocument _library;
+    private string? _editingSnippetId;
+    private string? _editingTemplateId;
+    private bool _suppressUiEvents = true;
+
+    public UserSnippet? SnippetToInsert { get; private set; }
+    public UserScriptTemplate? TemplateToOpen { get; private set; }
+
+    public UserLibraryWindow() : this(string.Empty) { }
+
+    public UserLibraryWindow(string currentScript)
+    {
+        _currentScript = currentScript;
+        _library = UserLibraryStore.Load();
+        InitializeComponent();
+        _suppressUiEvents = false;
+        RefreshLists();
+    }
+
+    private void OnTabChanged(object? sender, RoutedEventArgs e)
+    {
+        var isSnippets = ReferenceEquals(sender, TabSnippetsButton);
+        TabSnippetsButton.IsChecked = isSnippets;
+        TabTemplatesButton.IsChecked = !isSnippets;
+        SnippetsPanel.IsVisible = isSnippets;
+        TemplatesPanel.IsVisible = !isSnippets;
+    }
+
+    private void RefreshLists()
+    {
+        _suppressUiEvents = true;
+        try
+        {
+            SnippetsList.ItemsSource = _library.Snippets
+                .Select(s => new LibraryItemRow(s.Id, s.IsPinned ? $"★ {s.Name}" : s.Name))
+                .ToArray();
+            TemplatesList.ItemsSource = _library.ScriptTemplates
+                .Select(t => new LibraryItemRow(t.Id, t.IsPinned ? $"★ {t.Name}" : t.Name))
+                .ToArray();
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+        StatusText.Text = $"{_library.Snippets.Count} user snippet(s) · {_library.ScriptTemplates.Count} script template(s)";
+    }
+
+    private void OnSnippetSelected(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || SnippetsList.SelectedItem is not LibraryItemRow row) return;
+        var item = _library.Snippets.FirstOrDefault(s => s.Id == row.Id);
+        if (item is null) return;
+        _editingSnippetId = item.Id;
+        SnippetNameBox.Text = item.Name;
+        SnippetVarBox.Text = item.OutputVariable ?? string.Empty;
+        SnippetImportBox.Text = item.ImportLine ?? string.Empty;
+        SnippetCodeBox.Text = item.Code;
+    }
+
+    private void OnNewSnippetClicked(object? sender, RoutedEventArgs e)
+    {
+        _editingSnippetId = null;
+        SnippetsList.SelectedItem = null;
+        SnippetNameBox.Text = string.Empty;
+        SnippetVarBox.Text = string.Empty;
+        SnippetImportBox.Text = string.Empty;
+        SnippetCodeBox.Text = "{target} = core.std.BoxBlur({var}, hradius=1, vradius=1)";
+        SnippetNameBox.Focus();
+    }
+
+    private void OnPinSnippetClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_editingSnippetId is null) return;
+        _library = UserLibraryStore.ToggleSnippetPin(_editingSnippetId);
+        RefreshLists();
+    }
+
+    private void OnDeleteSnippetClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_editingSnippetId is null) return;
+        _library = UserLibraryStore.RemoveSnippet(_editingSnippetId);
+        _editingSnippetId = null;
+        SnippetNameBox.Text = string.Empty;
+        SnippetVarBox.Text = string.Empty;
+        SnippetImportBox.Text = string.Empty;
+        SnippetCodeBox.Text = string.Empty;
+        RefreshLists();
+    }
+
+    private UserSnippet? SaveCurrentSnippet()
+    {
+        var name = SnippetNameBox.Text?.Trim();
+        var code = SnippetCodeBox.Text;
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(code))
+        {
+            StatusText.Text = "Snippet name and code are required.";
+            return null;
+        }
+
+        _library = UserLibraryStore.AddOrUpdateSnippet(
+            name,
+            code,
+            SnippetVarBox.Text,
+            SnippetImportBox.Text,
+            _editingSnippetId);
+        var saved = _library.Snippets.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+        _editingSnippetId = saved?.Id;
+        RefreshLists();
+        StatusText.Text = $"Saved snippet '{name}'.";
+        return saved;
+    }
+
+    private void OnSaveSnippetClicked(object? sender, RoutedEventArgs e) => SaveCurrentSnippet();
+
+    private void OnInsertSnippetClicked(object? sender, RoutedEventArgs e)
+    {
+        var saved = SaveCurrentSnippet();
+        if (saved is null) return;
+        SnippetToInsert = saved;
+        Close();
+    }
+
+    private void OnTemplateSelected(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || TemplatesList.SelectedItem is not LibraryItemRow row) return;
+        var item = _library.ScriptTemplates.FirstOrDefault(t => t.Id == row.Id);
+        if (item is null) return;
+        _editingTemplateId = item.Id;
+        TemplateNameBox.Text = item.Name;
+        TemplateContentBox.Text = item.Content;
+    }
+
+    private void OnNewTemplateClicked(object? sender, RoutedEventArgs e)
+    {
+        _editingTemplateId = null;
+        TemplatesList.SelectedItem = null;
+        TemplateNameBox.Text = string.Empty;
+        TemplateContentBox.Text = _currentScript;
+        TemplateNameBox.Focus();
+    }
+
+    private void OnLoadCurrentScriptClicked(object? sender, RoutedEventArgs e)
+    {
+        TemplateContentBox.Text = _currentScript;
+        StatusText.Text = "Loaded current editor script into template draft.";
+    }
+
+    private void OnPinTemplateClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_editingTemplateId is null) return;
+        _library = UserLibraryStore.ToggleTemplatePin(_editingTemplateId);
+        RefreshLists();
+    }
+
+    private void OnDeleteTemplateClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_editingTemplateId is null) return;
+        _library = UserLibraryStore.RemoveTemplate(_editingTemplateId);
+        _editingTemplateId = null;
+        TemplateNameBox.Text = string.Empty;
+        TemplateContentBox.Text = string.Empty;
+        RefreshLists();
+    }
+
+    private UserScriptTemplate? SaveCurrentTemplate()
+    {
+        var name = TemplateNameBox.Text?.Trim();
+        var content = TemplateContentBox.Text;
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(content))
+        {
+            StatusText.Text = "Template name and script content are required.";
+            return null;
+        }
+
+        _library = UserLibraryStore.AddOrUpdateTemplate(name, content, _editingTemplateId);
+        var saved = _library.ScriptTemplates.FirstOrDefault(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase));
+        _editingTemplateId = saved?.Id;
+        RefreshLists();
+        StatusText.Text = $"Saved script template '{name}'.";
+        return saved;
+    }
+
+    private void OnSaveTemplateClicked(object? sender, RoutedEventArgs e) => SaveCurrentTemplate();
+
+    private void OnApplyTemplateClicked(object? sender, RoutedEventArgs e)
+    {
+        var saved = SaveCurrentTemplate();
+        if (saved is null) return;
+        TemplateToOpen = saved;
+        Close();
+    }
+
+    private void OnCloseClicked(object? sender, RoutedEventArgs e) => Close();
+}

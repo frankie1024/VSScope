@@ -332,6 +332,7 @@
           <TextBlock Text="ΔB" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" ToolTip.Tip="Frame offset for Slot B" />
           <NumericUpDown x:Name="CompareOffsetBBox" Width="80" Minimum="-10000" Maximum="10000" Value="0" Increment="1" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCompareOffsetChanged" />
           <Button x:Name="CompareAlignButton" Classes="subtle" Content="Align" Click="OnCompareAlignClicked" ToolTip.Tip="Auto-detect temporal ΔB and subpixel spatial shift" />
+          <Button x:Name="CompareApplyShiftButton" Classes="accentSubtle" Content="Apply to Script" IsVisible="False" Click="OnCompareApplyShiftClicked" ToolTip.Tip="Write detected temporal ΔB and subpixel shift into Slot B in editor" />
           <Button x:Name="CompareResetShiftButton" Classes="subtle" Content="Shift 0" IsVisible="False" Click="OnCompareResetShiftClicked" ToolTip.Tip="Reset spatial alignment shift" />
         </StackPanel>
 

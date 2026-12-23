@@ -20,7 +20,7 @@
           BorderThickness="{StaticResource AppCardBorderThickness}"
           CornerRadius="{StaticResource AppCardCornerRadius}"
           ClipToBounds="True">
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto">
       <!-- Row 0: FE-style Transparent Borderless Command Bar -->
       <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="10,6,10,4">
         <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
@@ -60,6 +60,43 @@
           <Button Classes="iconBtn" Click="OnRedoClicked" ToolTip.Tip="Redo (Ctrl+Y)">
             <ui:SymbolIcon Symbol="Redo" FontSize="15" />
           </Button>
+
+          <Border Width="1" Height="18" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
+
+          <DropDownButton x:Name="InsertMenuButton" Classes="subtle" ToolTip.Tip="Insert filter snippet or script template">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <ui:SymbolIcon Symbol="Add" FontSize="15" />
+              <TextBlock Text="Insert" FontSize="12.5" VerticalAlignment="Center" />
+            </StackPanel>
+            <DropDownButton.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="OnInsertMenuOpening" />
+            </DropDownButton.Flyout>
+          </DropDownButton>
+
+          <DropDownButton x:Name="ToolsMenuButton" Classes="subtle" ToolTip.Tip="Smart script tools, Find/Replace, and Preflight">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <ui:SymbolIcon Symbol="Switch" FontSize="15" />
+              <TextBlock Text="Tools" FontSize="12.5" VerticalAlignment="Center" />
+            </StackPanel>
+            <DropDownButton.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="OnToolsMenuOpening">
+                <MenuItem Header="Find..." InputGesture="Ctrl+F" Click="OnShowFindClicked">
+                  <MenuItem.Icon><ui:SymbolIcon Symbol="Find" FontSize="14" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="Replace..." InputGesture="Ctrl+H" Click="OnShowReplaceClicked" />
+                <MenuItem Header="Go To Line..." InputGesture="Ctrl+G" Click="OnShowGoToLineClicked" />
+                <Separator />
+                <MenuItem x:Name="ToggleSmartSamplingMenuItem" Header="Smart Sampling (SelectRangeEvery)" Click="OnToggleSmartSamplingClicked" />
+                <MenuItem x:Name="ToggleAbCompareMenuItem" Header="Before / After Compare (Cursor)" Click="OnToggleAbCompareClicked" />
+                <MenuItem x:Name="ToggleFrameInfoMenuItem" Header="FrameInfo Overlay (Managed)" Click="OnToggleFrameInfoClicked" />
+                <Separator />
+                <MenuItem Header="Encode Preflight Check" InputGesture="F9" Click="OnSendToFeClicked" />
+                <MenuItem Header="Restart Isolated Worker" Click="OnRestartWorkerClicked">
+                  <MenuItem.Icon><ui:SymbolIcon Symbol="Refresh" FontSize="14" /></MenuItem.Icon>
+                </MenuItem>
+              </MenuFlyout>
+            </DropDownButton.Flyout>
+          </DropDownButton>
 
           <Border Width="1" Height="18" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
 
@@ -180,8 +217,47 @@
         </Grid>
       </Border>
 
-      <!-- Row 4: Elevated Charcoal-Slate Editor Surface + Optional Right Plugins Drawer -->
-      <Grid Grid.Row="4" x:Name="EditorWorkspaceGrid" ColumnDefinitions="*,0">
+      <!-- Row 4: Inline Collapsible Find / Replace & Go To Line Bar -->
+      <Border x:Name="FindBarBorder"
+              Grid.Row="4"
+              Padding="12,5"
+              Background="{DynamicResource CardAltBrush}"
+              BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="0,0,0,1"
+              IsVisible="False">
+        <StackPanel Spacing="5">
+          <Grid x:Name="FindRowGrid" ColumnDefinitions="Auto,220,Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="6">
+            <TextBlock Text="Find" Width="54" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+            <TextBox x:Name="FindTextBox" Grid.Column="1" Watermark="Search text..." FontFamily="{StaticResource AppMonoFont}" FontSize="12" KeyDown="OnFindTextBoxKeyDown" />
+            <CheckBox x:Name="FindMatchCaseCheck" Grid.Column="2" Content="Aa" FontSize="11.5" ToolTip.Tip="Match case" />
+            <Button Grid.Column="3" Classes="subtle" Content="Prev" Padding="8,3" FontSize="11.5" Click="OnFindPrevClicked" />
+            <Button Grid.Column="4" Classes="subtle" Content="Next" Padding="8,3" FontSize="11.5" Click="OnFindNextClicked" />
+            <TextBlock x:Name="FindStatusText" Grid.Column="5" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0" />
+            <Button Grid.Column="7" Classes="iconBtn" Width="26" Height="26" Click="OnCloseFindBarClicked" ToolTip.Tip="Close (Esc)">
+              <ui:SymbolIcon Symbol="Clear" FontSize="12" />
+            </Button>
+          </Grid>
+
+          <Grid x:Name="ReplaceRowGrid" ColumnDefinitions="Auto,220,Auto,Auto,*" ColumnSpacing="6" IsVisible="False">
+            <TextBlock Text="Replace" Width="54" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+            <TextBox x:Name="ReplaceTextBox" Grid.Column="1" Watermark="Replace with..." FontFamily="{StaticResource AppMonoFont}" FontSize="12" KeyDown="OnReplaceTextBoxKeyDown" />
+            <Button Grid.Column="2" Classes="subtle" Content="Replace" Padding="8,3" FontSize="11.5" Click="OnReplaceOneClicked" />
+            <Button Grid.Column="3" Classes="subtle" Content="Replace All" Padding="8,3" FontSize="11.5" Click="OnReplaceAllClicked" />
+          </Grid>
+
+          <Grid x:Name="GoToLineRowGrid" ColumnDefinitions="Auto,120,Auto,*,Auto" ColumnSpacing="6" IsVisible="False">
+            <TextBlock Text="Line" Width="54" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+            <TextBox x:Name="GoToLineTextBox" Grid.Column="1" Watermark="Line number" FontFamily="{StaticResource AppMonoFont}" FontSize="12" KeyDown="OnGoToLineKeyDown" />
+            <Button Grid.Column="2" Classes="accentSubtle" Content="Go" Padding="10,3" FontSize="11.5" Click="OnGoToLineConfirmClicked" />
+            <Button Grid.Column="4" Classes="iconBtn" Width="26" Height="26" Click="OnCloseFindBarClicked" ToolTip.Tip="Close (Esc)">
+              <ui:SymbolIcon Symbol="Clear" FontSize="12" />
+            </Button>
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- Row 5: Elevated Charcoal-Slate Editor Surface + Optional Right Plugins Drawer -->
+      <Grid Grid.Row="5" x:Name="EditorWorkspaceGrid" ColumnDefinitions="*,0">
         <Border Grid.Column="0" Background="{DynamicResource EditorSurfaceBrush}">
           <Grid x:Name="EditorSplitGrid" ColumnDefinitions="*,0,0">
             <ae:TextEditor Grid.Column="0"
@@ -225,9 +301,9 @@
         </Border>
       </Grid>
 
-      <!-- Row 5: Collapsible Log / Diagnostics Drawer -->
+      <!-- Row 6: Collapsible Log / Diagnostics Drawer -->
       <Expander x:Name="LogExpander"
-                Grid.Row="5"
+                Grid.Row="6"
                 HorizontalAlignment="Stretch"
                 Header="Log &amp; Diagnostics"
                 IsExpanded="False"
@@ -265,8 +341,8 @@
         </Grid>
       </Expander>
 
-      <!-- Row 6: Integrated Slim Status Line -->
-      <Border Grid.Row="6"
+      <!-- Row 7: Integrated Slim Status Line -->
+      <Border Grid.Row="7"
               Background="{DynamicResource CardAltBrush}"
               BorderBrush="{DynamicResource CardBorderBrush}"
               BorderThickness="0,1,0,0"

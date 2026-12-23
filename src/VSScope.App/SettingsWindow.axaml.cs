@@ -22,6 +22,7 @@ public sealed partial class SettingsWindow : Window
         FontSizeBox.Value = (decimal)s.EditorFontSize;
         LineNumbersCheck.IsChecked = s.ShowLineNumbers;
         AutoDiagnosticsCheck.IsChecked = s.AutoDiagnostics;
+        AutoReloadOnSaveCheck.IsChecked = s.AutoReloadPreviewOnSave;
         SelectByTag(ChromaKernelBox, s.ChromaKernel, 2);
         SelectByTag(DitherModeBox, s.DitherMode, 0);
         TargetNitsBox.Value = (decimal)Math.Round(s.DefaultTargetPeakNits);
@@ -55,6 +56,7 @@ public sealed partial class SettingsWindow : Window
             EditorFontSize = (double)(FontSizeBox.Value ?? 13m),
             ShowLineNumbers = LineNumbersCheck.IsChecked == true,
             AutoDiagnostics = AutoDiagnosticsCheck.IsChecked == true,
+            AutoReloadPreviewOnSave = AutoReloadOnSaveCheck.IsChecked == true,
             ChromaKernel = (ChromaKernelBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "bicubic",
             DitherMode = (DitherModeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "ordered",
             DefaultTargetPeakNits = (float)(TargetNitsBox.Value ?? 203m),

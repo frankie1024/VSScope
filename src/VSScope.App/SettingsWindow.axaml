@@ -39,6 +39,7 @@
 
             <CheckBox x:Name="LineNumbersCheck" Content="Show line numbers in script editor" />
             <CheckBox x:Name="AutoDiagnosticsCheck" Content="Live in-process Python &amp; VSAPI diagnostics" />
+            <CheckBox x:Name="AutoReloadOnSaveCheck" Content="Auto-reload open preview window on Save (Ctrl+S)" />
           </StackPanel>
         </Border>
 

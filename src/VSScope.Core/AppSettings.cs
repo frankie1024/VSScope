@@ -17,6 +17,9 @@ public sealed record AppSettings
     [JsonPropertyName("auto_diagnostics")]
     public bool AutoDiagnostics { get; init; } = true;
 
+    [JsonPropertyName("auto_reload_preview_on_save")]
+    public bool AutoReloadPreviewOnSave { get; init; } = true;
+
     [JsonPropertyName("chroma_kernel")]
     public string ChromaKernel { get; init; } = "bicubic";
 

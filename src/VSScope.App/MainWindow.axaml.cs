@@ -201,6 +201,24 @@ public sealed partial class MainWindow : Window
                     : snippet;
                 InsertSnippetIntoEditor(resolved);
             };
+            win.SmartCropRequested += async (outputIdx, crop) =>
+            {
+                var res = SmartScriptEditor.ApplyCrop(_activeDoc.Content, outputIdx, crop);
+                ApplySmartEditResult(res, res.UpdatedInPlace ? $"Updated crop on '{res.ResolvedVariableName}'." : $"Applied crop -> '{res.ResolvedVariableName}'.");
+                if (_previewWindow is not null) await EvaluateAndRenderAsync();
+            };
+            win.SmartRangesRequested += async (outputIdx, ranges) =>
+            {
+                var res = SmartScriptEditor.ApplyReplaceRanges(_activeDoc.Content, outputIdx, ranges);
+                ApplySmartEditResult(res, $"Applied replace_ranges ({ranges.Count} range(s)) -> '{res.ResolvedVariableName}'.");
+                if (_previewWindow is not null) await EvaluateAndRenderAsync();
+            };
+            win.SmartAlignmentRequested += async (outputIdx, offsetB, shiftX, shiftY) =>
+            {
+                var res = SmartScriptEditor.ApplyAlignment(_activeDoc.Content, outputIdx, offsetB, shiftX, shiftY);
+                ApplySmartEditResult(res, $"Applied alignment to output [{outputIdx}] -> '{res.ResolvedVariableName}'.");
+                if (_previewWindow is not null) await EvaluateAndRenderAsync();
+            };
             win.FileDropRequested += async path => await OpenLocalPathAsync(path);
             win.ErrorReported += ReportError;
             win.CurrentFrameChanged += frame => _activeDoc.CurrentFrame = frame;
@@ -360,6 +378,7 @@ public sealed partial class MainWindow : Window
 
         foreach (var node in nodes)
         {
+            var captured = node;
             var chip = new Button
             {
                 Content = $"{node.Name} (L{node.LineNumber})",
@@ -367,7 +386,22 @@ public sealed partial class MainWindow : Window
                 FontFamily = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default
             };
             chip.Classes.Add("chip");
-            chip.Click += async (_, _) => await EvaluateNodeAsync(node);
+            ToolTip.SetTip(chip, "Click: jump to line · Right-click: preview or compare with previous");
+            chip.Click += (_, _) => JumpToEditorLine(captured.LineNumber);
+
+            var ctx = new ContextMenu();
+            var previewItem = new MenuItem { Header = $"Preview '{captured.Name}'" };
+            previewItem.Click += async (_, _) => await EvaluateNodeAsync(captured);
+            var compareItem = new MenuItem { Header = $"Compare '{captured.Name}' vs Previous (Wipe)" };
+            compareItem.Click += async (_, _) => await CompareNodeWithPreviousAsync(captured);
+            var jumpItem = new MenuItem { Header = $"Jump to Line {captured.LineNumber}" };
+            jumpItem.Click += (_, _) => JumpToEditorLine(captured.LineNumber);
+            ctx.Items.Add(previewItem);
+            ctx.Items.Add(compareItem);
+            ctx.Items.Add(new Separator());
+            ctx.Items.Add(jumpItem);
+            chip.ContextMenu = ctx;
+
             PipelineNodesPanel.Children.Add(chip);
         }
     }
@@ -491,6 +525,10 @@ public sealed partial class MainWindow : Window
         _activeDoc.MarkSaved(targetPath);
         LoadActiveDocumentIntoEditors();
         StatusText.Text = $"Saved {targetPath}";
+        if (_settings.AutoReloadPreviewOnSave && _previewWindow is not null)
+        {
+            await EvaluateAndRenderAsync();
+        }
     }
 
     private void OnSplitEditorToggled(object? sender, RoutedEventArgs e)
@@ -625,6 +663,30 @@ public sealed partial class MainWindow : Window
             e.Handled = true;
             SplitEditorToggle.IsChecked = !(SplitEditorToggle.IsChecked == true);
             OnSplitEditorToggled(null, new RoutedEventArgs());
+            return;
+        }
+        if (ctrl && e.Key == Key.F)
+        {
+            e.Handled = true;
+            ShowFindBar(showReplace: false);
+            return;
+        }
+        if (ctrl && e.Key == Key.H)
+        {
+            e.Handled = true;
+            ShowFindBar(showReplace: true);
+            return;
+        }
+        if (ctrl && e.Key == Key.G)
+        {
+            e.Handled = true;
+            ShowGoToLineBar();
+            return;
+        }
+        if (e.Key == Key.Escape && FindBarBorder.IsVisible)
+        {
+            e.Handled = true;
+            HideFindBar();
         }
     }
 
@@ -660,6 +722,325 @@ public sealed partial class MainWindow : Window
     {
         var wrapped = ScriptPipeline.BuildNodePreviewScript(_activeDoc.Content, node);
         await EvaluateScriptContentAsync(wrapped, $"Node: {node.Name} @ L{node.LineNumber}");
+    }
+
+    private async Task CompareNodeWithPreviousAsync(PipelineNode node)
+    {
+        var cmp = SmartScriptEditor.BuildNodeCompareScript(_activeDoc.Content, node);
+        if (cmp is null)
+        {
+            StatusText.Text = $"No earlier clip variable before '{node.Name}' to compare.";
+            return;
+        }
+        await EvaluateScriptContentAsync(cmp.Script, $"Compare: {cmp.BeforeVariable} → {cmp.AfterVariable}", enableCompareWipe: true);
+    }
+
+    private void JumpToEditorLine(int lineNumber, int column = 1)
+    {
+        var clamped = Math.Clamp(lineNumber, 1, Math.Max(1, ScriptEditor.Document.LineCount));
+        ScriptEditor.TextArea.Caret.Line = clamped;
+        ScriptEditor.TextArea.Caret.Column = Math.Max(1, column);
+        ScriptEditor.ScrollToLine(clamped);
+        ScriptEditor.Focus();
+    }
+
+    private void ApplySmartEditResult(SmartScriptEditResult result, string statusMessage)
+    {
+        if (!string.Equals(ScriptEditor.Document.Text, result.UpdatedScript, StringComparison.Ordinal))
+        {
+            ScriptEditor.Document.Replace(0, ScriptEditor.Document.TextLength, result.UpdatedScript);
+        }
+        JumpToEditorLine(result.TargetLineNumber);
+        StatusText.Text = statusMessage;
+    }
+
+    private void OnInsertMenuOpening(object? sender, EventArgs e)
+    {
+        if (sender is not MenuFlyout flyout) return;
+        flyout.Items.Clear();
+        var lib = UserLibraryStore.Load();
+
+        var builtInMenu = new MenuItem { Header = "Built-in Filter Snippets" };
+        foreach (var snippet in UserLibraryStore.BuiltInSnippets)
+        {
+            var captured = snippet;
+            var item = new MenuItem { Header = captured.Name };
+            item.Click += (_, _) => ApplySnippetToActiveScript(captured);
+            builtInMenu.Items.Add(item);
+        }
+        flyout.Items.Add(builtInMenu);
+
+        if (lib.Snippets.Count > 0)
+        {
+            flyout.Items.Add(new Separator());
+            foreach (var snippet in lib.Snippets.Take(12))
+            {
+                var captured = snippet;
+                var item = new MenuItem { Header = captured.IsPinned ? $"★ {captured.Name}" : captured.Name };
+                item.Click += (_, _) => ApplySnippetToActiveScript(captured);
+                flyout.Items.Add(item);
+            }
+        }
+
+        if (lib.ScriptTemplates.Count > 0)
+        {
+            var tplMenu = new MenuItem { Header = "Script Templates" };
+            foreach (var tpl in lib.ScriptTemplates)
+            {
+                var captured = tpl;
+                var item = new MenuItem { Header = captured.IsPinned ? $"★ {captured.Name}" : captured.Name };
+                item.Click += (_, _) => OpenOrCreateTab($"{captured.Name}.vpy", captured.Content, null);
+                tplMenu.Items.Add(item);
+            }
+            flyout.Items.Add(new Separator());
+            flyout.Items.Add(tplMenu);
+        }
+
+        flyout.Items.Add(new Separator());
+        var manageItem = new MenuItem { Header = "Manage Snippet & Template Library..." };
+        manageItem.Click += async (_, _) => await OpenUserLibraryDialogAsync();
+        flyout.Items.Add(manageItem);
+    }
+
+    private void ApplySnippetToActiveScript(UserSnippet snippet)
+    {
+        var res = UserLibraryStore.ApplySnippet(_activeDoc.Content, snippet);
+        ApplySmartEditResult(res, $"Inserted snippet '{snippet.Name}' -> '{res.ResolvedVariableName}'.");
+    }
+
+    private async Task OpenUserLibraryDialogAsync()
+    {
+        var dlg = new UserLibraryWindow(_activeDoc.Content);
+        await dlg.ShowDialog(this);
+        if (dlg.SnippetToInsert is { } snippet)
+        {
+            ApplySnippetToActiveScript(snippet);
+        }
+        else if (dlg.TemplateToOpen is { } tpl)
+        {
+            OpenOrCreateTab($"{tpl.Name}.vpy", tpl.Content, null);
+            StatusText.Text = $"Opened template '{tpl.Name}'.";
+        }
+    }
+
+    private void OnToolsMenuOpening(object? sender, EventArgs e)
+    {
+        var text = _activeDoc.Content;
+        ToggleSmartSamplingMenuItem.Header = SmartScriptEditor.IsSmartSamplingEnabled(text)
+            ? "✓ Smart Sampling (Active)"
+            : "Smart Sampling (SelectRangeEvery)";
+        ToggleAbCompareMenuItem.Header = SmartScriptEditor.IsBeforeAfterCompareEnabled(text)
+            ? "✓ Before / After Compare (Active)"
+            : "Before / After Compare (Cursor)";
+        ToggleFrameInfoMenuItem.Header = SmartScriptEditor.IsFrameInfoEnabled(text)
+            ? "✓ FrameInfo Overlay (Active)"
+            : "FrameInfo Overlay (Managed)";
+    }
+
+    private async void OnToggleSmartSamplingClicked(object? sender, RoutedEventArgs e)
+    {
+        var res = SmartScriptEditor.ToggleSmartSampling(_activeDoc.Content);
+        var enabled = SmartScriptEditor.IsSmartSamplingEnabled(res.UpdatedScript);
+        ApplySmartEditResult(res, enabled ? "Enabled Smart Sampling (SelectRangeEvery)." : "Disabled Smart Sampling.");
+        if (_previewWindow is not null) await EvaluateAndRenderAsync();
+    }
+
+    private async void OnToggleAbCompareClicked(object? sender, RoutedEventArgs e)
+    {
+        var res = SmartScriptEditor.ToggleBeforeAfterCompare(_activeDoc.Content, ScriptEditor.TextArea.Caret.Line);
+        var enabled = SmartScriptEditor.IsBeforeAfterCompareEnabled(res.UpdatedScript);
+        ApplySmartEditResult(res, enabled ? $"Enabled Before/After Compare ({res.ResolvedVariableName})." : "Restored original script outputs.");
+        if (_previewWindow is not null) await EvaluateAndRenderAsync(enableCompareWipe: enabled);
+    }
+
+    private async void OnToggleFrameInfoClicked(object? sender, RoutedEventArgs e)
+    {
+        var res = SmartScriptEditor.ToggleFrameInfo(_activeDoc.Content);
+        var enabled = SmartScriptEditor.IsFrameInfoEnabled(res.UpdatedScript);
+        ApplySmartEditResult(res, enabled ? "Enabled managed FrameInfo overlay." : "Disabled managed FrameInfo overlay.");
+        if (_previewWindow is not null) await EvaluateAndRenderAsync();
+    }
+
+    private void OnShowFindClicked(object? sender, RoutedEventArgs e) => ShowFindBar(showReplace: false);
+    private void OnShowReplaceClicked(object? sender, RoutedEventArgs e) => ShowFindBar(showReplace: true);
+    private void OnShowGoToLineClicked(object? sender, RoutedEventArgs e) => ShowGoToLineBar();
+    private void OnCloseFindBarClicked(object? sender, RoutedEventArgs e) => HideFindBar();
+
+    private void ShowFindBar(bool showReplace)
+    {
+        FindBarBorder.IsVisible = true;
+        FindRowGrid.IsVisible = true;
+        ReplaceRowGrid.IsVisible = showReplace;
+        GoToLineRowGrid.IsVisible = false;
+        if (!string.IsNullOrEmpty(ScriptEditor.SelectedText) && !ScriptEditor.SelectedText.Contains('\n'))
+        {
+            FindTextBox.Text = ScriptEditor.SelectedText;
+        }
+        FindTextBox.Focus();
+        FindTextBox.SelectAll();
+    }
+
+    private void ShowGoToLineBar()
+    {
+        FindBarBorder.IsVisible = true;
+        FindRowGrid.IsVisible = false;
+        ReplaceRowGrid.IsVisible = false;
+        GoToLineRowGrid.IsVisible = true;
+        GoToLineTextBox.Text = ScriptEditor.TextArea.Caret.Line.ToString();
+        GoToLineTextBox.Focus();
+        GoToLineTextBox.SelectAll();
+    }
+
+    private void HideFindBar()
+    {
+        FindBarBorder.IsVisible = false;
+        FindStatusText.Text = string.Empty;
+        ScriptEditor.Focus();
+    }
+
+    private void OnFindTextBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            FindNext(backwards: e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            HideFindBar();
+        }
+    }
+
+    private void OnReplaceTextBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            ReplaceCurrentOrNext();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            HideFindBar();
+        }
+    }
+
+    private void OnGoToLineKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            ConfirmGoToLine();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            HideFindBar();
+        }
+    }
+
+    private void OnFindPrevClicked(object? sender, RoutedEventArgs e) => FindNext(backwards: true);
+    private void OnFindNextClicked(object? sender, RoutedEventArgs e) => FindNext(backwards: false);
+    private void OnReplaceOneClicked(object? sender, RoutedEventArgs e) => ReplaceCurrentOrNext();
+    private void OnGoToLineConfirmClicked(object? sender, RoutedEventArgs e) => ConfirmGoToLine();
+
+    private void ConfirmGoToLine()
+    {
+        if (int.TryParse(GoToLineTextBox.Text?.Trim(), out var line) && line >= 1)
+        {
+            HideFindBar();
+            JumpToEditorLine(line);
+        }
+    }
+
+    private bool FindNext(bool backwards)
+    {
+        var query = FindTextBox.Text;
+        if (string.IsNullOrEmpty(query))
+        {
+            FindStatusText.Text = string.Empty;
+            return false;
+        }
+
+        var text = ScriptEditor.Document.Text;
+        var cmp = FindMatchCaseCheck.IsChecked == true ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var idx = -1;
+        if (backwards)
+        {
+            var start = Math.Max(0, ScriptEditor.SelectionStart - 1);
+            if (start > 0 && text.Length > 0) idx = text.LastIndexOf(query, Math.Min(start, text.Length - 1), cmp);
+            if (idx < 0 && text.Length > 0) idx = text.LastIndexOf(query, text.Length - 1, cmp);
+        }
+        else
+        {
+            var start = Math.Min(text.Length, ScriptEditor.SelectionStart + ScriptEditor.SelectionLength);
+            idx = text.IndexOf(query, start, cmp);
+            if (idx < 0) idx = text.IndexOf(query, 0, cmp);
+        }
+
+        if (idx < 0)
+        {
+            FindStatusText.Text = "No matches";
+            return false;
+        }
+
+        ScriptEditor.Select(idx, query.Length);
+        var loc = ScriptEditor.Document.GetLocation(idx);
+        ScriptEditor.ScrollToLine(loc.Line);
+        FindStatusText.Text = $"Ln {loc.Line}";
+        return true;
+    }
+
+    private void ReplaceCurrentOrNext()
+    {
+        var query = FindTextBox.Text;
+        if (string.IsNullOrEmpty(query)) return;
+        var replacement = ReplaceTextBox.Text ?? string.Empty;
+        var cmp = FindMatchCaseCheck.IsChecked == true ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+
+        if (string.Equals(ScriptEditor.SelectedText, query, cmp))
+        {
+            var start = ScriptEditor.SelectionStart;
+            ScriptEditor.Document.Replace(start, ScriptEditor.SelectionLength, replacement);
+            ScriptEditor.Select(start, replacement.Length);
+        }
+        FindNext(backwards: false);
+    }
+
+    private void OnReplaceAllClicked(object? sender, RoutedEventArgs e)
+    {
+        var query = FindTextBox.Text;
+        if (string.IsNullOrEmpty(query)) return;
+        var replacement = ReplaceTextBox.Text ?? string.Empty;
+        var cmp = FindMatchCaseCheck.IsChecked == true ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var text = ScriptEditor.Document.Text;
+        var count = 0;
+        var sb = new StringBuilder(text.Length);
+        var pos = 0;
+        while (pos < text.Length)
+        {
+            var found = text.IndexOf(query, pos, cmp);
+            if (found < 0)
+            {
+                sb.Append(text, pos, text.Length - pos);
+                break;
+            }
+            sb.Append(text, pos, found - pos);
+            sb.Append(replacement);
+            pos = found + query.Length;
+            count++;
+        }
+
+        if (count > 0)
+        {
+            ScriptEditor.Document.Replace(0, ScriptEditor.Document.TextLength, sb.ToString());
+            FindStatusText.Text = $"Replaced {count}";
+        }
+        else
+        {
+            FindStatusText.Text = "No matches";
+        }
     }
 
     private Task EvaluateAndRenderAsync(bool enableCompareWipe = false) =>
@@ -844,11 +1225,17 @@ public sealed partial class MainWindow : Window
 
     private async Task SendOrExportCleanScriptAsync()
     {
-        var cleaned = ScriptCleanupHelper.CleanForEncode(_activeDoc.Content);
+        var report = SmartScriptEditor.AnalyzeEncodePreflight(_activeDoc.Content);
+        var cleaned = SmartScriptEditor.AutoFixForEncode(_activeDoc.Content);
         if (string.IsNullOrWhiteSpace(cleaned))
         {
             StatusText.Text = "Script is empty.";
             return;
+        }
+        if (report.HasAnyIssue)
+        {
+            AppendLog($"[Preflight] {report.FormatSummary()}");
+            if (report.HasAdvisoryWarnings) LogExpander.IsExpanded = true;
         }
 
         var pipe = !string.IsNullOrWhiteSpace(_fePipeName) ? _fePipeName : _settings.FePipeName;
@@ -857,7 +1244,7 @@ public sealed partial class MainWindow : Window
         if (sent)
         {
             StatusText.Text = string.IsNullOrWhiteSpace(reply)
-                ? $"Sent cleaned script to FlowEncode ({pipe})."
+                ? $"Sent preflight-cleaned script to FlowEncode ({pipe})."
                 : $"FlowEncode: {reply}";
             return;
         }
@@ -865,11 +1252,13 @@ public sealed partial class MainWindow : Window
         if (Clipboard is not null)
         {
             await Clipboard.SetTextAsync(cleaned);
-            StatusText.Text = "FlowEncode bridge not connected — cleaned encode script copied to clipboard.";
+            StatusText.Text = report.HasAnyIssue
+                ? $"Preflight cleaned ({report.FormatSummary()}) — copied encode script to clipboard."
+                : "Preflight OK — copied clean encode script to clipboard.";
         }
         else
         {
-            StatusText.Text = "FlowEncode bridge not connected.";
+            StatusText.Text = $"Preflight: {report.FormatSummary()}";
         }
     }
 

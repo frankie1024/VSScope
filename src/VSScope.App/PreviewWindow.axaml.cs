@@ -77,6 +77,9 @@ public sealed partial class PreviewWindow : Window
     public event Action? FocusEditorRequested;
     public event Action? SettingsRequested;
     public event Action<string>? SnippetInsertRequested;
+    public event Action<int, CropRect>? SmartCropRequested;
+    public event Action<int, IReadOnlyList<SceneRange>>? SmartRangesRequested;
+    public event Action<int, int, float, float>? SmartAlignmentRequested;
     public event Action<string>? FileDropRequested;
     public event Action<string, string>? ErrorReported;
     public event Action<uint>? CurrentFrameChanged;
@@ -876,8 +879,15 @@ public sealed partial class PreviewWindow : Window
             StatusText.Text = crop.IsEmpty ? "Crop is 0 on all sides." : (check.Warning ?? "Invalid crop.");
             return;
         }
-        SnippetInsertRequested?.Invoke(CropHelper.BuildStdCropSnippet("clip", crop));
-        StatusText.Text = "Inserted std.Crop snippet into editor.";
+        if (SmartCropRequested is not null)
+        {
+            SmartCropRequested.Invoke(_activeOutput.Index, crop);
+        }
+        else
+        {
+            SnippetInsertRequested?.Invoke(CropHelper.BuildStdCropSnippet("clip", crop));
+        }
+        StatusText.Text = "Applied std.CropRel to script.";
     }
 
     private void OnInspectorTabClicked(object? sender, RoutedEventArgs e)
@@ -1159,10 +1169,18 @@ public sealed partial class PreviewWindow : Window
 
     private void OnInsertReplaceRangesClicked(object? sender, RoutedEventArgs e)
     {
-        var snippet = SceneRangeHelper.BuildReplaceRangesSnippet(_sceneRanges, "clip", "flt");
-        if (string.IsNullOrWhiteSpace(snippet)) return;
-        SnippetInsertRequested?.Invoke(snippet);
-        StatusText.Text = "Inserted replace_ranges into editor.";
+        if (_sceneRanges.Count == 0) return;
+        if (SmartRangesRequested is not null)
+        {
+            SmartRangesRequested.Invoke(_activeOutput?.Index ?? 0, _sceneRanges.ToArray());
+        }
+        else
+        {
+            var snippet = SceneRangeHelper.BuildReplaceRangesSnippet(_sceneRanges, "clip", "flt");
+            if (string.IsNullOrWhiteSpace(snippet)) return;
+            SnippetInsertRequested?.Invoke(snippet);
+        }
+        StatusText.Text = "Applied replace_ranges to script.";
     }
 
     private async void OnCopyReplaceRangesClicked(object? sender, RoutedEventArgs e) =>
@@ -1319,7 +1337,35 @@ public sealed partial class PreviewWindow : Window
     private void OnCompareOffsetChanged(object? sender, NumericUpDownValueChangedEventArgs e)
     {
         if (_suppressUiEvents) return;
+        UpdateApplyShiftVisibility();
         ScheduleActiveFrameRender();
+    }
+
+    private void UpdateApplyShiftVisibility()
+    {
+        var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
+        var hasShift = Math.Abs(_compareShiftX) > 0.01f || Math.Abs(_compareShiftY) > 0.01f;
+        CompareApplyShiftButton.IsVisible = offsetB != 0 || hasShift;
+    }
+
+    private void OnCompareApplyShiftClicked(object? sender, RoutedEventArgs e)
+    {
+        var outBIdx = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : (_activeOutput?.Index ?? 0);
+        var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
+        var sx = _compareShiftX;
+        var sy = _compareShiftY;
+        if (offsetB == 0 && Math.Abs(sx) < 0.001f && Math.Abs(sy) < 0.001f) return;
+
+        _suppressUiEvents = true;
+        try { CompareOffsetBBox.Value = 0; }
+        finally { _suppressUiEvents = false; }
+        _compareShiftX = 0;
+        _compareShiftY = 0;
+        CompareResetShiftButton.IsVisible = false;
+        CompareApplyShiftButton.IsVisible = false;
+
+        SmartAlignmentRequested?.Invoke(outBIdx, offsetB, sx, sy);
+        StatusText.Text = $"Applied alignment (ΔB={offsetB}, shift={sx:0.##},{sy:0.##}) to output [{outBIdx}] and reset live offset.";
     }
 
     private async void OnCompareAlignClicked(object? sender, RoutedEventArgs e)
@@ -1352,6 +1398,7 @@ public sealed partial class PreviewWindow : Window
             var hasShift = Math.Abs(_compareShiftX) > 0.01f || Math.Abs(_compareShiftY) > 0.01f;
             CompareResetShiftButton.IsVisible = hasShift;
             CompareResetShiftButton.Content = $"Shift ({_compareShiftX:+0.##;-0.##;0},{_compareShiftY:+0.##;-0.##;0}) ×";
+            UpdateApplyShiftVisibility();
             StatusText.Text = $"Aligned in {res.ElapsedMs:F1} ms · ΔB={res.FrameOffsetB}, shift=({_compareShiftX:F2}, {_compareShiftY:F2}) · MAE {res.MaeBefore:F2} → {res.MaeAfter:F2}";
             ScheduleActiveFrameRender();
         }
@@ -1370,6 +1417,7 @@ public sealed partial class PreviewWindow : Window
         _compareShiftX = 0;
         _compareShiftY = 0;
         CompareResetShiftButton.IsVisible = false;
+        UpdateApplyShiftVisibility();
         ScheduleActiveFrameRender();
     }
 

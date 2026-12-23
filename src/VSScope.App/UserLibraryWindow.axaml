@@ -1,0 +1,135 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:FluentAvalonia.UI.Controls"
+        x:Class="VSScope.App.UserLibraryWindow"
+        Title="Snippet &amp; Template Library — VSScope"
+        Width="780"
+        Height="560"
+        MinWidth="660"
+        MinHeight="460"
+        WindowStartupLocation="CenterOwner"
+        TransparencyLevelHint="Mica,AcrylicBlur,None"
+        TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
+        Background="Transparent">
+  <Border Margin="12"
+          Background="{DynamicResource CardBrush}"
+          BorderBrush="{DynamicResource CardBorderBrush}"
+          BorderThickness="{StaticResource AppCardBorderThickness}"
+          CornerRadius="{StaticResource AppCardCornerRadius}"
+          ClipToBounds="True">
+    <Grid RowDefinitions="Auto,*,Auto">
+      <!-- Top Mode Tabs -->
+      <Border Grid.Row="0"
+              Background="{DynamicResource CardAltBrush}"
+              BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="0,0,0,1"
+              Padding="12,8">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <ToggleButton x:Name="TabSnippetsButton" Classes="subtle" Content="Filter Snippets" IsChecked="True" Click="OnTabChanged" />
+            <ToggleButton x:Name="TabTemplatesButton" Classes="subtle" Content="Script Templates" Click="OnTabChanged" />
+          </StackPanel>
+          <TextBlock Grid.Column="2"
+                     Text="Placeholders: {var}, {target}, {alias}"
+                     FontFamily="{StaticResource AppMonoFont}"
+                     FontSize="11"
+                     Foreground="{DynamicResource SubtleTextBrush}"
+                     VerticalAlignment="Center" />
+        </Grid>
+      </Border>
+
+      <!-- Snippets Tab Content -->
+      <Grid x:Name="SnippetsPanel" Grid.Row="1" ColumnDefinitions="240,*" Margin="12" ColumnSpacing="12">
+        <Grid Grid.Column="0" RowDefinitions="*,Auto" RowSpacing="8">
+          <Border Background="{DynamicResource CardAltBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="6"
+                  Padding="4">
+            <ListBox x:Name="SnippetsList" Background="Transparent" BorderThickness="0" SelectionChanged="OnSnippetSelected" />
+          </Border>
+          <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">
+            <Button Classes="subtle" Content="+ New" Click="OnNewSnippetClicked" />
+            <Button Classes="subtle" Content="Pin" Click="OnPinSnippetClicked" />
+            <Button Classes="subtle" Content="Delete" Click="OnDeleteSnippetClicked" />
+          </StackPanel>
+        </Grid>
+
+        <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="8">
+          <Grid ColumnDefinitions="100,*">
+            <TextBlock Text="Name" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+            <TextBox x:Name="SnippetNameBox" Grid.Column="1" Watermark="e.g. Custom Deband" />
+          </Grid>
+          <Grid Grid.Row="1" ColumnDefinitions="100,*">
+            <TextBlock Text="Output Var" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+            <TextBox x:Name="SnippetVarBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" Watermark="optional, e.g. deband" />
+          </Grid>
+          <Grid Grid.Row="2" ColumnDefinitions="100,*">
+            <TextBlock Text="Import Line" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+            <TextBox x:Name="SnippetImportBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" Watermark="optional, e.g. import vsdeband as vsd" />
+          </Grid>
+          <TextBox x:Name="SnippetCodeBox"
+                   Grid.Row="3"
+                   AcceptsReturn="True"
+                   TextWrapping="NoWrap"
+                   FontFamily="{StaticResource AppMonoFont}"
+                   FontSize="12.5"
+                   Watermark="{}{target} = core.std.BoxBlur({var}, hradius=1, vradius=1)" />
+          <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+            <Button Classes="subtle" Content="Save Snippet" Click="OnSaveSnippetClicked" />
+            <Button Classes="accent" Content="Save &amp; Insert" Click="OnInsertSnippetClicked" />
+          </StackPanel>
+        </Grid>
+      </Grid>
+
+      <!-- Script Templates Tab Content -->
+      <Grid x:Name="TemplatesPanel" Grid.Row="1" ColumnDefinitions="240,*" Margin="12" ColumnSpacing="12" IsVisible="False">
+        <Grid Grid.Column="0" RowDefinitions="*,Auto" RowSpacing="8">
+          <Border Background="{DynamicResource CardAltBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="6"
+                  Padding="4">
+            <ListBox x:Name="TemplatesList" Background="Transparent" BorderThickness="0" SelectionChanged="OnTemplateSelected" />
+          </Border>
+          <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">
+            <Button Classes="subtle" Content="+ New" Click="OnNewTemplateClicked" />
+            <Button Classes="subtle" Content="Pin" Click="OnPinTemplateClicked" />
+            <Button Classes="subtle" Content="Delete" Click="OnDeleteTemplateClicked" />
+          </StackPanel>
+        </Grid>
+
+        <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto" RowSpacing="8">
+          <Grid ColumnDefinitions="100,*">
+            <TextBlock Text="Name" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+            <TextBox x:Name="TemplateNameBox" Grid.Column="1" Watermark="e.g. Anime 1080p Base" />
+          </Grid>
+          <TextBox x:Name="TemplateContentBox"
+                   Grid.Row="1"
+                   AcceptsReturn="True"
+                   TextWrapping="NoWrap"
+                   FontFamily="{StaticResource AppMonoFont}"
+                   FontSize="12.5"
+                   Watermark="Full VapourSynth script template..." />
+          <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+            <Button Classes="subtle" Content="From Current Script" Click="OnLoadCurrentScriptClicked" />
+            <Button Classes="subtle" Content="Save Template" Click="OnSaveTemplateClicked" />
+            <Button Classes="accent" Content="Open as New Tab" Click="OnApplyTemplateClicked" />
+          </StackPanel>
+        </Grid>
+      </Grid>
+
+      <!-- Footer -->
+      <Border Grid.Row="2"
+              Background="{DynamicResource CardAltBrush}"
+              BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="0,1,0,0"
+              Padding="12,8">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Content="Close" Width="80" Click="OnCloseClicked" />
+        </Grid>
+      </Border>
+    </Grid>
+  </Border>
+</Window>

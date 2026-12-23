@@ -88,6 +88,11 @@ public static partial class ScriptCleanupHelper
 
             if (PreviewOverlayRegex().IsMatch(effectiveLine) && !effectiveLine.TrimStart().StartsWith('#'))
             {
+                if (indent > 0 && kept.Count > 0 && kept[^1].TrimEnd().EndsWith(':') && CountLeadingSpaces(kept[^1]) < indent)
+                {
+                    var leading = effectiveLine[..(effectiveLine.Length - effectiveLine.TrimStart().Length)];
+                    kept.Add($"{leading}pass");
+                }
                 continue;
             }
 

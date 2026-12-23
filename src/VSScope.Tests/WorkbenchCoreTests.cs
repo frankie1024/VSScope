@@ -365,6 +365,109 @@ public sealed class WorkbenchCoreTests
             Assert.Equal(2048, loaded.CacheBudgetMb);
             Assert.True(loaded.ShowSendToFe);
             Assert.Equal("FE.Custom", loaded.FePipeName);
+            Assert.True(loaded.AutoReloadPreviewOnSave);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
+
+    [Fact]
+    public void SmartScriptEditor_AppliesCropAlignmentSwitchesNodeCompareAndPreflight()
+    {
+        const string baseScript = """
+            import vapoursynth as vs
+            from vsview import set_output
+
+            core = vs.core
+            src = core.std.BlankClip(width=1920, height=1080, format=vs.YUV420P10)
+            flt = src.std.BoxBlur()
+            set_output(flt, "Filtered")
+            """;
+
+        var crop1 = SmartScriptEditor.ApplyCrop(baseScript, 0, new CropRect(0, 0, 140, 140));
+        Assert.False(crop1.UpdatedInPlace);
+        Assert.Equal("cropped", crop1.ResolvedVariableName);
+        Assert.Contains("cropped = core.std.CropRel(flt, left=0, right=0, top=140, bottom=140)", crop1.UpdatedScript);
+        Assert.Contains("set_output(cropped, \"Filtered\")", crop1.UpdatedScript);
+
+        var crop2 = SmartScriptEditor.ApplyCrop(crop1.UpdatedScript, 0, new CropRect(2, 2, 138, 138));
+        Assert.True(crop2.UpdatedInPlace);
+        Assert.Contains("cropped = core.std.CropRel(flt, left=2, right=2, top=138, bottom=138)", crop2.UpdatedScript);
+        Assert.DoesNotContain("top=140", crop2.UpdatedScript);
+
+        var aligned = SmartScriptEditor.ApplyAlignment(baseScript, 0, frameOffset: 2, shiftX: -0.5, shiftY: 0.25);
+        Assert.Contains("aligned = flt[2:]", aligned.UpdatedScript);
+        Assert.Contains("aligned = aligned.resize.Spline36(src_left=-0.5, src_top=0.25)", aligned.UpdatedScript);
+        Assert.Contains("set_output(aligned, \"Filtered\")", aligned.UpdatedScript);
+
+        var sampledOn = SmartScriptEditor.ToggleSmartSampling(baseScript, cycle: 300, length: 15);
+        Assert.True(SmartScriptEditor.IsSmartSamplingEnabled(sampledOn.UpdatedScript));
+        Assert.Contains("SelectRangeEvery", sampledOn.UpdatedScript);
+        var sampledOff = SmartScriptEditor.ToggleSmartSampling(sampledOn.UpdatedScript);
+        Assert.False(SmartScriptEditor.IsSmartSamplingEnabled(sampledOff.UpdatedScript));
+
+        var fiOn = SmartScriptEditor.ToggleFrameInfo(baseScript);
+        Assert.True(SmartScriptEditor.IsFrameInfoEnabled(fiOn.UpdatedScript));
+        var abOn = SmartScriptEditor.ToggleBeforeAfterCompare(fiOn.UpdatedScript, cursorLineNumber: 6);
+        Assert.True(SmartScriptEditor.IsBeforeAfterCompareEnabled(abOn.UpdatedScript));
+
+        var report = SmartScriptEditor.AnalyzeEncodePreflight(abOn.UpdatedScript);
+        Assert.True(report.HasActiveAbCompare);
+        Assert.True(report.HasActiveManagedFrameInfo);
+        Assert.True(report.HasUnguardedVsviewImport);
+        Assert.True(report.HasAutoFixableIssues);
+
+        var fixedScript = SmartScriptEditor.AutoFixForEncode(abOn.UpdatedScript);
+        Assert.False(SmartScriptEditor.IsBeforeAfterCompareEnabled(fixedScript));
+        Assert.False(SmartScriptEditor.IsFrameInfoEnabled(fixedScript));
+        Assert.DoesNotContain("vsview", fixedScript);
+        Assert.Contains(".set_output(0)", fixedScript);
+        // Ensure disabled managed FrameInfo block stays syntactically valid Python (no empty `if` suite)
+        Assert.Contains("if frameinfo_enabled:\r\n    pass", fixedScript.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+
+        var nodes = ScriptPipeline.ExtractNodes(baseScript);
+        var cmp = SmartScriptEditor.BuildNodeCompareScript(baseScript, nodes[1]);
+        Assert.NotNull(cmp);
+        Assert.Equal("src", cmp!.BeforeVariable);
+        Assert.Equal("flt", cmp.AfterVariable);
+        Assert.Contains("__vsscope_before = src", cmp.Script);
+        Assert.Contains("__vsscope_after = flt", cmp.Script);
+    }
+
+    [Fact]
+    public void UserLibraryStore_PersistsPinsAndAppliesSnippets()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"vsscope_userlib_{Guid.NewGuid():N}.json");
+        try
+        {
+            var doc = UserLibraryStore.AddOrUpdateSnippet(
+                "My Deband",
+                "core.neo_f3kdb.Deband({var}, range=15)",
+                outputVariable: "deband",
+                importLine: "import vapoursynth as vs",
+                filePath: tmp);
+            Assert.Single(doc.Snippets);
+            var id = doc.Snippets[0].Id;
+
+            doc = UserLibraryStore.ToggleSnippetPin(id, tmp);
+            Assert.True(doc.Snippets[0].IsPinned);
+
+            doc = UserLibraryStore.AddOrUpdateTemplate("Base 1080p", "import vapoursynth as vs\nclip = vs.core.std.BlankClip()\nclip.set_output()", filePath: tmp);
+            Assert.Single(doc.ScriptTemplates);
+
+            var reloaded = UserLibraryStore.Load(tmp);
+            Assert.Single(reloaded.Snippets);
+            Assert.Single(reloaded.ScriptTemplates);
+
+            const string script = "import vapoursynth as vs\ncore = vs.core\nsrc = core.std.BlankClip()\nsrc.set_output()";
+            var applied = UserLibraryStore.ApplySnippet(script, reloaded.Snippets[0]);
+            Assert.Contains("deband = core.neo_f3kdb.Deband(src, range=15)", applied.UpdatedScript);
+            Assert.Contains("deband.set_output()", applied.UpdatedScript);
+
+            doc = UserLibraryStore.RemoveSnippet(id, tmp);
+            Assert.Empty(doc.Snippets);
         }
         finally
         {
