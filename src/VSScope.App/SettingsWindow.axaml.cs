@@ -16,8 +16,10 @@ public sealed partial class SettingsWindow : Window
     {
         _initial = AppSettingsStore.Normalize(current);
         InitializeComponent();
+        FileAssocSectionBorder.IsVisible = FileAssociationHelper.IsSupported;
         ApplyLocalization();
         LoadValues(_initial);
+        RefreshVpyAssociationStatus();
     }
 
     private void ApplyLocalization()
@@ -44,6 +46,7 @@ public sealed partial class SettingsWindow : Window
         LblCacheBudget.Text = L.T("Worker 帧缓存预算 (MB)", "Worker Frame Cache Budget (MB)");
 
         SecFeText.Text = L.T("FlowEncode 联动 (fe-bridge)", "FlowEncode Integration (fe-bridge)");
+        SecFileAssocText.Text = L.T("系统文件关联（当前用户，免管理员权限）", "File Association (Current User, No Admin)");
         ShowSendToFeCheck.Content = L.T("在编辑器工具栏显示“发送到 FE (F9)”按钮", "Show 'Encode (F9)' button in editor toolbar");
         LblFePipe.Text = L.T("联动管道名称", "Bridge Pipe Name");
 
@@ -82,6 +85,27 @@ public sealed partial class SettingsWindow : Window
     }
 
     private void OnResetDefaultsClicked(object? sender, RoutedEventArgs e) => LoadValues(new AppSettings());
+
+    private void RefreshVpyAssociationStatus(string? overrideMessage = null)
+    {
+        if (!FileAssociationHelper.IsSupported) return;
+        var associated = FileAssociationHelper.IsVpyAssociated();
+        VpyAssocStatusText.Text = overrideMessage ?? (associated
+            ? L.T("已关联 .vpy — 在资源管理器双击 .vpy 文件可直接打开编辑与预览。", "Associated — double-clicking .vpy files in Explorer opens VSScope.")
+            : L.T("未关联 — 启用后双击 .vpy 文件将直接用 VSScope 打开并显示专属图标。", "Not associated — enable to open .vpy files directly on double-click."));
+        ToggleVpyAssocBtn.Content = associated
+            ? L.T("取消 .vpy 关联", "Unregister .vpy")
+            : L.T("关联 .vpy 文件", "Associate .vpy");
+    }
+
+    private void OnToggleVpyAssocClicked(object? sender, RoutedEventArgs e)
+    {
+        var associated = FileAssociationHelper.IsVpyAssociated();
+        var (_, message) = associated
+            ? FileAssociationHelper.UnregisterVpyAssociation()
+            : FileAssociationHelper.RegisterVpyAssociation();
+        RefreshVpyAssociationStatus(message);
+    }
 
     private void OnCancelClicked(object? sender, RoutedEventArgs e) => Close();
 

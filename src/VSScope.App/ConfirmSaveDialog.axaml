@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="VSScope.App.ConfirmSaveDialog"
+        Icon="avares://VSScope/Assets/AppIcon.png"
         Width="420"
         Height="176"
         CanResize="False"

@@ -2,8 +2,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="VSScope.App.SettingsWindow"
         Title="Settings — VSScope"
+        Icon="avares://VSScope/Assets/AppIcon.png"
         Width="530"
-        Height="610"
+        Height="660"
         MinWidth="470"
         MinHeight="520"
         CanResize="False"
@@ -87,6 +88,26 @@
             <Grid ColumnDefinitions="*,180">
               <TextBlock x:Name="LblCacheBudget" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <NumericUpDown x:Name="CacheBudgetBox" Grid.Column="1" Minimum="128" Maximum="8192" Increment="128" FormatString="0" />
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <!-- Windows File Association (.vpy) -->
+        <Border x:Name="FileAssocSectionBorder"
+                Background="{DynamicResource CardBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="{StaticResource AppCardBorderThickness}"
+                CornerRadius="{StaticResource AppCardCornerRadius}"
+                Padding="14,12">
+          <StackPanel Spacing="8">
+            <TextBlock x:Name="SecFileAssocText" FontWeight="SemiBold" FontSize="13.5" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <TextBlock x:Name="VpyAssocStatusText"
+                         VerticalAlignment="Center"
+                         FontSize="12"
+                         Foreground="{DynamicResource SubtleTextBrush}"
+                         TextWrapping="Wrap" />
+              <Button x:Name="ToggleVpyAssocBtn" Grid.Column="1" Classes="subtle" Click="OnToggleVpyAssocClicked" />
             </Grid>
           </StackPanel>
         </Border>

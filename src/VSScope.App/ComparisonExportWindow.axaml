@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="VSScope.App.ComparisonExportWindow"
+        Icon="avares://VSScope/Assets/AppIcon.png"
         Width="580"
         Height="530"
         CanResize="False"

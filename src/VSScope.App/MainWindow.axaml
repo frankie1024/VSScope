@@ -4,6 +4,7 @@
         xmlns:ui="using:FluentAvalonia.UI.Controls"
         x:Class="VSScope.App.MainWindow"
         Title="VSScope"
+        Icon="avares://VSScope/Assets/AppIcon.png"
         Width="1060"
         Height="740"
         MinWidth="760"
