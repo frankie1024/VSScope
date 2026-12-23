@@ -4,115 +4,394 @@
         xmlns:controls="clr-namespace:VSScope.App.Controls"
         x:Class="VSScope.App.MainWindow"
         Title="VSScope"
-        Width="1400"
-        Height="860"
+        Width="1480"
+        Height="900"
+        MinWidth="1000"
+        MinHeight="640"
+        DragDrop.AllowDrop="True"
         Background="{DynamicResource WindowBackgroundBrush}">
   <Grid RowDefinitions="Auto,*,Auto" Margin="8" RowSpacing="8">
+    <!-- Top Independent Workbench Bar (FE-aligned Fluent 2 card) -->
     <Border Grid.Row="0"
             Background="{DynamicResource CardBrush}"
             BorderBrush="{DynamicResource CardBorderBrush}"
             BorderThickness="{StaticResource AppCardBorderThickness}"
             CornerRadius="{StaticResource AppCardCornerRadius}"
-            Padding="12,8">
-      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-          <TextBlock Text="VSScope" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" />
-          <TextBlock x:Name="RuntimeBadge"
-                     Text="Initializing vsscope-worker..."
-                     FontSize="12"
-                     Foreground="{DynamicResource SubtleTextBrush}"
-                     VerticalAlignment="Center" />
+            Padding="10,6">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <TextBlock Text="VSScope" FontWeight="SemiBold" FontSize="15" Margin="2,0,6,0" VerticalAlignment="Center" />
+          <Button Content="New" Click="OnNewTabClicked" ToolTip.Tip="New script tab (Ctrl+N)" />
+          <Button Content="Open" Click="OnOpenClicked" ToolTip.Tip="Open .vpy/.py or video (Ctrl+O)" />
+          <Button Content="Save" Click="OnSaveClicked" ToolTip.Tip="Save script (Ctrl+S)" />
+          <Button Content="Save As" Click="OnSaveAsClicked" ToolTip.Tip="Save script as (Ctrl+Shift+S)" />
+          <Border Width="1" Margin="4,4" Background="{DynamicResource CardBorderBrush}" />
+          <ToggleButton x:Name="SplitEditorToggle" Content="Split" Click="OnSplitEditorToggled" ToolTip.Tip="Toggle split editor (Ctrl+\)" />
+          <ToggleButton x:Name="PreviewOnlyToggle" Content="Preview Only" Click="OnPreviewOnlyToggled" ToolTip.Tip="Hide editor pane (F6)" />
+          <ComboBox x:Name="ThemeComboBox" Width="92" SelectedIndex="0" SelectionChanged="OnThemeChanged" ToolTip.Tip="Theme">
+            <ComboBoxItem Content="System" Tag="system" />
+            <ComboBoxItem Content="Dark" Tag="dark" />
+            <ComboBoxItem Content="Light" Tag="light" />
+          </ComboBox>
         </StackPanel>
 
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <ComboBox x:Name="ToneMapComboBox"
-                    Width="132"
-                    SelectedIndex="0"
-                    SelectionChanged="OnViewOptionChanged">
-            <ComboBoxItem Content="Passthrough" Tag="passthrough" />
-            <ComboBoxItem Content="BT.2390 HDR" Tag="bt2390" />
-            <ComboBoxItem Content="Mobius HDR" Tag="mobius" />
-            <ComboBoxItem Content="Nit Heatmap" Tag="nit_heatmap" />
-          </ComboBox>
-          <ComboBox x:Name="FilterComboBox"
-                    Width="136"
-                    SelectedIndex="0"
-                    SelectionChanged="OnViewOptionChanged">
-            <ComboBoxItem Content="Filter: Off" Tag="none" />
-            <ComboBoxItem Content="Legal Range" Tag="legal_range_alert" />
-            <ComboBoxItem Content="ShadowBoost" Tag="shadow_boost" />
-            <ComboBoxItem Content="Solar" Tag="solar" />
-            <ComboBoxItem Content="EdgeHighlight" Tag="edge_highlight" />
-          </ComboBox>
-          <Button x:Name="RunEvalButton"
-                  Classes="accent"
-                  Content="Preview / Reload (F5)"
-                  Click="OnEvalClicked" />
-          <Button x:Name="RestartWorkerButton"
-                  Content="Reset Worker"
-                  Click="OnRestartWorkerClicked" />
+        <TextBlock Grid.Column="1"
+                   x:Name="RuntimeBadge"
+                   Text="Initializing vsscope-worker..."
+                   FontSize="12"
+                   Foreground="{DynamicResource SubtleTextBrush}"
+                   VerticalAlignment="Center"
+                   HorizontalAlignment="Center"
+                   TextTrimming="CharacterEllipsis" />
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button Content="Reset Worker" Click="OnRestartWorkerClicked" ToolTip.Tip="Restart isolated vsscope-worker (editor text preserved)" />
+          <Button Content="Node (Shift+F5)" Click="OnPreviewNodeAtCursorClicked" ToolTip.Tip="Preview filter variable at cursor line (Shift+F5)" />
+          <Button Classes="accent" Content="Preview / Reload (F5)" Click="OnEvalClicked" ToolTip.Tip="Evaluate and hot-reload preview (F5)" />
         </StackPanel>
       </Grid>
     </Border>
 
-    <Grid Grid.Row="1" ColumnDefinitions="5*,6,7*">
-      <Border Grid.Column="0"
+    <!-- Main Workbench Split: Editor Workspace + Zero-Copy Preview Workbench -->
+    <Grid Grid.Row="1" x:Name="WorkbenchGrid" ColumnDefinitions="5*,6,7*">
+      <!-- Left: Multi-Tab / Split Editor Card -->
+      <Border x:Name="EditorPaneBorder"
+              Grid.Column="0"
               Background="{DynamicResource CardBrush}"
               BorderBrush="{DynamicResource CardBorderBrush}"
               BorderThickness="{StaticResource AppCardBorderThickness}"
               CornerRadius="{StaticResource AppCardCornerRadius}"
               ClipToBounds="True">
-        <ae:TextEditor x:Name="ScriptEditor"
-                       ShowLineNumbers="True"
-                       FontFamily="{StaticResource AppMonoFont}"
-                       FontSize="13"
-                       Background="Transparent"
-                       Padding="8" />
-      </Border>
-
-      <GridSplitter Grid.Column="1" Background="Transparent" ResizeDirection="Columns" />
-
-      <Border Grid.Column="2"
-              Background="{DynamicResource CardBrush}"
-              BorderBrush="{DynamicResource CardBorderBrush}"
-              BorderThickness="{StaticResource AppCardBorderThickness}"
-              CornerRadius="{StaticResource AppCardCornerRadius}"
-              ClipToBounds="True">
-        <Grid RowDefinitions="*,Auto">
-          <Grid Grid.Row="0" Background="#FF0D0F12">
-            <controls:GpuPreviewHost x:Name="PreviewHost" />
-            <TextBlock x:Name="ViewportPlaceholder"
-                       Text="Press F5 to evaluate and render on GPU"
-                       Foreground="{DynamicResource SubtleTextBrush}"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center"
-                       IsHitTestVisible="False" />
-          </Grid>
-          <Border Grid.Row="1"
+        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+          <!-- Tab Strip -->
+          <Border Grid.Row="0"
                   Background="{DynamicResource CardAltBrush}"
                   BorderBrush="{DynamicResource CardBorderBrush}"
-                  BorderThickness="0,1,0,0"
-                  Padding="10,6">
-            <TextBlock x:Name="ViewportStats"
-                       FontFamily="{StaticResource AppMonoFont}"
-                       FontSize="12"
-                       Foreground="{DynamicResource SubtleTextBrush}"
-                       Text="No frame rendered yet." />
+                  BorderThickness="0,0,0,1"
+                  Padding="6,4">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="TabStripPanel" Orientation="Horizontal" Spacing="4" />
+              </ScrollViewer>
+              <Button Grid.Column="1" Content="+" Padding="8,2" Click="OnNewTabClicked" ToolTip.Tip="New Tab (Ctrl+N)" />
+            </Grid>
           </Border>
+
+          <!-- Document Header Strip -->
+          <Border Grid.Row="1"
+                  Padding="10,4"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBlock x:Name="DocumentPathText"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="11.5"
+                         Foreground="{DynamicResource SubtleTextBrush}"
+                         TextTrimming="CharacterEllipsis"
+                         VerticalAlignment="Center" />
+              <TextBlock x:Name="CursorPosText"
+                         Grid.Column="1"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="11.5"
+                         Foreground="{DynamicResource SubtleTextBrush}"
+                         VerticalAlignment="Center"
+                         Text="Ln 1, Col 1" />
+            </Grid>
+          </Border>
+
+          <!-- Filter Chain Node Strip -->
+          <Border x:Name="PipelineStripBorder"
+                  Grid.Row="2"
+                  Padding="10,4"
+                  Background="{DynamicResource CardAltBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="0,0,0,1"
+                  IsVisible="False">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+              <TextBlock Text="Nodes" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+              <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="PipelineNodesPanel" Orientation="Horizontal" Spacing="4" />
+              </ScrollViewer>
+            </Grid>
+          </Border>
+
+          <!-- Single / Split Native AvaloniaEdit Surface -->
+          <Grid Grid.Row="3" x:Name="EditorSplitGrid" ColumnDefinitions="*,0,0">
+            <ae:TextEditor Grid.Column="0"
+                           x:Name="ScriptEditor"
+                           ShowLineNumbers="True"
+                           FontFamily="{StaticResource AppMonoFont}"
+                           FontSize="13"
+                           Background="Transparent"
+                           Padding="6" />
+            <GridSplitter x:Name="EditorInnerSplitter" Grid.Column="1" Background="{DynamicResource CardBorderBrush}" IsVisible="False" />
+            <ae:TextEditor Grid.Column="2"
+                           x:Name="SecondaryEditor"
+                           ShowLineNumbers="True"
+                           FontFamily="{StaticResource AppMonoFont}"
+                           FontSize="13"
+                           Background="Transparent"
+                           Padding="6"
+                           IsVisible="False" />
+          </Grid>
+
+          <!-- Collapsible Log / Diagnostics Drawer -->
+          <Expander x:Name="LogExpander"
+                    Grid.Row="4"
+                    HorizontalAlignment="Stretch"
+                    Header="Log &amp; Diagnostics"
+                    IsExpanded="False"
+                    Padding="0">
+            <Grid RowDefinitions="Auto,120">
+              <Border Grid.Row="0"
+                      Background="{DynamicResource CardAltBrush}"
+                      BorderBrush="{DynamicResource CardBorderBrush}"
+                      BorderThickness="0,1,0,1"
+                      Padding="8,4">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="Double-click a line with 'line N' to jump in editor"
+                             FontSize="11.5"
+                             Foreground="{DynamicResource SubtleTextBrush}"
+                             VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                    <Button Content="Copy" Padding="8,2" Click="OnCopyLogClicked" />
+                    <Button Content="Clear" Padding="8,2" Click="OnClearLogClicked" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <TextBox x:Name="LogTextBox"
+                       Grid.Row="1"
+                       IsReadOnly="True"
+                       AcceptsReturn="True"
+                       TextWrapping="Wrap"
+                       BorderThickness="0"
+                       Background="Transparent"
+                       FontFamily="{StaticResource AppMonoFont}"
+                       FontSize="11.5"
+                       Padding="8,4"
+                       DoubleTapped="OnLogDoubleTapped" />
+            </Grid>
+          </Expander>
         </Grid>
       </Border>
+
+      <GridSplitter x:Name="WorkbenchSplitter" Grid.Column="1" Background="Transparent" ResizeDirection="Columns" />
+
+      <!-- Right: Zero-Copy Preview + Inspector + 3-Row Control Card -->
+      <Grid Grid.Column="2" RowDefinitions="*,Auto" RowSpacing="8">
+        <!-- Viewport + Optional Frame Props Inspector -->
+        <Grid Grid.Row="0" x:Name="PreviewContentGrid" ColumnDefinitions="*,0">
+          <Border Grid.Column="0"
+                  Background="{DynamicResource CardBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="{StaticResource AppCardBorderThickness}"
+                  CornerRadius="{StaticResource AppCardCornerRadius}"
+                  ClipToBounds="True">
+            <Grid Background="#FF0D0F12">
+              <controls:GpuPreviewHost x:Name="PreviewHost" />
+
+              <TextBlock x:Name="ViewportPlaceholder"
+                         Text="Press F5 to evaluate script or drop a video / .vpy file"
+                         Foreground="{DynamicResource SubtleTextBrush}"
+                         HorizontalAlignment="Center"
+                         VerticalAlignment="Center"
+                         IsHitTestVisible="False" />
+
+              <!-- Active Non-WYSIWYG / HDR / DV Diagnostic Badge Strip -->
+              <Border x:Name="DiagnosticBadgeBorder"
+                      HorizontalAlignment="Left"
+                      VerticalAlignment="Top"
+                      Margin="10"
+                      Padding="10,5"
+                      Background="#D8161A20"
+                      BorderBrush="{DynamicResource AppWarningBrush}"
+                      BorderThickness="1"
+                      CornerRadius="6"
+                      IsVisible="False">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock x:Name="DiagnosticBadgeText"
+                             FontFamily="{StaticResource AppMonoFont}"
+                             FontSize="11.5"
+                             Foreground="#FFFFD54F"
+                             VerticalAlignment="Center" />
+                  <Button Content="Reset WYSIWYG" Padding="6,2" FontSize="11" Click="OnResetWysiwygClicked" />
+                </StackPanel>
+              </Border>
+
+              <!-- Live Native Bit-Exact Pipette HUD -->
+              <Border x:Name="PipetteHudBorder"
+                      HorizontalAlignment="Left"
+                      VerticalAlignment="Bottom"
+                      Margin="10"
+                      Padding="10,5"
+                      Background="#D810141A"
+                      BorderBrush="{DynamicResource CompareSlotABrush}"
+                      BorderThickness="1"
+                      CornerRadius="6"
+                      IsHitTestVisible="False"
+                      IsVisible="False">
+                <TextBlock x:Name="PipetteHudText"
+                           FontFamily="{StaticResource AppMonoFont}"
+                           FontSize="11.5"
+                           Foreground="White" />
+              </Border>
+            </Grid>
+          </Border>
+
+          <!-- Collapsible Right Frame Props Inspector -->
+          <Border x:Name="InspectorBorder"
+                  Grid.Column="1"
+                  Margin="8,0,0,0"
+                  Background="{DynamicResource CardBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="{StaticResource AppCardBorderThickness}"
+                  CornerRadius="{StaticResource AppCardCornerRadius}"
+                  IsVisible="False">
+            <Grid RowDefinitions="Auto,Auto,*">
+              <Border Grid.Row="0"
+                      Background="{DynamicResource CardAltBrush}"
+                      BorderBrush="{DynamicResource CardBorderBrush}"
+                      BorderThickness="0,0,0,1"
+                      Padding="10,6">
+                <TextBlock Text="Frame Properties" FontWeight="SemiBold" FontSize="12.5" />
+              </Border>
+              <Border Grid.Row="1"
+                      Padding="10,6"
+                      BorderBrush="{DynamicResource CardBorderBrush}"
+                      BorderThickness="0,0,0,1">
+                <TextBlock x:Name="InspectorColorSummary"
+                           FontFamily="{StaticResource AppMonoFont}"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource SubtleTextBrush}"
+                           TextWrapping="Wrap" />
+              </Border>
+              <ListBox x:Name="FramePropsList"
+                       Grid.Row="2"
+                       Background="Transparent"
+                       BorderThickness="0"
+                       FontFamily="{StaticResource AppMonoFont}"
+                       FontSize="11.5" />
+            </Grid>
+          </Border>
+        </Grid>
+
+        <!-- Compact 3-Row Preview Control Card (FE UX Rhythm) -->
+        <Border Grid.Row="1"
+                Background="{DynamicResource CardAltBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="{StaticResource AppCardBorderThickness}"
+                CornerRadius="{StaticResource AppCardCornerRadius}"
+                Padding="10,8">
+          <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
+            <!-- Row 1: Output, Frame, Zoom, SAR, View / HDR / Diagnostic Controls -->
+            <WrapPanel Orientation="Horizontal">
+              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,10,4">
+                <TextBlock Text="Out" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+                <ComboBox x:Name="OutputSelectorComboBox" Width="158" SelectionChanged="OnOutputSelectionChanged" ToolTip.Tip="Output slot (0-9 keys)" />
+              </StackPanel>
+
+              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,10,4">
+                <TextBlock Text="Frame" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+                <NumericUpDown x:Name="FrameNumberBox" Width="110" Minimum="0" Increment="1" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnFrameNumberChanged" />
+              </StackPanel>
+
+              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,10,4">
+                <TextBlock Text="Zoom" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+                <ComboBox x:Name="ZoomModeComboBox" Width="106" SelectedIndex="0" SelectionChanged="OnZoomModeChanged">
+                  <ComboBoxItem Content="Fit" Tag="fit" />
+                  <ComboBoxItem Content="100% (1:1)" Tag="1.0" />
+                  <ComboBoxItem Content="200%" Tag="2.0" />
+                  <ComboBoxItem Content="400%" Tag="4.0" />
+                  <ComboBoxItem Content="50%" Tag="0.5" />
+                </ComboBox>
+              </StackPanel>
+
+              <ToggleButton x:Name="SarToggleButton" Content="SAR" Margin="0,0,6,4" Click="OnSarToggled" ToolTip.Tip="Toggle 1:1 storage pixels vs SAR display aspect ratio" />
+              <ToggleButton x:Name="PipetteToggleButton" Content="Pipette" Margin="0,0,6,4" Click="OnPipetteToggled" ToolTip.Tip="Native bit-exact pixel pipette" />
+              <ToggleButton x:Name="FieldsToggleButton" Content="Fields" Margin="0,0,6,4" Click="OnViewOptionClicked" ToolTip.Tip="GPU separate fields view" />
+              <ToggleButton x:Name="PropsToggleButton" Content="Props" Margin="0,0,10,4" Click="OnPropsToggled" ToolTip.Tip="Toggle Frame Properties inspector" />
+
+              <ComboBox x:Name="ToneMapComboBox" Width="122" Margin="0,0,6,4" SelectedIndex="0" SelectionChanged="OnViewOptionChanged" ToolTip.Tip="HDR Tone Mapping (OFF by default)">
+                <ComboBoxItem Content="HDR: Raw" Tag="passthrough" />
+                <ComboBoxItem Content="BT.2390" Tag="bt2390" />
+                <ComboBoxItem Content="Mobius" Tag="mobius" />
+                <ComboBoxItem Content="Reinhard" Tag="reinhard" />
+                <ComboBoxItem Content="Clip" Tag="clip" />
+                <ComboBoxItem Content="Nit Map" Tag="nit_heatmap" />
+              </ComboBox>
+
+              <StackPanel x:Name="NitsPanel" Orientation="Horizontal" Spacing="4" Margin="0,0,8,4" IsVisible="False" VerticalAlignment="Center">
+                <Slider x:Name="TargetNitsSlider" Width="88" Minimum="50" Maximum="1000" Value="203" ValueChanged="OnTargetNitsChanged" />
+                <TextBlock x:Name="TargetNitsText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Text="203 nit" VerticalAlignment="Center" />
+              </StackPanel>
+
+              <ComboBox x:Name="PlaneComboBox" Width="96" Margin="0,0,6,4" SelectedIndex="0" SelectionChanged="OnViewOptionChanged" ToolTip.Tip="Plane view">
+                <ComboBoxItem Content="Color" Tag="color" />
+                <ComboBoxItem Content="Plane 0" Tag="plane0" />
+                <ComboBoxItem Content="Plane 1" Tag="plane1" />
+                <ComboBoxItem Content="Plane 2" Tag="plane2" />
+                <ComboBoxItem Content="Alpha" Tag="alpha" />
+              </ComboBox>
+
+              <ComboBox x:Name="FilterComboBox" Width="124" Margin="0,0,6,4" SelectedIndex="0" SelectionChanged="OnViewOptionChanged" ToolTip.Tip="Diagnostic filter (OFF by default)">
+                <ComboBoxItem Content="Filter: Off" Tag="none" />
+                <ComboBoxItem Content="Legal Range" Tag="legal_range_alert" />
+                <ComboBoxItem Content="ShadowBoost" Tag="shadow_boost" />
+                <ComboBoxItem Content="Solar" Tag="solar" />
+                <ComboBoxItem Content="EdgeHighlight" Tag="edge_highlight" />
+              </ComboBox>
+
+              <ComboBox x:Name="ChromaKernelComboBox" Width="98" Margin="0,0,0,4" SelectedIndex="2" SelectionChanged="OnViewOptionChanged" ToolTip.Tip="Chroma upsampling kernel">
+                <ComboBoxItem Content="Point" Tag="point" />
+                <ComboBoxItem Content="Bilinear" Tag="bilinear" />
+                <ComboBoxItem Content="Bicubic" Tag="bicubic" />
+                <ComboBoxItem Content="Spline36" Tag="spline36" />
+              </ComboBox>
+            </WrapPanel>
+
+            <!-- Row 2: Monospace Metrics Strip -->
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12">
+              <TextBlock x:Name="ColorMetricsText"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="11.5"
+                         Foreground="{DynamicResource SubtleTextBrush}"
+                         TextTrimming="CharacterEllipsis"
+                         Text="WYSIWYG ready" />
+              <TextBlock x:Name="FrameProgressText" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="0 / 0" />
+              <TextBlock x:Name="TimecodeText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="00:00:00.000" />
+              <TextBlock x:Name="ResolutionText" Grid.Column="3" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" />
+              <TextBlock x:Name="FormatText" Grid.Column="4" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" />
+              <TextBlock x:Name="FpsText" Grid.Column="5" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" />
+              <TextBlock x:Name="LatencyText" Grid.Column="6" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="—" />
+            </Grid>
+
+            <!-- Row 3: Transport & Timeline Scrub Bar -->
+            <Grid Grid.Row="2" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,84,*" ColumnSpacing="6">
+              <Button Grid.Column="0" Content="|&lt;" Padding="8,4" Click="OnFirstFrameClicked" ToolTip.Tip="First frame (Home)" />
+              <Button Grid.Column="1" Content="&lt;" Padding="10,4" Click="OnStepBackClicked" ToolTip.Tip="Step back (Left)" />
+              <Button Grid.Column="2" x:Name="PlayPauseButton" Content="Play" Width="58" Padding="8,4" Click="OnPlayPauseClicked" ToolTip.Tip="Play / Pause (Space)" />
+              <Button Grid.Column="3" Content="&gt;" Padding="10,4" Click="OnStepForwardClicked" ToolTip.Tip="Step forward (Right)" />
+              <Button Grid.Column="4" Content="&gt;|" Padding="8,4" Click="OnLastFrameClicked" ToolTip.Tip="Last frame (End)" />
+              <TextBlock Grid.Column="5" Text="Step" VerticalAlignment="Center" FontSize="12" Margin="4,0,0,0" Foreground="{DynamicResource SubtleTextBrush}" />
+              <NumericUpDown Grid.Column="6" x:Name="StepSizeBox" Minimum="1" Maximum="1000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" />
+              <Slider Grid.Column="7" x:Name="FrameSlider" Minimum="0" Maximum="0" Value="0" ValueChanged="OnFrameSliderChanged" VerticalAlignment="Center" />
+            </Grid>
+          </Grid>
+        </Border>
+      </Grid>
     </Grid>
 
+    <!-- Bottom Status Bar -->
     <Border Grid.Row="2"
             Background="{DynamicResource CardAltBrush}"
             BorderBrush="{DynamicResource CardBorderBrush}"
             BorderThickness="{StaticResource AppCardBorderThickness}"
             CornerRadius="{StaticResource AppCardCornerRadius}"
-            Padding="12,5">
-      <TextBlock x:Name="StatusText"
-                 FontSize="12"
-                 Foreground="{DynamicResource SubtleTextBrush}"
-                 Text="Ready" />
+            Padding="10,4">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock x:Name="StatusText" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" Text="Ready" TextTrimming="CharacterEllipsis" />
+        <TextBlock x:Name="ZoomStatusText" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="Zoom: Fit" />
+      </Grid>
     </Border>
   </Grid>
 </Window>

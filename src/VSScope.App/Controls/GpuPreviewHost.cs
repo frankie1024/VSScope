@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
@@ -23,9 +24,43 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     private int _frameHeight;
     private bool _usingGpuSurface;
 
+    private bool _fitToViewport = true;
+    private double _zoomFactor = 1.0;
+    private double _sarRatio = 1.0;
+    private bool _useSar;
+    private Vector _panOffset;
+    private bool _isPanning;
+    private Point _lastPointerPos;
+
     public byte[]? CompositorLuid => _interop?.DeviceLuid;
     public bool SupportsZeroCopy { get; private set; }
     public string ActiveTransportLabel => _usingGpuSurface ? "Zero-Copy GPU" : "SHM Fallback";
+    public bool FitToViewport => _fitToViewport;
+    public double ZoomFactor => _zoomFactor;
+
+    public event Action<bool, double>? ZoomChanged;
+    public event Action<uint?, uint?>? PixelHovered;
+
+    public GpuPreviewHost()
+    {
+        ClipToBounds = true;
+        PointerWheelChanged += OnPointerWheelChanged;
+        PointerPressed += OnPointerPressed;
+        PointerMoved += OnPointerMoved;
+        PointerReleased += OnPointerReleased;
+        PointerExited += (_, _) => PixelHovered?.Invoke(null, null);
+        DoubleTapped += (_, _) =>
+        {
+            if (_fitToViewport)
+            {
+                SetZoom(fit: false, factor: 1.0);
+            }
+            else
+            {
+                SetZoom(fit: true, factor: 1.0);
+            }
+        };
+    }
 
     public async Task InitializeGpuInteropAsync()
     {
@@ -45,8 +80,27 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
             _surfaceVisual.Surface = _surface;
             ElementComposition.SetElementChildVisual(this, _surfaceVisual);
             SupportsZeroCopy = true;
-            UpdateSurfaceVisualLayout(Bounds.Size);
+            UpdateLayoutAndRedraw();
         }
+    }
+
+    public void SetZoom(bool fit, double factor)
+    {
+        _fitToViewport = fit;
+        _zoomFactor = Math.Clamp(factor, 0.125, 32.0);
+        if (fit)
+        {
+            _panOffset = default;
+        }
+        UpdateLayoutAndRedraw();
+        ZoomChanged?.Invoke(_fitToViewport, _zoomFactor);
+    }
+
+    public void SetSar(bool enabled, double ratio)
+    {
+        _useSar = enabled;
+        _sarRatio = ratio > 0.1 ? ratio : 1.0;
+        UpdateLayoutAndRedraw();
     }
 
     public async Task PresentExternalSurfaceAsync(SharedSurfaceInfo info)
@@ -87,7 +141,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         }
 
         _usingGpuSurface = true;
-        UpdateSurfaceVisualLayout(Bounds.Size);
+        UpdateLayoutAndRedraw();
     }
 
     public void PresentShmFrame(SharedFrameBuffer shm, int width, int height)
@@ -122,6 +176,8 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     {
         ReleaseImportedImage();
         _usingGpuSurface = false;
+        _frameWidth = 0;
+        _frameHeight = 0;
         if (_surfaceVisual is not null)
         {
             _surfaceVisual.Size = default;
@@ -139,15 +195,153 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     public override void Render(DrawingContext context)
     {
         base.Render(context);
+        // Transparent hit-test fill so pointer/wheel events work across the entire viewport.
+        context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
+
         if (_usingGpuSurface || _fallbackBitmap is null || _frameWidth <= 0 || _frameHeight <= 0)
         {
             return;
         }
 
-        var dst = ComputeFitRect(Bounds.Size, _frameWidth, _frameHeight);
+        var dst = ComputeDisplayRect(Bounds.Size);
         using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.None }))
         {
             context.DrawImage(_fallbackBitmap, new Rect(0, 0, _frameWidth, _frameHeight), dst);
+        }
+    }
+
+    private void OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (_frameWidth <= 0 || _frameHeight <= 0) return;
+
+        var pos = e.GetPosition(this);
+        var before = ComputeDisplayRect(Bounds.Size);
+        var scale = GetRenderScaling();
+        var currentZoom = _fitToViewport
+            ? (before.Width * scale) / (_frameWidth * EffectiveSar())
+            : _zoomFactor;
+
+        var factor = e.Delta.Y > 0 ? 1.25 : 0.8;
+        var nextZoom = Math.Clamp(currentZoom * factor, 0.125, 32.0);
+        if (Math.Abs(nextZoom - 1.0) < 0.08) nextZoom = 1.0;
+
+        var relX = before.Width > 0 ? (pos.X - before.X) / before.Width : 0.5;
+        var relY = before.Height > 0 ? (pos.Y - before.Y) / before.Height : 0.5;
+
+        _fitToViewport = false;
+        _zoomFactor = nextZoom;
+
+        var newW = (_frameWidth * EffectiveSar() * _zoomFactor) / scale;
+        var newH = (_frameHeight * _zoomFactor) / scale;
+        var baseX = (Bounds.Width - newW) * 0.5;
+        var baseY = (Bounds.Height - newH) * 0.5;
+        _panOffset = new Vector(pos.X - relX * newW - baseX, pos.Y - relY * newH - baseY);
+
+        UpdateLayoutAndRedraw();
+        ZoomChanged?.Invoke(_fitToViewport, _zoomFactor);
+        e.Handled = true;
+    }
+
+    private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        var props = e.GetCurrentPoint(this).Properties;
+        if (props.IsLeftButtonPressed || props.IsMiddleButtonPressed)
+        {
+            _isPanning = true;
+            _lastPointerPos = e.GetPosition(this);
+            e.Pointer.Capture(this);
+            Cursor = new Cursor(StandardCursorType.Hand);
+            e.Handled = true;
+        }
+    }
+
+    private void OnPointerMoved(object? sender, PointerEventArgs e)
+    {
+        var pos = e.GetPosition(this);
+        if (_isPanning)
+        {
+            if (_fitToViewport && _frameWidth > 0)
+            {
+                var scale = GetRenderScaling();
+                var before = ComputeDisplayRect(Bounds.Size);
+                _zoomFactor = Math.Clamp((before.Width * scale) / (_frameWidth * EffectiveSar()), 0.125, 32.0);
+                _fitToViewport = false;
+                ZoomChanged?.Invoke(_fitToViewport, _zoomFactor);
+            }
+            _panOffset += new Vector(pos.X - _lastPointerPos.X, pos.Y - _lastPointerPos.Y);
+            _lastPointerPos = pos;
+            UpdateLayoutAndRedraw();
+        }
+
+        if (_frameWidth > 0 && _frameHeight > 0)
+        {
+            var rect = ComputeDisplayRect(Bounds.Size);
+            if (rect.Width > 0 && rect.Height > 0 && rect.Contains(pos))
+            {
+                var px = (uint)Math.Clamp((int)Math.Floor((pos.X - rect.X) / rect.Width * _frameWidth), 0, _frameWidth - 1);
+                var py = (uint)Math.Clamp((int)Math.Floor((pos.Y - rect.Y) / rect.Height * _frameHeight), 0, _frameHeight - 1);
+                PixelHovered?.Invoke(px, py);
+                return;
+            }
+        }
+        PixelHovered?.Invoke(null, null);
+    }
+
+    private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_isPanning)
+        {
+            _isPanning = false;
+            e.Pointer.Capture(null);
+            Cursor = Cursor.Default;
+            e.Handled = true;
+        }
+    }
+
+    private double EffectiveSar() => _useSar ? _sarRatio : 1.0;
+
+    private double GetRenderScaling() => TopLevel.GetTopLevel(this)?.RenderScaling is > 0 and var s ? s : 1.0;
+
+    private Rect ComputeDisplayRect(Size bounds)
+    {
+        if (_frameWidth <= 0 || _frameHeight <= 0 || bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return default;
+        }
+
+        var scale = GetRenderScaling();
+        var dispW = _frameWidth * EffectiveSar();
+        double w;
+        double h;
+
+        if (_fitToViewport)
+        {
+            var fitScale = Math.Min(bounds.Width / dispW, bounds.Height / _frameHeight);
+            w = dispW * fitScale;
+            h = _frameHeight * fitScale;
+        }
+        else
+        {
+            // Exact 1:1 physical device pixel mapping: 100% zoom bypasses fractional OS DPI blur.
+            w = (dispW * _zoomFactor) / scale;
+            h = (_frameHeight * _zoomFactor) / scale;
+        }
+
+        var x = (bounds.Width - w) * 0.5 + (_fitToViewport ? 0 : _panOffset.X);
+        var y = (bounds.Height - h) * 0.5 + (_fitToViewport ? 0 : _panOffset.Y);
+
+        // Snap to physical pixel grid.
+        x = Math.Round(x * scale) / scale;
+        y = Math.Round(y * scale) / scale;
+        return new Rect(x, y, w, h);
+    }
+
+    private void UpdateLayoutAndRedraw()
+    {
+        UpdateSurfaceVisualLayout(Bounds.Size);
+        if (!_usingGpuSurface)
+        {
+            InvalidateVisual();
         }
     }
 
@@ -160,17 +354,9 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
             return;
         }
 
-        var rect = ComputeFitRect(bounds, _frameWidth, _frameHeight);
+        var rect = ComputeDisplayRect(bounds);
         _surfaceVisual.Offset = new Vector3D(rect.X, rect.Y, 0);
         _surfaceVisual.Size = new Vector(rect.Width, rect.Height);
-    }
-
-    private static Rect ComputeFitRect(Size bounds, int frameW, int frameH)
-    {
-        var scale = Math.Min(bounds.Width / frameW, bounds.Height / frameH);
-        var w = frameW * scale;
-        var h = frameH * scale;
-        return new Rect((bounds.Width - w) * 0.5, (bounds.Height - h) * 0.5, w, h);
     }
 
     private async Task ReleaseImportedImageAsync()

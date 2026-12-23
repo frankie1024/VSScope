@@ -1,0 +1,168 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace VSScope.Core;
+
+public sealed record PipelineNode(string Name, int LineNumber);
+
+public static partial class ScriptPipeline
+{
+    private static readonly HashSet<string> IgnoredAssignees = new(StringComparer.Ordinal)
+    {
+        "core", "vs", "vapoursynth", "os", "sys", "path", "Path"
+    };
+
+    [GeneratedRegex(@"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")]
+    private static partial Regex TopLevelAssignRegex();
+
+    [GeneratedRegex(@"\bline\s+(\d+)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex PythonErrorLineRegex();
+
+    public static IReadOnlyList<PipelineNode> ExtractNodes(string script)
+    {
+        if (string.IsNullOrWhiteSpace(script)) return [];
+
+        var nodes = new List<PipelineNode>();
+        var lines = script.Replace("\r\n", "\n").Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var raw = lines[i];
+            if (raw.Length == 0 || char.IsWhiteSpace(raw[0]) || raw[0] == '#')
+            {
+                continue;
+            }
+
+            var match = TopLevelAssignRegex().Match(raw);
+            if (!match.Success) continue;
+
+            var name = match.Groups[1].Value;
+            var rhs = match.Groups[2].Value.Trim();
+            if (IgnoredAssignees.Contains(name) || rhs.StartsWith("vs.core", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            if (!LooksLikeClipExpression(rhs))
+            {
+                continue;
+            }
+
+            nodes.Add(new PipelineNode(name, i + 1));
+        }
+        return nodes;
+    }
+
+    public static PipelineNode? FindNodeAtOrBeforeLine(string script, int lineNumber)
+    {
+        var nodes = ExtractNodes(script);
+        PipelineNode? best = null;
+        foreach (var node in nodes)
+        {
+            if (node.LineNumber <= lineNumber)
+            {
+                best = node;
+            }
+        }
+        return best;
+    }
+
+    public static string BuildNodePreviewScript(string script, PipelineNode node)
+    {
+        var normalized = script.Replace("\r\n", "\n");
+        var lines = normalized.Split('\n');
+        var startIdx = Math.Clamp(node.LineNumber - 1, 0, lines.Length - 1);
+        var endLine = FindStatementEndLine(lines, startIdx);
+
+        var sb = new StringBuilder(normalized.Length + 128);
+        for (var i = 0; i <= endLine; i++)
+        {
+            sb.AppendLine(lines[i]);
+        }
+        sb.AppendLine("import vapoursynth as __vsscope_node_vs");
+        sb.AppendLine("__vsscope_node_vs.clear_outputs()");
+        sb.AppendLine("from vsview import set_output as __vsscope_node_out");
+        sb.AppendLine($"__vsscope_node_out({node.Name}, \"{node.Name} @ L{node.LineNumber}\", index=0)");
+        return sb.ToString();
+    }
+
+    private static int FindStatementEndLine(string[] lines, int startIdx)
+    {
+        var depth = 0;
+        for (var i = startIdx; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            var inSingle = false;
+            var inDouble = false;
+            for (var c = 0; c < line.Length; c++)
+            {
+                var ch = line[c];
+                if (ch == '\\' && (inSingle || inDouble))
+                {
+                    c++;
+                    continue;
+                }
+                if (ch == '\'' && !inDouble) inSingle = !inSingle;
+                else if (ch == '"' && !inSingle) inDouble = !inDouble;
+                else if (!inSingle && !inDouble)
+                {
+                    if (ch == '#') break;
+                    if (ch is '(' or '[' or '{') depth++;
+                    else if (ch is ')' or ']' or '}' && depth > 0) depth--;
+                }
+            }
+
+            var continues = depth > 0 || line.TrimEnd().EndsWith('\\');
+            if (!continues) return i;
+        }
+        return lines.Length - 1;
+    }
+
+    public static string BuildDraftForMediaFile(string filePath)
+    {
+        var escaped = filePath.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        var name = Path.GetFileName(filePath);
+        return $$"""
+            import vapoursynth as vs
+            from vsview import set_output
+
+            core = vs.core
+            src_path = r"{{escaped}}"
+            if hasattr(core, "bs"):
+                src = core.bs.VideoSource(src_path)
+            elif hasattr(core, "ffms2"):
+                src = core.ffms2.Source(src_path)
+            elif hasattr(core, "lsmas"):
+                src = core.lsmas.LWLibavSource(src_path)
+            else:
+                raise RuntimeError("No source plugin found (install bestsource, ffms2, or lsmas).")
+
+            set_output(src, "{{name}}")
+            """;
+    }
+
+    public static bool TryParseErrorLine(string? errorMessage, out int lineNumber)
+    {
+        lineNumber = 0;
+        if (string.IsNullOrWhiteSpace(errorMessage)) return false;
+
+        var matches = PythonErrorLineRegex().Matches(errorMessage);
+        if (matches.Count == 0) return false;
+        return int.TryParse(matches[^1].Groups[1].Value, out lineNumber) && lineNumber > 0;
+    }
+
+    private static bool LooksLikeClipExpression(string rhs)
+    {
+        if (rhs.StartsWith('"') || rhs.StartsWith('\'') || rhs.StartsWith("r\"", StringComparison.Ordinal) || rhs.StartsWith("r'", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (rhs.StartsWith('[') || rhs.StartsWith('{') || rhs.StartsWith("True", StringComparison.Ordinal) || rhs.StartsWith("False", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (double.TryParse(rhs, out _))
+        {
+            return false;
+        }
+        return rhs.Contains('(') || rhs.Contains('.') || rhs.Contains('[');
+    }
+}
