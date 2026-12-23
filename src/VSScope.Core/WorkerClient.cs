@@ -1,0 +1,264 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+namespace VSScope.Core;
+
+public sealed class WorkerClient : IAsyncDisposable
+{
+    private Process? _process;
+    private Task? _stderrPump;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private long _nextRequestId;
+
+    public bool IsRunning => _process is { HasExited: false };
+    public int? ProcessId => _process is { HasExited: false } p ? p.Id : null;
+    public event Action<string>? StderrReceived;
+
+    public async Task<WorkerReadyInfo> StartAsync(
+        string workerExecutablePath,
+        byte[]? preferredLuid = null,
+        uint? uiPid = null,
+        int cacheBudgetMb = 1024,
+        CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await StopCoreAsync().ConfigureAwait(false);
+
+            var psi = new ProcessStartInfo(workerExecutablePath)
+            {
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardInputEncoding = new UTF8Encoding(false),
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+
+            var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start vsscope-worker.");
+            proc.StandardInput.AutoFlush = true;
+            _process = proc;
+            _stderrPump = Task.Run(() => PumpStderrAsync(proc.StandardError));
+
+            var initCmd = JsonSerializer.Serialize(
+                new WorkerInitRequest("init", preferredLuid, uiPid, cacheBudgetMb),
+                WorkerJsonContext.Default.WorkerInitRequest);
+            await proc.StandardInput.WriteLineAsync(initCmd.AsMemory(), ct).ConfigureAwait(false);
+            var line = await proc.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false)
+                       ?? throw new EndOfStreamException("vsscope-worker exited before sending ready event.");
+
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            if (!string.Equals(root.GetProperty("event").GetString(), "ready", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"Unexpected worker init reply: {line}");
+            }
+
+            byte[]? gpuLuid = null;
+            if (root.TryGetProperty("gpu_luid", out var luidEl) && luidEl.ValueKind == JsonValueKind.Array)
+            {
+                gpuLuid = new byte[luidEl.GetArrayLength()];
+                for (var i = 0; i < gpuLuid.Length; i++)
+                {
+                    gpuLuid[i] = luidEl[i].GetByte();
+                }
+            }
+
+            return new WorkerReadyInfo(
+                root.GetProperty("vs_version").GetString() ?? "VapourSynth",
+                root.GetProperty("vs_api_version").GetInt32(),
+                root.GetProperty("vsscript_api_version").GetInt32(),
+                root.TryGetProperty("gpu_name", out var g) ? g.GetString() : null,
+                gpuLuid,
+                root.TryGetProperty("external_memory_supported", out var e) && e.GetBoolean());
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<ScriptEvalResult> EvalScriptAsync(
+        string content,
+        string? scriptPath = null,
+        string? workingDir = null,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerEvalScriptRequest("eval_script", reqId, content, scriptPath, workingDir),
+            WorkerJsonContext.Default.WorkerEvalScriptRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "script_evaluated");
+        var outputs = JsonSerializer.Deserialize(
+            root.GetProperty("outputs").GetRawText(),
+            WorkerJsonContext.Default.OutputDescriptorArray) ?? [];
+        return new ScriptEvalResult(root.GetProperty("eval_ms").GetDouble(), outputs);
+    }
+
+    public async Task<FrameRenderResult> RenderFrameAsync(
+        int outputIndex,
+        uint frameNumber,
+        RenderViewParams view,
+        bool useExternalSurface = false,
+        SharedFrameBuffer? shm = null,
+        bool includeAllProps = false,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerRenderFrameRequest(
+                "render_frame",
+                reqId,
+                outputIndex,
+                frameNumber,
+                view,
+                useExternalSurface,
+                shm?.Name,
+                shm?.Capacity,
+                includeAllProps),
+            WorkerJsonContext.Default.WorkerRenderFrameRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "frame_rendered");
+
+        var color = JsonSerializer.Deserialize(
+            root.GetProperty("color").GetRawText(),
+            WorkerJsonContext.Default.FrameColorProps)!;
+        var props = JsonSerializer.Deserialize(
+            root.GetProperty("properties").GetRawText(),
+            WorkerJsonContext.Default.FramePropertyEntryArray) ?? [];
+        SharedSurfaceInfo? extSurface = root.TryGetProperty("external_surface", out var es) && es.ValueKind == JsonValueKind.Object
+            ? JsonSerializer.Deserialize(es.GetRawText(), WorkerJsonContext.Default.SharedSurfaceInfo)
+            : null;
+        int? shmWritten = root.TryGetProperty("shm_bytes_written", out var sw) && sw.ValueKind == JsonValueKind.Number
+            ? sw.GetInt32()
+            : null;
+
+        return new FrameRenderResult(
+            root.GetProperty("output_index").GetInt32(),
+            root.GetProperty("frame_number").GetUInt32(),
+            root.GetProperty("width").GetUInt32(),
+            root.GetProperty("height").GetUInt32(),
+            root.GetProperty("cache_hit").GetBoolean(),
+            root.GetProperty("vs_decode_ms").GetDouble(),
+            root.GetProperty("gpu_render_ms").GetDouble(),
+            root.GetProperty("total_ms").GetDouble(),
+            extSurface,
+            shmWritten,
+            color,
+            props);
+    }
+
+    public async Task<PixelSample> SamplePixelAsync(
+        int outputIndex,
+        uint frameNumber,
+        uint x,
+        uint y,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerSamplePixelRequest("sample_pixel", reqId, outputIndex, frameNumber, x, y),
+            WorkerJsonContext.Default.WorkerSamplePixelRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "pixel_sampled");
+        return JsonSerializer.Deserialize(
+            root.GetProperty("sample").GetRawText(),
+            WorkerJsonContext.Default.PixelSample)!;
+    }
+
+    private static JsonElement EnsureOkEvent(JsonElement root, string expectedEvent)
+    {
+        var ev = root.GetProperty("event").GetString();
+        if (string.Equals(ev, expectedEvent, StringComparison.Ordinal))
+        {
+            return root;
+        }
+        var message = root.TryGetProperty("message", out var msg) ? msg.GetString() : $"Unexpected worker event: {ev}";
+        throw new InvalidOperationException(message);
+    }
+
+    private async Task<JsonDocument> SendJsonLineAsync(string json, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_process is not { HasExited: false })
+            {
+                throw new InvalidOperationException("vsscope-worker is not running.");
+            }
+
+            await _process.StandardInput.WriteLineAsync(json.AsMemory(), ct).ConfigureAwait(false);
+            var line = await _process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false)
+                       ?? throw new EndOfStreamException("vsscope-worker crashed or closed stdout.");
+            return JsonDocument.Parse(line);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task PumpStderrAsync(StreamReader reader)
+    {
+        try
+        {
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                StderrReceived?.Invoke(line);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task StopCoreAsync()
+    {
+        if (_process is null) return;
+        var proc = _process;
+        _process = null;
+        try
+        {
+            if (!proc.HasExited)
+            {
+                await proc.StandardInput.WriteLineAsync("""{"cmd":"shutdown"}""").ConfigureAwait(false);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                try { await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false); } catch { }
+            }
+            if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+        }
+        catch { }
+        finally
+        {
+            proc.Dispose();
+        }
+
+        if (_stderrPump is not null)
+        {
+            try { await _stderrPump.ConfigureAwait(false); } catch { }
+            _stderrPump = null;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await StopCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+            _gate.Dispose();
+        }
+    }
+}

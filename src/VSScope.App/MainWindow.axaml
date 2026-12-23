@@ -1,0 +1,118 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ae="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
+        xmlns:controls="clr-namespace:VSScope.App.Controls"
+        x:Class="VSScope.App.MainWindow"
+        Title="VSScope"
+        Width="1400"
+        Height="860"
+        Background="{DynamicResource WindowBackgroundBrush}">
+  <Grid RowDefinitions="Auto,*,Auto" Margin="8" RowSpacing="8">
+    <Border Grid.Row="0"
+            Background="{DynamicResource CardBrush}"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="{StaticResource AppCardBorderThickness}"
+            CornerRadius="{StaticResource AppCardCornerRadius}"
+            Padding="12,8">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <TextBlock Text="VSScope" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" />
+          <TextBlock x:Name="RuntimeBadge"
+                     Text="Initializing vsscope-worker..."
+                     FontSize="12"
+                     Foreground="{DynamicResource SubtleTextBrush}"
+                     VerticalAlignment="Center" />
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <ComboBox x:Name="ToneMapComboBox"
+                    Width="132"
+                    SelectedIndex="0"
+                    SelectionChanged="OnViewOptionChanged">
+            <ComboBoxItem Content="Passthrough" Tag="passthrough" />
+            <ComboBoxItem Content="BT.2390 HDR" Tag="bt2390" />
+            <ComboBoxItem Content="Mobius HDR" Tag="mobius" />
+            <ComboBoxItem Content="Nit Heatmap" Tag="nit_heatmap" />
+          </ComboBox>
+          <ComboBox x:Name="FilterComboBox"
+                    Width="136"
+                    SelectedIndex="0"
+                    SelectionChanged="OnViewOptionChanged">
+            <ComboBoxItem Content="Filter: Off" Tag="none" />
+            <ComboBoxItem Content="Legal Range" Tag="legal_range_alert" />
+            <ComboBoxItem Content="ShadowBoost" Tag="shadow_boost" />
+            <ComboBoxItem Content="Solar" Tag="solar" />
+            <ComboBoxItem Content="EdgeHighlight" Tag="edge_highlight" />
+          </ComboBox>
+          <Button x:Name="RunEvalButton"
+                  Classes="accent"
+                  Content="Preview / Reload (F5)"
+                  Click="OnEvalClicked" />
+          <Button x:Name="RestartWorkerButton"
+                  Content="Reset Worker"
+                  Click="OnRestartWorkerClicked" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" ColumnDefinitions="5*,6,7*">
+      <Border Grid.Column="0"
+              Background="{DynamicResource CardBrush}"
+              BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="{StaticResource AppCardBorderThickness}"
+              CornerRadius="{StaticResource AppCardCornerRadius}"
+              ClipToBounds="True">
+        <ae:TextEditor x:Name="ScriptEditor"
+                       ShowLineNumbers="True"
+                       FontFamily="{StaticResource AppMonoFont}"
+                       FontSize="13"
+                       Background="Transparent"
+                       Padding="8" />
+      </Border>
+
+      <GridSplitter Grid.Column="1" Background="Transparent" ResizeDirection="Columns" />
+
+      <Border Grid.Column="2"
+              Background="{DynamicResource CardBrush}"
+              BorderBrush="{DynamicResource CardBorderBrush}"
+              BorderThickness="{StaticResource AppCardBorderThickness}"
+              CornerRadius="{StaticResource AppCardCornerRadius}"
+              ClipToBounds="True">
+        <Grid RowDefinitions="*,Auto">
+          <Grid Grid.Row="0" Background="#FF0D0F12">
+            <controls:GpuPreviewHost x:Name="PreviewHost" />
+            <TextBlock x:Name="ViewportPlaceholder"
+                       Text="Press F5 to evaluate and render on GPU"
+                       Foreground="{DynamicResource SubtleTextBrush}"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       IsHitTestVisible="False" />
+          </Grid>
+          <Border Grid.Row="1"
+                  Background="{DynamicResource CardAltBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="0,1,0,0"
+                  Padding="10,6">
+            <TextBlock x:Name="ViewportStats"
+                       FontFamily="{StaticResource AppMonoFont}"
+                       FontSize="12"
+                       Foreground="{DynamicResource SubtleTextBrush}"
+                       Text="No frame rendered yet." />
+          </Border>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <Border Grid.Row="2"
+            Background="{DynamicResource CardAltBrush}"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="{StaticResource AppCardBorderThickness}"
+            CornerRadius="{StaticResource AppCardCornerRadius}"
+            Padding="12,5">
+      <TextBlock x:Name="StatusText"
+                 FontSize="12"
+                 Foreground="{DynamicResource SubtleTextBrush}"
+                 Text="Ready" />
+    </Border>
+  </Grid>
+</Window>

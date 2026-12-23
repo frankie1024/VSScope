@@ -1,0 +1,288 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FrameColorProps {
+    pub matrix: Option<i32>,
+    /// 0 = limited, 1 = full
+    pub color_range: Option<i32>,
+    pub transfer: Option<i32>,
+    pub primaries: Option<i32>,
+    /// 0=left, 1=center, 2=top_left, 3=top, 4=bottom_left, 5=bottom
+    pub chroma_location: Option<i32>,
+    /// 0=progressive, 1=BFF, 2=TFF
+    pub field_based: Option<i32>,
+    pub sar_num: Option<i64>,
+    pub sar_den: Option<i64>,
+    pub pict_type: Option<String>,
+    pub max_cll: Option<f32>,
+    pub max_fall: Option<f32>,
+    pub mastering_max_luminance: Option<f32>,
+    pub mastering_min_luminance: Option<f32>,
+    pub has_dolby_vision_rpu: bool,
+}
+
+impl FrameColorProps {
+    pub fn is_hdr_pq(&self) -> bool {
+        self.transfer == Some(16)
+    }
+
+    pub fn is_hdr_hlg(&self) -> bool {
+        self.transfer == Some(18)
+    }
+
+    pub fn is_hdr(&self) -> bool {
+        self.is_hdr_pq() || self.is_hdr_hlg()
+    }
+
+    pub fn effective_matrix(&self, width: u32, height: u32, is_rgb: bool) -> i32 {
+        if is_rgb {
+            return 0;
+        }
+        if let Some(m) = self.matrix
+            && m != 2
+        {
+            return m;
+        }
+        if width > 1920 || height > 1080 || self.is_hdr() {
+            9
+        } else if width >= 1280 || height >= 720 {
+            1
+        } else {
+            6
+        }
+    }
+
+    pub fn effective_chroma_location(&self, width: u32, height: u32) -> i32 {
+        if let Some(loc) = self.chroma_location {
+            return loc;
+        }
+        // UHD HDR10 HEVC defaults to Top-Left (2); HD/SD defaults to Left (0).
+        if (width > 1920 || height > 1080) && self.is_hdr() {
+            2
+        } else {
+            0
+        }
+    }
+
+    pub fn effective_full_range(&self, is_rgb: bool) -> bool {
+        match self.color_range {
+            Some(1) => true,
+            Some(0) => false,
+            _ => is_rgb,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChromaKernel {
+    Point,
+    Bilinear,
+    Bicubic,
+    Spline36,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToneMapMode {
+    Passthrough,
+    Bt2390,
+    Mobius,
+    Reinhard,
+    Clip,
+    NitHeatmap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaneViewMode {
+    Color,
+    Plane0,
+    Plane1,
+    Plane2,
+    Alpha,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayFilter {
+    None,
+    ShadowBoost,
+    Solar,
+    EdgeHighlight,
+    LegalRangeAlert,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DitherMode {
+    None,
+    Ordered,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RenderViewParams {
+    pub chroma_kernel: ChromaKernel,
+    pub tone_map_mode: ToneMapMode,
+    pub target_peak_nits: f32,
+    pub plane_mode: PlaneViewMode,
+    pub display_filter: DisplayFilter,
+    pub dither_mode: DitherMode,
+    pub separate_fields: bool,
+    pub subpixel_offset_x: f32,
+    pub subpixel_offset_y: f32,
+}
+
+impl Default for RenderViewParams {
+    fn default() -> Self {
+        Self {
+            chroma_kernel: ChromaKernel::Bicubic,
+            tone_map_mode: ToneMapMode::Passthrough,
+            target_peak_nits: 203.0,
+            plane_mode: PlaneViewMode::Color,
+            display_filter: DisplayFilter::None,
+            dither_mode: DitherMode::Ordered,
+            separate_fields: false,
+            subpixel_offset_x: 0.0,
+            subpixel_offset_y: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutputDescriptor {
+    pub index: i32,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub num_frames: u32,
+    pub fps_num: i64,
+    pub fps_den: i64,
+    pub format_name: String,
+    pub color_family: i32,
+    pub sample_type: i32,
+    pub bits_per_sample: u32,
+    pub bytes_per_sample: u32,
+    pub subsampling_w: u32,
+    pub subsampling_h: u32,
+    pub has_alpha: bool,
+    pub is_gpu_resident: bool,
+    pub initial_color: FrameColorProps,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FramePropertyEntry {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PixelSample {
+    pub x: u32,
+    pub y: u32,
+    pub color_family: String,
+    pub bits_per_sample: u32,
+    pub is_float: bool,
+    pub planes: Vec<PlaneSample>,
+    pub alpha: Option<PlaneSample>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaneSample {
+    pub name: String,
+    pub raw: f64,
+    pub normalized: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SharedSurfaceInfo {
+    pub surface_id: u64,
+    pub handle: u64,
+    pub width: u32,
+    pub height: u32,
+    pub keyed_mutex: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum WorkerRequest {
+    Init {
+        preferred_luid: Option<[u8; 8]>,
+        ui_pid: Option<u32>,
+        cache_budget_mb: Option<u32>,
+    },
+    EvalScript {
+        request_id: u64,
+        content: String,
+        script_path: Option<String>,
+        working_dir: Option<String>,
+    },
+    RenderFrame {
+        request_id: u64,
+        output_index: i32,
+        frame_number: u32,
+        view: RenderViewParams,
+        #[serde(default)]
+        use_external_surface: bool,
+        shm_name: Option<String>,
+        shm_capacity: Option<usize>,
+        include_all_props: bool,
+    },
+    SamplePixel {
+        request_id: u64,
+        output_index: i32,
+        frame_number: u32,
+        x: u32,
+        y: u32,
+    },
+    IntrospectPlugins {
+        request_id: u64,
+    },
+    Shutdown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum WorkerResponse {
+    Ready {
+        vs_version: String,
+        vs_api_version: i32,
+        vsscript_api_version: i32,
+        gpu_name: Option<String>,
+        gpu_luid: Option<[u8; 8]>,
+        external_memory_supported: bool,
+    },
+    ScriptEvaluated {
+        request_id: u64,
+        eval_ms: f64,
+        outputs: Vec<OutputDescriptor>,
+    },
+    FrameRendered {
+        request_id: u64,
+        output_index: i32,
+        frame_number: u32,
+        width: u32,
+        height: u32,
+        cache_hit: bool,
+        vs_decode_ms: f64,
+        gpu_render_ms: f64,
+        total_ms: f64,
+        external_surface: Option<SharedSurfaceInfo>,
+        shm_bytes_written: Option<usize>,
+        color: FrameColorProps,
+        properties: Vec<FramePropertyEntry>,
+    },
+    PixelSampled {
+        request_id: u64,
+        sample: PixelSample,
+    },
+    PluginsIntrospected {
+        request_id: u64,
+        plugin_count: usize,
+        elapsed_ms: f64,
+    },
+    Error {
+        request_id: u64,
+        message: String,
+    },
+}

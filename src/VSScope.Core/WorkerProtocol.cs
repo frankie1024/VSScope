@@ -1,0 +1,139 @@
+using System.Text.Json.Serialization;
+
+namespace VSScope.Core;
+
+public sealed record WorkerReadyInfo(
+    string VsVersion,
+    int VsApiVersion,
+    int VsScriptApiVersion,
+    string? GpuName,
+    byte[]? GpuLuid,
+    bool ExternalMemorySupported);
+
+public sealed record SharedSurfaceInfo(
+    [property: JsonPropertyName("surface_id")] ulong SurfaceId,
+    [property: JsonPropertyName("handle")] ulong Handle,
+    [property: JsonPropertyName("width")] uint Width,
+    [property: JsonPropertyName("height")] uint Height,
+    [property: JsonPropertyName("keyed_mutex")] bool KeyedMutex);
+
+public sealed record FrameColorProps(
+    [property: JsonPropertyName("matrix")] int? Matrix,
+    [property: JsonPropertyName("color_range")] int? ColorRange,
+    [property: JsonPropertyName("transfer")] int? Transfer,
+    [property: JsonPropertyName("primaries")] int? Primaries,
+    [property: JsonPropertyName("chroma_location")] int? ChromaLocation,
+    [property: JsonPropertyName("field_based")] int? FieldBased,
+    [property: JsonPropertyName("sar_num")] long? SarNum,
+    [property: JsonPropertyName("sar_den")] long? SarDen,
+    [property: JsonPropertyName("pict_type")] string? PictType,
+    [property: JsonPropertyName("max_cll")] float? MaxCll,
+    [property: JsonPropertyName("max_fall")] float? MaxFall,
+    [property: JsonPropertyName("mastering_max_luminance")] float? MasteringMaxLuminance,
+    [property: JsonPropertyName("mastering_min_luminance")] float? MasteringMinLuminance,
+    [property: JsonPropertyName("has_dolby_vision_rpu")] bool HasDolbyVisionRpu);
+
+public sealed record OutputDescriptor(
+    [property: JsonPropertyName("index")] int Index,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("width")] uint Width,
+    [property: JsonPropertyName("height")] uint Height,
+    [property: JsonPropertyName("num_frames")] uint NumFrames,
+    [property: JsonPropertyName("fps_num")] long FpsNum,
+    [property: JsonPropertyName("fps_den")] long FpsDen,
+    [property: JsonPropertyName("format_name")] string FormatName,
+    [property: JsonPropertyName("bits_per_sample")] uint BitsPerSample,
+    [property: JsonPropertyName("has_alpha")] bool HasAlpha,
+    [property: JsonPropertyName("is_gpu_resident")] bool IsGpuResident,
+    [property: JsonPropertyName("initial_color")] FrameColorProps InitialColor);
+
+public sealed record RenderViewParams(
+    [property: JsonPropertyName("chroma_kernel")] string ChromaKernel = "bicubic",
+    [property: JsonPropertyName("tone_map_mode")] string ToneMapMode = "passthrough",
+    [property: JsonPropertyName("target_peak_nits")] float TargetPeakNits = 203.0f,
+    [property: JsonPropertyName("plane_mode")] string PlaneMode = "color",
+    [property: JsonPropertyName("display_filter")] string DisplayFilter = "none",
+    [property: JsonPropertyName("dither_mode")] string DitherMode = "ordered",
+    [property: JsonPropertyName("separate_fields")] bool SeparateFields = false,
+    [property: JsonPropertyName("subpixel_offset_x")] float SubpixelOffsetX = 0.0f,
+    [property: JsonPropertyName("subpixel_offset_y")] float SubpixelOffsetY = 0.0f);
+
+public sealed record FramePropertyEntry(
+    [property: JsonPropertyName("key")] string Key,
+    [property: JsonPropertyName("value")] string Value);
+
+public sealed record PlaneSample(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("raw")] double Raw,
+    [property: JsonPropertyName("normalized")] double Normalized);
+
+public sealed record PixelSample(
+    [property: JsonPropertyName("x")] uint X,
+    [property: JsonPropertyName("y")] uint Y,
+    [property: JsonPropertyName("color_family")] string ColorFamily,
+    [property: JsonPropertyName("bits_per_sample")] uint BitsPerSample,
+    [property: JsonPropertyName("is_float")] bool IsFloat,
+    [property: JsonPropertyName("planes")] IReadOnlyList<PlaneSample> Planes,
+    [property: JsonPropertyName("alpha")] PlaneSample? Alpha);
+
+public sealed record ScriptEvalResult(
+    double EvalMs,
+    IReadOnlyList<OutputDescriptor> Outputs);
+
+public sealed record FrameRenderResult(
+    int OutputIndex,
+    uint FrameNumber,
+    uint Width,
+    uint Height,
+    bool CacheHit,
+    double VsDecodeMs,
+    double GpuRenderMs,
+    double TotalMs,
+    SharedSurfaceInfo? ExternalSurface,
+    int? ShmBytesWritten,
+    FrameColorProps Color,
+    IReadOnlyList<FramePropertyEntry> Properties);
+
+internal sealed record WorkerInitRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("preferred_luid")] byte[]? PreferredLuid,
+    [property: JsonPropertyName("ui_pid")] uint? UiPid,
+    [property: JsonPropertyName("cache_budget_mb")] int CacheBudgetMb);
+
+internal sealed record WorkerEvalScriptRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("content")] string Content,
+    [property: JsonPropertyName("script_path")] string? ScriptPath,
+    [property: JsonPropertyName("working_dir")] string? WorkingDir);
+
+internal sealed record WorkerRenderFrameRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("output_index")] int OutputIndex,
+    [property: JsonPropertyName("frame_number")] uint FrameNumber,
+    [property: JsonPropertyName("view")] RenderViewParams View,
+    [property: JsonPropertyName("use_external_surface")] bool UseExternalSurface,
+    [property: JsonPropertyName("shm_name")] string? ShmName,
+    [property: JsonPropertyName("shm_capacity")] int? ShmCapacity,
+    [property: JsonPropertyName("include_all_props")] bool IncludeAllProps);
+
+internal sealed record WorkerSamplePixelRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("output_index")] int OutputIndex,
+    [property: JsonPropertyName("frame_number")] uint FrameNumber,
+    [property: JsonPropertyName("x")] uint X,
+    [property: JsonPropertyName("y")] uint Y);
+
+[JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(WorkerInitRequest))]
+[JsonSerializable(typeof(WorkerEvalScriptRequest))]
+[JsonSerializable(typeof(WorkerRenderFrameRequest))]
+[JsonSerializable(typeof(WorkerSamplePixelRequest))]
+[JsonSerializable(typeof(OutputDescriptor[]))]
+[JsonSerializable(typeof(SharedSurfaceInfo))]
+[JsonSerializable(typeof(FrameColorProps))]
+[JsonSerializable(typeof(FramePropertyEntry[]))]
+[JsonSerializable(typeof(PixelSample))]
+internal sealed partial class WorkerJsonContext : JsonSerializerContext;

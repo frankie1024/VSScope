@@ -1,0 +1,11 @@
+[package]
+name = "vsscope-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+vsscope-proto = { path = "../vsscope-proto" }
+vsscope-vs-sys = { path = "../vsscope-vs-sys" }
+vsscope-gpu = { path = "../vsscope-gpu" }

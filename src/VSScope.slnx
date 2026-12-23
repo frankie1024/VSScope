@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="VSScope.Core/VSScope.Core.csproj" />
+  <Project Path="VSScope.App/VSScope.App.csproj" />
+  <Project Path="VSScope.Tests/VSScope.Tests.csproj" />
+</Solution>

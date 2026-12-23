@@ -1,0 +1,112 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using VSScope.Core;
+using Xunit;
+
+namespace VSScope.Tests;
+
+public sealed partial class WorkerIpcTests
+{
+    private static string LocateWorker()
+    {
+        var exe = OperatingSystem.IsWindows() ? "vsscope-worker.exe" : "vsscope-worker";
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var release = Path.Combine(dir.FullName, "target", "release", exe);
+            if (File.Exists(release)) return release;
+            var debug = Path.Combine(dir.FullName, "target", "debug", exe);
+            if (File.Exists(debug)) return debug;
+            dir = dir.Parent;
+        }
+        throw new FileNotFoundException($"Could not locate {exe}. Build Rust workspace first.");
+    }
+
+    [Fact]
+    public async Task EndToEnd_ZeroCopyExternalSurface_ShmFallback_Pipette_And_CrashRecovery()
+    {
+        var workerPath = LocateWorker();
+        await using var client = new WorkerClient();
+        using var shm = new SharedFrameBuffer();
+
+        var ready = await client.StartAsync(workerPath, uiPid: (uint)Environment.ProcessId);
+        Assert.False(string.IsNullOrWhiteSpace(ready.VsVersion));
+        Assert.True(client.IsRunning);
+
+        const string script = """
+            import vapoursynth as vs
+            from vsview import set_output
+
+            core = vs.core
+            clip = core.std.BlankClip(width=320, height=180, format=vs.YUV420P10, length=10, color=[580, 490, 560])
+            clip = clip.std.SetFrameProps(_Matrix=9, _Transfer=16, _Primaries=9, _Range=0, _ChromaLocation=2)
+            set_output(clip, "UHD HDR10 Sample")
+            """;
+
+        var eval = await client.EvalScriptAsync(script, "test.vpy");
+        Assert.Single(eval.Outputs);
+        Assert.Equal("UHD HDR10 Sample", eval.Outputs[0].Name);
+
+        // 1. Verify zero-copy external GPU surface export on Windows
+        if (OperatingSystem.IsWindows() && ready.ExternalMemorySupported)
+        {
+            var extRendered = await client.RenderFrameAsync(
+                0,
+                0,
+                new RenderViewParams(ToneMapMode: "bt2390", TargetPeakNits: 203.0f),
+                useExternalSurface: true,
+                includeAllProps: true);
+            Assert.NotNull(extRendered.ExternalSurface);
+            Assert.Null(extRendered.ShmBytesWritten);
+            Assert.NotEqual(0UL, extRendered.ExternalSurface!.Handle);
+            Assert.True(extRendered.ExternalSurface.KeyedMutex);
+            Assert.Equal(320u, extRendered.ExternalSurface.Width);
+            Assert.Equal(180u, extRendered.ExternalSurface.Height);
+            CloseHandle((IntPtr)extRendered.ExternalSurface.Handle);
+        }
+
+        // 2. Verify SHM fallback RGBA8 path
+        var frameBytes = 320 * 180 * 4;
+        shm.EnsureCapacity(frameBytes);
+
+        var rendered = await client.RenderFrameAsync(
+            0,
+            0,
+            new RenderViewParams(ToneMapMode: "bt2390", TargetPeakNits: 203.0f),
+            useExternalSurface: false,
+            shm: shm,
+            includeAllProps: true);
+        Assert.Equal(frameBytes, rendered.ShmBytesWritten);
+        Assert.Equal(16, rendered.Color.Transfer);
+        Assert.Contains(rendered.Properties, p => p.Key == "_ChromaLocation" && p.Value == "2");
+
+        var rgba = shm.ReadBytes(frameBytes);
+        Assert.Equal(255, rgba[3]);
+        Assert.True(rgba[0] > 0 || rgba[1] > 0 || rgba[2] > 0);
+
+        // 3. Verify bit-exact 10-bit pipette
+        var sample = await client.SamplePixelAsync(0, 0, 160, 90);
+        Assert.Equal("YUV", sample.ColorFamily);
+        Assert.Equal(10u, sample.BitsPerSample);
+        Assert.Equal(580.0, sample.Planes[0].Raw);
+        Assert.Equal(490.0, sample.Planes[1].Raw);
+        Assert.Equal(560.0, sample.Planes[2].Raw);
+
+        // 4. Crash isolation gate: forcibly kill worker, confirm clean error and full recovery.
+        var pid = client.ProcessId!.Value;
+        Process.GetProcessById(pid).Kill(entireProcessTree: true);
+        await Assert.ThrowsAnyAsync<Exception>(() => client.SamplePixelAsync(0, 0, 0, 0));
+
+        var recovered = await client.StartAsync(workerPath, uiPid: (uint)Environment.ProcessId);
+        Assert.True(client.IsRunning);
+        Assert.NotEqual(pid, client.ProcessId);
+        Assert.False(string.IsNullOrWhiteSpace(recovered.VsVersion));
+
+        var evalAfter = await client.EvalScriptAsync(script, "recovered.vpy");
+        Assert.Single(evalAfter.Outputs);
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CloseHandle(IntPtr handle);
+}

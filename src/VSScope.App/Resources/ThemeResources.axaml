@@ -1,0 +1,34 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <FontFamily x:Key="AppMonoFont">Cascadia Mono, Consolas, JetBrains Mono, monospace</FontFamily>
+  <CornerRadius x:Key="AppCardCornerRadius">8</CornerRadius>
+  <Thickness x:Key="AppCardBorderThickness">1</Thickness>
+
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Light">
+      <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{DynamicResource SolidBackgroundFillColorBase}" />
+      <SolidColorBrush x:Key="CardBrush" Color="{DynamicResource CardBackgroundFillColorDefault}" />
+      <SolidColorBrush x:Key="CardAltBrush" Color="{DynamicResource SubtleFillColorSecondary}" />
+      <SolidColorBrush x:Key="CardBorderBrush" Color="{DynamicResource CardStrokeColorDefault}" />
+      <SolidColorBrush x:Key="SubtleTextBrush" Color="{DynamicResource TextFillColorSecondary}" />
+      <SolidColorBrush x:Key="AppWarningBrush" Color="{DynamicResource SystemFillColorCaution}" />
+      <SolidColorBrush x:Key="AppSuccessBrush" Color="{DynamicResource SystemFillColorSuccess}" />
+      <SolidColorBrush x:Key="AppErrorBrush" Color="{DynamicResource SystemFillColorCritical}" />
+      <SolidColorBrush x:Key="CompareSlotABrush" Color="#FF0288D1" />
+      <SolidColorBrush x:Key="CompareSlotBBrush" Color="#FFEF6C00" />
+    </ResourceDictionary>
+
+    <ResourceDictionary x:Key="Dark">
+      <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{DynamicResource SolidBackgroundFillColorBase}" />
+      <SolidColorBrush x:Key="CardBrush" Color="{DynamicResource CardBackgroundFillColorDefault}" />
+      <SolidColorBrush x:Key="CardAltBrush" Color="{DynamicResource SubtleFillColorSecondary}" />
+      <SolidColorBrush x:Key="CardBorderBrush" Color="{DynamicResource CardStrokeColorDefault}" />
+      <SolidColorBrush x:Key="SubtleTextBrush" Color="{DynamicResource TextFillColorSecondary}" />
+      <SolidColorBrush x:Key="AppWarningBrush" Color="{DynamicResource SystemFillColorCaution}" />
+      <SolidColorBrush x:Key="AppSuccessBrush" Color="{DynamicResource SystemFillColorSuccess}" />
+      <SolidColorBrush x:Key="AppErrorBrush" Color="{DynamicResource SystemFillColorCritical}" />
+      <SolidColorBrush x:Key="CompareSlotABrush" Color="#FF4FC3F7" />
+      <SolidColorBrush x:Key="CompareSlotBBrush" Color="#FFFFB74D" />
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+</ResourceDictionary>
