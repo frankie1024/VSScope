@@ -411,6 +411,34 @@ public sealed class WorkerClient : IAsyncDisposable
         return new DirtyEdgesScannedResult(root.GetProperty("elapsed_ms").GetDouble(), report);
     }
 
+    public async Task<MarkerFoundResult> FindNextMarkerAsync(
+        int outputIndex,
+        uint startFrame,
+        int direction,
+        string mode,
+        uint maxScan = 600,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerFindNextMarkerRequest("find_next_marker", reqId, outputIndex, startFrame, direction, mode, maxScan),
+            WorkerJsonContext.Default.WorkerFindNextMarkerRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "marker_found");
+        uint? frame = root.TryGetProperty("frame_number", out var fn) && fn.ValueKind == JsonValueKind.Number
+            ? fn.GetUInt32()
+            : null;
+        string? label = root.TryGetProperty("label", out var lb) && lb.ValueKind == JsonValueKind.String
+            ? lb.GetString()
+            : null;
+        return new MarkerFoundResult(
+            frame,
+            label,
+            root.GetProperty("scanned_frames").GetUInt32(),
+            root.GetProperty("elapsed_ms").GetDouble());
+    }
+
     public async Task<PluginsIntrospectedResult> IntrospectPluginsAsync(CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);

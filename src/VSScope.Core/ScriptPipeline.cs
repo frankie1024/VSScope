@@ -152,33 +152,43 @@ public static partial class ScriptPipeline
             """;
     }
 
-    public static string BuildCompareDraft(string pathA, string pathB)
+    public static string BuildCompareDraft(string pathA, string pathB) =>
+        BuildMultiSourceDraft([pathA, pathB]);
+
+    public static string BuildMultiSourceDraft(IReadOnlyList<string> paths)
     {
         static string EscapePy(string p) => p.Replace("\\", "\\\\").Replace("\"", "\\\"");
-        var escA = EscapePy(pathA);
-        var escB = EscapePy(pathB);
-        var nameA = EscapePy(Path.GetFileName(pathA));
-        var nameB = EscapePy(Path.GetFileName(pathB));
-        return $$"""
-            import vapoursynth as vs
-            from vsview import set_output
+        static bool IsImage(string p) => Path.GetExtension(p).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".tif" or ".tiff";
 
-            core = vs.core
+        var sb = new StringBuilder();
+        sb.AppendLine("import vapoursynth as vs");
+        sb.AppendLine("from vsview import set_output");
+        sb.AppendLine();
+        sb.AppendLine("core = vs.core");
+        sb.AppendLine();
+        sb.AppendLine("def _open_src(p, is_img=False):");
+        sb.AppendLine("    if is_img and hasattr(core, \"imwri\"):");
+        sb.AppendLine("        return core.imwri.Read(p)");
+        sb.AppendLine("    if hasattr(core, \"bs\"):");
+        sb.AppendLine("        return core.bs.VideoSource(p)");
+        sb.AppendLine("    if hasattr(core, \"ffms2\"):");
+        sb.AppendLine("        return core.ffms2.Source(p)");
+        sb.AppendLine("    if hasattr(core, \"lsmas\"):");
+        sb.AppendLine("        return core.lsmas.LWLibavSource(p)");
+        sb.AppendLine("    raise RuntimeError(\"No source plugin found (install imwri, bestsource, ffms2, or lsmas).\")");
+        sb.AppendLine();
 
-            def _open_src(p):
-                if hasattr(core, "bs"):
-                    return core.bs.VideoSource(p)
-                if hasattr(core, "ffms2"):
-                    return core.ffms2.Source(p)
-                if hasattr(core, "lsmas"):
-                    return core.lsmas.LWLibavSource(p)
-                raise RuntimeError("No source plugin found (install bestsource, ffms2, or lsmas).")
-
-            src_a = _open_src("{{escA}}")
-            src_b = _open_src("{{escB}}")
-            set_output(src_a, "A: {{nameA}}", index=0)
-            set_output(src_b, "B: {{nameB}}", index=1)
-            """;
+        for (var i = 0; i < paths.Count; i++)
+        {
+            var esc = EscapePy(paths[i]);
+            var name = EscapePy(Path.GetFileName(paths[i]));
+            var varName = paths.Count == 1 ? "src" : $"src_{(char)('a' + Math.Min(i, 25))}{(i >= 26 ? i.ToString() : string.Empty)}";
+            var label = paths.Count == 1 ? name : $"{(char)('A' + Math.Min(i, 25))}: {name}";
+            var isImg = IsImage(paths[i]) ? "True" : "False";
+            sb.AppendLine($"{varName} = _open_src(\"{esc}\", is_img={isImg})");
+            sb.AppendLine($"set_output({varName}, \"{label}\", index={i})");
+        }
+        return sb.ToString();
     }
 
     public static bool TryParseErrorLine(string? errorMessage, out int lineNumber)

@@ -591,6 +591,98 @@ fn shifted_plane0_mae(
     if n == 0 { f64::INFINITY } else { sum / n as f64 }
 }
 
+pub struct MarkerSearchOutput {
+    pub frame_number: Option<u32>,
+    pub label: Option<String>,
+    pub scanned_frames: u32,
+}
+
+pub fn find_next_marker(
+    session: &VsScriptSession,
+    output_index: i32,
+    start_frame: u32,
+    direction: i32,
+    mode: &str,
+    max_scan: u32,
+) -> Result<MarkerSearchOutput, VsError> {
+    let outputs = session.outputs();
+    let out = outputs
+        .iter()
+        .find(|o| o.index == output_index)
+        .ok_or(VsError::OutputNotFound(output_index))?;
+    if out.num_frames <= 1 {
+        return Ok(MarkerSearchOutput {
+            frame_number: None,
+            label: None,
+            scanned_frames: 0,
+        });
+    }
+
+    let step: i64 = if direction < 0 { -1 } else { 1 };
+    let limit = max_scan.clamp(1, 2000) as i64;
+    let max_idx = (out.num_frames - 1) as i64;
+    let is_scene = mode.eq_ignore_ascii_case("scene");
+    let mut prev_frame: Option<VsFrameRef> = if is_scene {
+        session.get_frame(output_index, start_frame.min(out.num_frames - 1)).ok()
+    } else {
+        None
+    };
+
+    let mut scanned = 0u32;
+    for i in 1..=limit {
+        let cand = start_frame as i64 + step * i;
+        if cand < 0 || cand > max_idx {
+            break;
+        }
+        let n = cand as u32;
+        let frame = session.get_frame(output_index, n)?;
+        scanned += 1;
+
+        if is_scene {
+            let prop_prev = frame.prop_int("_SceneChangePrev");
+            if prop_prev == Some(1) {
+                return Ok(MarkerSearchOutput {
+                    frame_number: Some(n),
+                    label: Some("Scene (_SceneChangePrev)".to_string()),
+                    scanned_frames: scanned,
+                });
+            }
+            if prop_prev.is_none()
+                && let Some(ref pf) = prev_frame
+            {
+                let (_, mae, _) = compare_plane0_metrics(pf, &frame);
+                if mae >= 28.0 {
+                    let target = if step < 0 && n + 1 < start_frame {
+                        n + 1
+                    } else {
+                        n
+                    };
+                    return Ok(MarkerSearchOutput {
+                        frame_number: Some(target),
+                        label: Some(format!("Scene (Δ{mae:.1})")),
+                        scanned_frames: scanned,
+                    });
+                }
+            }
+            prev_frame = Some(frame);
+        } else if let Some(pt) = frame.prop_string("_PictType")
+            && pt.eq_ignore_ascii_case("I")
+        {
+            return Ok(MarkerSearchOutput {
+                frame_number: Some(n),
+                label: Some("Keyframe (I)".to_string()),
+                scanned_frames: scanned,
+            });
+        }
+    }
+
+    Ok(MarkerSearchOutput {
+        frame_number: None,
+        label: None,
+        scanned_frames: scanned,
+    })
+}
+
 fn f16_to_f64(bits: u16) -> f64 {
     let sign = if (bits & 0x8000) != 0 { -1.0 } else { 1.0 };
     let exp = ((bits >> 10) & 0x1F) as i32;

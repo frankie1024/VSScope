@@ -27,6 +27,10 @@ struct RenderUniforms {
     alpha_raw_scale: f32,
     alpha_max_int: f32,
     alpha_sample_type: u32,
+    filter_gain: f32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: RenderUniforms;
@@ -521,7 +525,13 @@ fn main(
     }
 
     if (u.display_filter == 1u) {
-        rgb = pow(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.36));
+        let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+        let gain = clamp(u.filter_gain, 1.0, 8.0);
+        rgb = clamp(
+            pow(c, vec3<f32>(0.36)) * (0.75 + 0.25 * gain) + max(c * gain - c, vec3<f32>(0.0)) * 0.35,
+            vec3<f32>(0.0),
+            vec3<f32>(1.0)
+        );
     } else if (u.display_filter == 2u) {
         let s = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * 255.0;
         let phase_corr = (5.5 * 3.14159265 - 128.0 / 5.0) * 0.5;
@@ -547,7 +557,8 @@ fn main(
         let br = read_elem_p0(ix + 1, src_y_int + 1) * inv;
         let gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
         let gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
-        let edge = clamp(sqrt(gx * gx + gy * gy) * 2.5, 0.0, 1.0);
+        let gain = clamp(u.filter_gain, 1.0, 8.0);
+        let edge = clamp(sqrt(gx * gx + gy * gy) * 2.5 * gain, 0.0, 1.0);
         rgb = mix(rgb * 0.45, vec3<f32>(0.25, 0.95, 1.0), edge);
     }
 

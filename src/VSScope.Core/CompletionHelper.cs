@@ -13,6 +13,12 @@ public sealed record CompletionQueryResult(
     int ReplaceStartOffset,
     IReadOnlyList<CompletionCandidate> Items);
 
+public sealed record SignatureHelpInfo(
+    string FullName,
+    IReadOnlyList<string> Parameters,
+    int ActiveParameterIndex,
+    string ReturnType);
+
 public static partial class CompletionHelper
 {
     [GeneratedRegex(@"(?:^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$")]
@@ -99,5 +105,103 @@ public static partial class CompletionHelper
         }
 
         return new CompletionQueryResult(clamped, []);
+    }
+
+    [GeneratedRegex(@"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\s*$")]
+    private static partial Regex CallTargetRegex();
+
+    [GeneratedRegex(@"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=")]
+    private static partial Regex KeywordArgRegex();
+
+    public static SignatureHelpInfo? QuerySignatureHelp(
+        string scriptText,
+        int caretOffset,
+        IReadOnlyList<PluginDescriptor> plugins)
+    {
+        if (string.IsNullOrEmpty(scriptText) || plugins.Count == 0 || caretOffset <= 0)
+        {
+            return null;
+        }
+
+        var clamped = Math.Clamp(caretOffset, 0, scriptText.Length);
+        var scanStart = Math.Max(0, clamped - 512);
+
+        // Walk backward to find the enclosing unmatched '(' of a function call.
+        var depth = 0;
+        var openParen = -1;
+        var commasAtTop = 0;
+        var lastTopComma = -1;
+        var inSingle = false;
+        var inDouble = false;
+
+        for (var i = clamped - 1; i >= scanStart; i--)
+        {
+            var ch = scriptText[i];
+            if (ch == '\'' && !inDouble && (i == 0 || scriptText[i - 1] != '\\')) { inSingle = !inSingle; continue; }
+            if (ch == '"' && !inSingle && (i == 0 || scriptText[i - 1] != '\\')) { inDouble = !inDouble; continue; }
+            if (inSingle || inDouble) continue;
+
+            if (ch is ')' or ']' or '}')
+            {
+                depth++;
+            }
+            else if (ch is '(' or '[' or '{')
+            {
+                if (depth == 0)
+                {
+                    if (ch == '(')
+                    {
+                        openParen = i;
+                        break;
+                    }
+                    return null;
+                }
+                depth--;
+            }
+            else if (ch == ',' && depth == 0)
+            {
+                commasAtTop++;
+                if (lastTopComma < 0) lastTopComma = i;
+            }
+        }
+
+        if (openParen <= 0) return null;
+
+        var prefixStart = Math.Max(0, openParen - 128);
+        var beforeParen = scriptText[prefixStart..openParen];
+        var m = CallTargetRegex().Match(beforeParen);
+        if (!m.Success) return null;
+
+        var obj = m.Groups[1].Value;
+        var ns = m.Groups[2].Value;
+        var funcName = m.Groups[3].Value;
+
+        var plugin = plugins.FirstOrDefault(p => p.Namespace.Equals(ns, StringComparison.Ordinal));
+        var func = plugin?.Functions.FirstOrDefault(f => f.Name.Equals(funcName, StringComparison.Ordinal));
+        if (plugin is null || func is null) return null;
+
+        var rawParams = func.Arguments
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        // When invoked on a clip variable (clip.std.Crop(...)), the implicit first clip parameter is already bound.
+        var isCore = obj.Equals("core", StringComparison.Ordinal);
+        var implicitClipOffset = (!isCore && rawParams.Length > 0 && rawParams[0].Contains(":vnode", StringComparison.OrdinalIgnoreCase)) ? 1 : 0;
+
+        var argSliceStart = lastTopComma >= 0 ? lastTopComma + 1 : openParen + 1;
+        var currentArgText = scriptText[argSliceStart..clamped];
+        var kwMatch = KeywordArgRegex().Match(currentArgText);
+
+        var activeIdx = commasAtTop + implicitClipOffset;
+        if (kwMatch.Success)
+        {
+            var kwName = kwMatch.Groups[1].Value;
+            var foundIdx = Array.FindIndex(rawParams, p =>
+                p.StartsWith(kwName + ":", StringComparison.OrdinalIgnoreCase) || p.Equals(kwName, StringComparison.OrdinalIgnoreCase));
+            if (foundIdx >= 0) activeIdx = foundIdx;
+        }
+        if (rawParams.Length == 0) activeIdx = -1;
+        else activeIdx = Math.Clamp(activeIdx, 0, rawParams.Length - 1);
+
+        return new SignatureHelpInfo($"{plugin.Namespace}.{func.Name}", rawParams, activeIdx, func.ReturnType);
     }
 }

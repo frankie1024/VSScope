@@ -253,8 +253,34 @@
 
       <!-- Row 5: Elevated Charcoal-Slate Editor Surface + Optional Right Plugins Drawer -->
       <Grid Grid.Row="5" x:Name="EditorWorkspaceGrid" ColumnDefinitions="*,0">
-        <Border Grid.Column="0" Background="{DynamicResource EditorSurfaceBrush}">
-          <Grid x:Name="EditorSplitGrid" ColumnDefinitions="*,0,0">
+        <Grid Grid.Column="0" RowDefinitions="Auto,*">
+          <Border x:Name="SignatureHelpBorder"
+                  Grid.Row="0"
+                  Padding="14,4"
+                  Background="{DynamicResource CardAltBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="0,0,0,1"
+                  IsVisible="False">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="SignaturePrefixText"
+                           FontFamily="{StaticResource AppMonoFont}"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource SubtleTextBrush}" />
+                <TextBlock x:Name="SignatureActiveParamText"
+                           FontFamily="{StaticResource AppMonoFont}"
+                           FontSize="11.5"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource AppAccentBrush}" />
+                <TextBlock x:Name="SignatureSuffixText"
+                           FontFamily="{StaticResource AppMonoFont}"
+                           FontSize="11.5"
+                           Foreground="{DynamicResource SubtleTextBrush}" />
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+          <Border Grid.Row="1" Background="{DynamicResource EditorSurfaceBrush}">
+            <Grid x:Name="EditorSplitGrid" ColumnDefinitions="*,0,0">
             <ae:TextEditor Grid.Column="0"
                            x:Name="ScriptEditor"
                            ShowLineNumbers="True"
@@ -271,8 +297,9 @@
                            Background="Transparent"
                            Padding="8,6"
                            IsVisible="False" />
-          </Grid>
-        </Border>
+            </Grid>
+          </Border>
+        </Grid>
 
         <!-- Collapsible Right Native VSAPI Plugin Browser Drawer -->
         <Border x:Name="PluginsDrawerBorder"

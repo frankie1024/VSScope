@@ -130,6 +130,10 @@ pub enum AlphaMode {
     AlphaPlane,
 }
 
+fn default_filter_gain() -> f32 {
+    1.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RenderViewParams {
     pub chroma_kernel: ChromaKernel,
@@ -143,6 +147,8 @@ pub struct RenderViewParams {
     pub subpixel_offset_y: f32,
     #[serde(default)]
     pub alpha_mode: AlphaMode,
+    #[serde(default = "default_filter_gain")]
+    pub filter_gain: f32,
 }
 
 impl Default for RenderViewParams {
@@ -158,6 +164,7 @@ impl Default for RenderViewParams {
             subpixel_offset_x: 0.0,
             subpixel_offset_y: 0.0,
             alpha_mode: AlphaMode::None,
+            filter_gain: 1.0,
         }
     }
 }
@@ -429,6 +436,14 @@ pub enum WorkerRequest {
         sample_count: u32,
         max_edge_lines: u32,
     },
+    FindNextMarker {
+        request_id: u64,
+        output_index: i32,
+        start_frame: u32,
+        direction: i32,
+        mode: String,
+        max_scan: u32,
+    },
     IntrospectPlugins {
         request_id: u64,
     },
@@ -527,6 +542,13 @@ pub enum WorkerResponse {
         request_id: u64,
         elapsed_ms: f64,
         report: DirtyEdgeReport,
+    },
+    MarkerFound {
+        request_id: u64,
+        frame_number: Option<u32>,
+        label: Option<String>,
+        scanned_frames: u32,
+        elapsed_ms: f64,
     },
     PluginsIntrospected {
         request_id: u64,

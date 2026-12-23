@@ -59,7 +59,8 @@ public sealed record RenderViewParams(
     [property: JsonPropertyName("separate_fields")] bool SeparateFields = false,
     [property: JsonPropertyName("subpixel_offset_x")] float SubpixelOffsetX = 0.0f,
     [property: JsonPropertyName("subpixel_offset_y")] float SubpixelOffsetY = 0.0f,
-    [property: JsonPropertyName("alpha_mode")] string AlphaMode = "none");
+    [property: JsonPropertyName("alpha_mode")] string AlphaMode = "none",
+    [property: JsonPropertyName("filter_gain")] float FilterGain = 1.0f);
 
 public sealed record CompareParams(
     [property: JsonPropertyName("mode")] string Mode = "wipe",
@@ -170,6 +171,12 @@ public sealed record DirtyEdgeReport(
 public sealed record DirtyEdgesScannedResult(
     double ElapsedMs,
     DirtyEdgeReport Report);
+
+public sealed record MarkerFoundResult(
+    uint? FrameNumber,
+    string? Label,
+    uint ScannedFrames,
+    double ElapsedMs);
 
 public sealed record ScriptEvalResult(
     double EvalMs,
@@ -305,6 +312,15 @@ internal sealed record WorkerScanDirtyEdgesRequest(
     [property: JsonPropertyName("sample_count")] uint SampleCount,
     [property: JsonPropertyName("max_edge_lines")] uint MaxEdgeLines);
 
+internal sealed record WorkerFindNextMarkerRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("output_index")] int OutputIndex,
+    [property: JsonPropertyName("start_frame")] uint StartFrame,
+    [property: JsonPropertyName("direction")] int Direction,
+    [property: JsonPropertyName("mode")] string Mode,
+    [property: JsonPropertyName("max_scan")] uint MaxScan);
+
 internal sealed record WorkerIntrospectPluginsRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
     [property: JsonPropertyName("request_id")] long RequestId);
@@ -329,6 +345,7 @@ internal sealed record WorkerDiagnoseScriptRequest(
 [JsonSerializable(typeof(WorkerAlignClipsRequest))]
 [JsonSerializable(typeof(WorkerSampleComparisonFramesRequest))]
 [JsonSerializable(typeof(WorkerScanDirtyEdgesRequest))]
+[JsonSerializable(typeof(WorkerFindNextMarkerRequest))]
 [JsonSerializable(typeof(WorkerIntrospectPluginsRequest))]
 [JsonSerializable(typeof(WorkerDiagnoseScriptRequest))]
 [JsonSerializable(typeof(CropRect))]

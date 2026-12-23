@@ -37,6 +37,11 @@ public sealed partial class MainWindow : Window
         ".mkv", ".mp4", ".m2ts", ".ts", ".mov", ".avi", ".webm", ".y4m", ".flv", ".wmv", ".mpg", ".mpeg"
     };
 
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"
+    };
+
     private const string DefaultSampleScript = """
         import vapoursynth as vs
         from vsview import set_output
@@ -110,7 +115,12 @@ public sealed partial class MainWindow : Window
         LoadActiveDocumentIntoEditors();
 
         ScriptEditor.TextChanged += OnEditorTextChanged;
-        ScriptEditor.TextArea.Caret.PositionChanged += (_, _) => UpdateCursorIndicator();
+        ScriptEditor.TextArea.Caret.PositionChanged += (_, _) =>
+        {
+            UpdateCursorIndicator();
+            UpdateSignatureHelp(ScriptEditor);
+        };
+        SecondaryEditor.TextArea.Caret.PositionChanged += (_, _) => UpdateSignatureHelp(SecondaryEditor);
         ScriptEditor.TextArea.TextEntered += (_, ev) =>
         {
             if (ev.Text == ".") TriggerCompletion(ScriptEditor.TextArea);
@@ -399,7 +409,7 @@ public sealed partial class MainWindow : Window
                     ComparisonNameParams = opts.Parameters
                 }, persist: true);
             };
-            win.FileDropRequested += async path => await OpenLocalPathAsync(path);
+            win.FilesDropRequested += async paths => await OpenLocalPathsAsync(paths);
             win.ErrorReported += ReportError;
             win.CurrentFrameChanged += frame => _activeDoc.CurrentFrame = frame;
             win.ActiveOutputChanged += idx => _activeDoc.ActiveOutputIndex = idx;
@@ -504,6 +514,7 @@ public sealed partial class MainWindow : Window
             RebuildTabStrip();
         }
         UpdateUndoRedoState();
+        UpdateSignatureHelp(SecondaryEditor.IsKeyboardFocusWithin ? SecondaryEditor : ScriptEditor);
         RebuildPipelineNodes(force: false);
         _diagDebounceTimer.Stop();
         _diagDebounceTimer.Start();
@@ -513,6 +524,47 @@ public sealed partial class MainWindow : Window
     {
         var loc = ScriptEditor.TextArea.Caret.Location;
         CursorPosText.Text = $"Ln {loc.Line}, Col {loc.Column}";
+    }
+
+    private void UpdateSignatureHelp(AvaloniaEdit.TextEditor editor)
+    {
+        if (_pluginCatalog.Count == 0)
+        {
+            SignatureHelpBorder.IsVisible = false;
+            return;
+        }
+        var sig = CompletionHelper.QuerySignatureHelp(editor.Text ?? string.Empty, editor.CaretOffset, _pluginCatalog);
+        if (sig is null)
+        {
+            SignatureHelpBorder.IsVisible = false;
+            return;
+        }
+
+        var prefix = $"{sig.FullName}(";
+        var active = string.Empty;
+        var suffix = ")";
+        if (sig.Parameters.Count > 0)
+        {
+            var idx = Math.Clamp(sig.ActiveParameterIndex, 0, sig.Parameters.Count - 1);
+            if (idx > 0)
+            {
+                prefix += string.Join(", ", sig.Parameters.Take(idx)) + ", ";
+            }
+            active = sig.Parameters[idx];
+            if (idx + 1 < sig.Parameters.Count)
+            {
+                suffix = ", " + string.Join(", ", sig.Parameters.Skip(idx + 1)) + ")";
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(sig.ReturnType))
+        {
+            suffix += $"  →  {sig.ReturnType}";
+        }
+
+        SignaturePrefixText.Text = prefix;
+        SignatureActiveParamText.Text = active;
+        SignatureSuffixText.Text = suffix;
+        SignatureHelpBorder.IsVisible = true;
     }
 
     private void RebuildTabStrip()
@@ -777,7 +829,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OpenOrCreateTab(string title, string content, string? filePath)
+    private bool OpenOrCreateTab(string title, string content, string? filePath)
     {
         if (filePath is not null)
         {
@@ -785,12 +837,13 @@ public sealed partial class MainWindow : Window
             if (existing is not null)
             {
                 SwitchDocument(existing);
-                return;
+                return false;
             }
         }
         var doc = new ScriptDocument(title, content, filePath);
         _documents.Add(doc);
         SwitchDocument(doc);
+        return true;
     }
 
     private void OnNewTabClicked(object? sender, RoutedEventArgs e)
@@ -803,18 +856,43 @@ public sealed partial class MainWindow : Window
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Open VapourSynth Script or Media",
-            AllowMultiple = false,
+            Title = L.T("打开 VapourSynth 脚本、视频或图片", "Open VapourSynth Script, Video, or Image"),
+            AllowMultiple = true,
             FileTypeFilter =
             [
                 new FilePickerFileType("VapourSynth Scripts") { Patterns = ["*.vpy", "*.py"] },
                 new FilePickerFileType("Video Files") { Patterns = ["*.mkv", "*.mp4", "*.m2ts", "*.ts", "*.mov", "*.avi", "*.webm", "*.y4m"] },
+                new FilePickerFileType("Image Files") { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.tif", "*.tiff"] },
                 FilePickerFileTypes.All
             ]
         });
 
-        var path = files.FirstOrDefault()?.TryGetLocalPath();
-        if (path is not null) await OpenLocalPathAsync(path);
+        var paths = files.Select(static f => f.TryGetLocalPath()).Where(static p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
+        if (paths.Count > 0) await OpenLocalPathsAsync(paths);
+    }
+
+    private async Task OpenLocalPathsAsync(IReadOnlyList<string> paths)
+    {
+        var existing = paths.Where(File.Exists).ToList();
+        if (existing.Count == 0) return;
+
+        // Dropping or selecting 2+ media/image files builds a multi-source A/B compare script automatically.
+        var mediaOrImages = existing.Where(p =>
+        {
+            var ext = Path.GetExtension(p);
+            return MediaExtensions.Contains(ext) || ImageExtensions.Contains(ext);
+        }).ToList();
+
+        if (mediaOrImages.Count >= 2)
+        {
+            foreach (var p in mediaOrImages) PersistRecentFile(p);
+            var draft = ScriptPipeline.BuildMultiSourceDraft(mediaOrImages);
+            OpenOrCreateTab($"Compare ({mediaOrImages.Count} sources).vpy", draft, null);
+            await EvaluateAndRenderAsync(enableCompareWipe: true);
+            return;
+        }
+
+        await OpenLocalPathAsync(existing[0]);
     }
 
     private async Task OpenLocalPathAsync(string path)
@@ -822,16 +900,23 @@ public sealed partial class MainWindow : Window
         if (!File.Exists(path)) return;
         PersistRecentFile(path);
         var ext = Path.GetExtension(path);
-        if (MediaExtensions.Contains(ext))
+        if (MediaExtensions.Contains(ext) || ImageExtensions.Contains(ext))
         {
-            var draft = ScriptPipeline.BuildDraftForMediaFile(path);
+            var draft = ImageExtensions.Contains(ext)
+                ? ScriptPipeline.BuildMultiSourceDraft([path])
+                : ScriptPipeline.BuildDraftForMediaFile(path);
             OpenOrCreateTab($"{Path.GetFileNameWithoutExtension(path)}.vpy", draft, null);
             await EvaluateAndRenderAsync();
             return;
         }
 
         var text = await File.ReadAllTextAsync(path);
-        OpenOrCreateTab(Path.GetFileName(path), text, path);
+        var created = OpenOrCreateTab(Path.GetFileName(path), text, path);
+        if (created && ScriptSessionStore.Load(path) is { } savedSession)
+        {
+            _activeDoc.CurrentFrame = savedSession.LastFrame;
+            _activeDoc.ActiveOutputIndex = savedSession.ActiveOutputIndex;
+        }
         await EvaluateAndRenderAsync();
     }
 
@@ -839,14 +924,8 @@ public sealed partial class MainWindow : Window
     {
         var files = e.DataTransfer.TryGetFiles();
         if (files is null) return;
-        foreach (var item in files)
-        {
-            if (item.TryGetLocalPath() is { } localPath)
-            {
-                await OpenLocalPathAsync(localPath);
-                break;
-            }
-        }
+        var paths = files.Select(static f => f.TryGetLocalPath()).Where(static p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
+        if (paths.Count > 0) await OpenLocalPathsAsync(paths);
     }
 
     private async void OnSaveClicked(object? sender, RoutedEventArgs e) => await SaveDocumentAsync(_activeDoc, forceSaveAs: false);
@@ -1203,12 +1282,26 @@ public sealed partial class MainWindow : Window
         var lib = UserLibraryStore.Load();
 
         var builtInMenu = new MenuItem { Header = L.T("内置滤镜片段", "Built-in Filter Snippets") };
-        foreach (var snippet in UserLibraryStore.BuiltInSnippets)
+        foreach (var group in UserLibraryStore.BuiltInSnippets.GroupBy(static s => s.Category ?? "General"))
         {
-            var captured = snippet;
-            var item = new MenuItem { Header = captured.Name };
-            item.Click += (_, _) => ApplySnippetToActiveScript(captured);
-            builtInMenu.Items.Add(item);
+            var catHeader = group.Key switch
+            {
+                "Source" => L.T("源滤镜 (Source)", "Source Loaders"),
+                "Geometry" => L.T("裁切 / 缩放 / 位深", "Crop / Resize / Bit-Depth"),
+                "Denoise & Deband" => L.T("降噪与去色带 (JET)", "Denoise & Deband"),
+                "AA / IVTC / Mask" => L.T("反锯齿 / 反交错 / 蒙版", "AA / Deinterlace / IVTC / Mask"),
+                "Color & Utility" => L.T("色彩标记与常用工具", "Color Props & Utilities"),
+                _ => group.Key
+            };
+            var catMenu = new MenuItem { Header = catHeader };
+            foreach (var snippet in group)
+            {
+                var captured = snippet;
+                var item = new MenuItem { Header = captured.Name };
+                item.Click += (_, _) => ApplySnippetToActiveScript(captured);
+                catMenu.Items.Add(item);
+            }
+            builtInMenu.Items.Add(catMenu);
         }
         flyout.Items.Add(builtInMenu);
 
@@ -1516,7 +1609,9 @@ public sealed partial class MainWindow : Window
                 _activeDoc.ActiveOutputIndex,
                 _activeDoc.CurrentFrame,
                 bannerLabel ?? _activeDoc.DisplayTitle,
-                enableCompareWipe);
+                enableCompareWipe,
+                sessionScriptPath: _activeDoc.FilePath,
+                preserveSessionBinding: _stickyPreviewTarget is not null);
             UpdatePreviewStateText();
 
             var label = bannerLabel ?? $"[{eval.Outputs[0].Index}] {eval.Outputs[0].Name}";

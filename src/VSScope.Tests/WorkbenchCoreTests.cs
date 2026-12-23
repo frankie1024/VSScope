@@ -640,4 +640,70 @@ public sealed class WorkbenchCoreTests
         var filtered = FramePropsHelper.BuildDisplayLines(propsB, propsA, onlyDiffs: true, searchQuery: "pict");
         Assert.Single(filtered);
     }
+
+    [Fact]
+    public void SignatureHelp_SessionStore_And_MultiImageDraft_WorkAsExpected()
+    {
+        PluginDescriptor[] plugins =
+        [
+            new("std", "com.vapoursynth.std", "Standard", [
+                new("Crop", "clip:vnode;left:int:opt;right:int:opt;top:int:opt;bottom:int:opt", "clip:vnode")
+            ])
+        ];
+
+        // Positional arg on core.std.Crop(src, 2, ) -> index 2 = right:int:opt
+        const string call1 = "c = core.std.Crop(src, 2, ";
+        var sig1 = CompletionHelper.QuerySignatureHelp(call1, call1.Length, plugins);
+        Assert.NotNull(sig1);
+        Assert.Equal("std.Crop", sig1!.FullName);
+        Assert.Equal(2, sig1.ActiveParameterIndex);
+        Assert.StartsWith("right:", sig1.Parameters[sig1.ActiveParameterIndex]);
+
+        // Method call on clip variable shifts implicit clip arg, keyword arg jumps directly to top
+        const string call2 = "c = src.std.Crop(left=4, top=12";
+        var sig2 = CompletionHelper.QuerySignatureHelp(call2, call2.Length, plugins);
+        Assert.NotNull(sig2);
+        Assert.StartsWith("top:", sig2!.Parameters[sig2.ActiveParameterIndex]);
+
+        // Multi-image draft uses imwri.Read with fallback
+        var imgDraft = ScriptPipeline.BuildMultiSourceDraft([@"C:\shots\src.png", @"C:\shots\enc.png"]);
+        Assert.Contains("core.imwri.Read", imgDraft);
+        Assert.Contains("is_img=True", imgDraft);
+        Assert.Contains("set_output(src_a", imgDraft);
+        Assert.Contains("set_output(src_b", imgDraft);
+
+        // Categorized built-in snippets
+        Assert.True(UserLibraryStore.BuiltInSnippets.Count >= 20);
+        Assert.Contains(UserLibraryStore.BuiltInSnippets, s => s.Category == "Denoise & Deband");
+        Assert.Contains(UserLibraryStore.BuiltInSnippets, s => s.Category == "AA / IVTC / Mask");
+
+        // Per-script session persistence round-trip
+        var tmpStore = Path.Combine(Path.GetTempPath(), $"vsscope_sessions_{Guid.NewGuid():N}.json");
+        try
+        {
+            var scriptPath = Path.Combine(Path.GetTempPath(), "ep01_test.vpy");
+            var state = new ScriptSessionState(
+                ScriptPath: scriptPath,
+                LastFrame: 1234,
+                ActiveOutputIndex: 1,
+                Crop: new CropRect(0, 0, 140, 140),
+                Bookmarks: [new PersistedBasketItem(500, "00:00:20.854", "dark/I")],
+                Scenes: [new PersistedSceneRange(100, 250)],
+                Chapters: [new PersistedChapter(0, "OP")]);
+            ScriptSessionStore.Save(state, tmpStore);
+
+            var loaded = ScriptSessionStore.Load(scriptPath, tmpStore);
+            Assert.NotNull(loaded);
+            Assert.Equal(1234u, loaded!.LastFrame);
+            Assert.Equal(1, loaded.ActiveOutputIndex);
+            Assert.Equal(new CropRect(0, 0, 140, 140), loaded.Crop);
+            Assert.Single(loaded.Bookmarks!);
+            Assert.Single(loaded.Scenes!);
+            Assert.Single(loaded.Chapters!);
+        }
+        finally
+        {
+            if (File.Exists(tmpStore)) File.Delete(tmpStore);
+        }
+    }
 }

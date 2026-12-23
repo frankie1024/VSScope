@@ -916,6 +916,16 @@ impl VsFrameRef {
         read_map_int(self.runtime.vsapi, map, "_Combed").unwrap_or(0) != 0
     }
 
+    pub fn prop_int(&self, key: &str) -> Option<i64> {
+        let map = unsafe { (self.runtime.vsapi.getFramePropertiesRO)(self.ptr) };
+        read_map_int(self.runtime.vsapi, map, key)
+    }
+
+    pub fn prop_string(&self, key: &str) -> Option<String> {
+        let map = unsafe { (self.runtime.vsapi.getFramePropertiesRO)(self.ptr) };
+        read_map_string(self.runtime.vsapi, map, key)
+    }
+
     pub fn sample_pixel(&self, x: u32, y: u32, alpha: Option<&VsFrameRef>) -> PixelSample {
         let fmt = self.format();
         let w0 = self.width(0).max(1);

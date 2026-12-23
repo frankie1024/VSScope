@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
@@ -45,6 +46,7 @@ public sealed partial class PreviewWindow : Window
     private readonly LatestWinsScheduler<PipetteRequest> _pipetteScheduler;
     private readonly LatestWinsScheduler<LoupeRequest> _loupeScheduler;
     private readonly DispatcherTimer _playbackTimer = new();
+    private readonly Stopwatch _playbackClock = new();
     private readonly DispatcherTimer _blinkTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly ComparisonBasket _basket = new();
     private readonly List<SceneRange> _sceneRanges = [];
@@ -53,6 +55,13 @@ public sealed partial class PreviewWindow : Window
     private IReadOnlyList<OutputDescriptor> _outputs = [];
     private OutputDescriptor? _activeOutput;
     private uint _currentFrame;
+    private uint _playbackAnchorFrame;
+    private double _playbackSpeed = 1.0;
+    private bool _playbackDropFrames = true;
+    private uint _lastRenderedWidth;
+    private uint _lastRenderedHeight;
+    private int _gridSize;
+    private string? _sessionScriptPath;
     private uint? _pendingSceneIn;
     private bool _suppressUiEvents = true;
     private bool _isPlaying;
@@ -92,7 +101,7 @@ public sealed partial class PreviewWindow : Window
     public event Action<int, IReadOnlyList<SceneRange>>? SmartRangesRequested;
     public event Action<int, int, float, float>? SmartAlignmentRequested;
     public event Action<ComparisonNamingOptions>? NamingOptionsChanged;
-    public event Action<string>? FileDropRequested;
+    public event Action<IReadOnlyList<string>>? FilesDropRequested;
     public event Action<string, string>? ErrorReported;
     public event Action<uint>? CurrentFrameChanged;
     public event Action<int>? ActiveOutputChanged;
@@ -132,12 +141,14 @@ public sealed partial class PreviewWindow : Window
         {
             UpdateWipeHandlePosition(rect);
             UpdateCropOverlayVisual(rect);
+            UpdateGridOverlayVisual(rect);
             UpdateZoomButtonText();
         };
         CropOverlay.CropDragged += crop =>
         {
             SetCropBoxes(crop);
             UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+            PersistCurrentSession();
         };
 
         _playbackTimer.Tick += OnPlaybackTick;
@@ -161,6 +172,7 @@ public sealed partial class PreviewWindow : Window
         Closed += (_, _) =>
         {
             _isClosing = true;
+            PersistCurrentSession();
             L.LanguageChanged -= OnLanguageChanged;
             if (!_isFullscreen && WindowState == WindowState.Normal)
             {
@@ -323,10 +335,16 @@ public sealed partial class PreviewWindow : Window
         ToolTip.SetTip(ChapterMoreBtn, L.T("章节操作", "Chapter actions"));
         MenuPrevChapterItem.Header = L.T("上一章节 ([)", "Previous Chapter ([)");
         MenuNextChapterItem.Header = L.T("下一章节 (])", "Next Chapter (])");
+        MenuPrevKeyframeItem.Header = L.T("上一关键帧 I-Frame (Shift+←)", "Previous Keyframe (Shift+←)");
+        MenuNextKeyframeItem.Header = L.T("下一关键帧 I-Frame (Shift+→)", "Next Keyframe (Shift+→)");
+        MenuPrevSceneItem.Header = L.T("上一场景切点 (Alt+←)", "Previous Scene Cut (Alt+←)");
+        MenuNextSceneItem.Header = L.T("下一场景切点 (Alt+→)", "Next Scene Cut (Alt+→)");
         MenuImportChaptersItem.Header = L.T("导入 OGM 章节...", "Import OGM Chapters...");
         MenuExportChaptersItem.Header = L.T("导出 OGM 章节...", "Export OGM Chapters...");
         MenuRenameChapterItem.Header = L.T("重命名当前章节...", "Rename Current Chapter...");
         MenuRemoveChapterItem.Header = L.T("删除当前章节", "Remove Current Chapter");
+        ToolTip.SetTip(PlaybackSpeedDropDown, L.T("播放倍速与实时丢帧追赶", "Playback speed & real-time frame drop"));
+        UpdatePlaybackDropFramesMenuText();
 
         MenuCompareSingle.Header = L.T("单视图", "Single");
         MenuCompareWipe.Header = L.T("卷帘分割", "Wipe (Split)");
@@ -351,6 +369,9 @@ public sealed partial class PreviewWindow : Window
         LblFilter.Text = L.T("诊断滤镜", "Filter");
         FilterOffItem.Content = L.T("关闭 (WYSIWYG)", "Off (WYSIWYG)");
         FilterLegalItem.Content = L.T("合法范围告警", "Legal Range Alert");
+        LblFilterGain.Text = L.T("滤镜增益", "Filter Gain");
+        LblGridOverlay.Text = L.T("网格叠加", "Grid Overlay");
+        GridOffItem.Content = L.T("关闭", "Off");
         LblChroma.Text = L.T("色度核", "Chroma");
         SarToggleButton.Content = L.T("应用 SAR 显示宽高比", "Apply SAR display aspect ratio");
         FieldsToggleButton.Content = L.T("GPU 隔行分场显示", "Separate interlaced fields (GPU)");
@@ -397,9 +418,31 @@ public sealed partial class PreviewWindow : Window
         int preferredOutputIndex,
         uint preferredFrame,
         string? titleHint,
-        bool enableCompareWipe = false)
+        bool enableCompareWipe = false,
+        string? sessionScriptPath = null,
+        bool preserveSessionBinding = false)
     {
         StopPlayback();
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var sessionChanged = false;
+        if (!preserveSessionBinding)
+        {
+            if (string.IsNullOrWhiteSpace(sessionScriptPath))
+            {
+                if (_sessionScriptPath is not null)
+                {
+                    PersistCurrentSession();
+                    _sessionScriptPath = null;
+                }
+            }
+            else if (!string.Equals(_sessionScriptPath, sessionScriptPath, cmp))
+            {
+                PersistCurrentSession();
+                _sessionScriptPath = sessionScriptPath;
+                sessionChanged = true;
+            }
+        }
+
         _outputs = outputs;
         if (outputs.Count == 0)
         {
@@ -409,7 +452,13 @@ public sealed partial class PreviewWindow : Window
         }
 
         _activeOutput = outputs.FirstOrDefault(o => o.Index == preferredOutputIndex) ?? outputs[0];
+        _lastRenderedWidth = _activeOutput.Width;
+        _lastRenderedHeight = _activeOutput.Height;
         _currentFrame = preferredFrame;
+        if (sessionChanged && _sessionScriptPath is not null)
+        {
+            RestoreSessionForScript(_sessionScriptPath);
+        }
         _documentTitle = string.IsNullOrWhiteSpace(titleHint) ? _activeOutput.Name : titleHint;
         _lastDirtyEdgeReport = null;
         CropApplyRepairButton.IsVisible = false;
@@ -469,11 +518,18 @@ public sealed partial class PreviewWindow : Window
         StatusText.Text = "Worker restarting...";
     }
 
-    public void SeekToFrame(uint frame)
+    public void SeekToFrame(uint frame) => SeekToFrameCore(frame, fromPlayback: false);
+
+    private void SeekToFrameCore(uint frame, bool fromPlayback)
     {
         if (_activeOutput is null) return;
         var maxFrame = _activeOutput.NumFrames > 0 ? _activeOutput.NumFrames - 1 : 0u;
         var clamped = Math.Min(frame, maxFrame);
+        if (!fromPlayback && _isPlaying)
+        {
+            _playbackAnchorFrame = clamped;
+            _playbackClock.Restart();
+        }
         if (clamped == _currentFrame)
         {
             SyncFrameControls(clamped);
@@ -491,19 +547,15 @@ public sealed partial class PreviewWindow : Window
     {
         var files = e.DataTransfer.TryGetFiles();
         if (files is null) return;
-        foreach (var item in files)
-        {
-            if (item.TryGetLocalPath() is { } localPath)
-            {
-                FileDropRequested?.Invoke(localPath);
-                break;
-            }
-        }
+        var paths = files.Select(static f => f.TryGetLocalPath()).Where(static p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
+        if (paths.Count > 0) FilesDropRequested?.Invoke(paths);
     }
 
     private async void OnWindowKeyDown(object? sender, KeyEventArgs e)
     {
         var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
 
         if (e.Key == Key.F5)
         {
@@ -564,6 +616,22 @@ public sealed partial class PreviewWindow : Window
             case Key.Space:
                 e.Handled = true;
                 TogglePlayback();
+                break;
+            case Key.Left when shift && !ctrl && !alt:
+                e.Handled = true;
+                await JumpToMarkerAsync(-1, "keyframe");
+                break;
+            case Key.Right when shift && !ctrl && !alt:
+                e.Handled = true;
+                await JumpToMarkerAsync(1, "keyframe");
+                break;
+            case Key.Left when alt && !ctrl && !shift:
+                e.Handled = true;
+                await JumpToMarkerAsync(-1, "scene");
+                break;
+            case Key.Right when alt && !ctrl && !shift:
+                e.Handled = true;
+                await JumpToMarkerAsync(1, "scene");
                 break;
             case Key.Left:
                 e.Handled = true;
@@ -803,6 +871,105 @@ public sealed partial class PreviewWindow : Window
 
     private void OnPrevChapterClicked(object? sender, RoutedEventArgs e) => JumpToPreviousChapter();
     private void OnNextChapterClicked(object? sender, RoutedEventArgs e) => JumpToNextChapter();
+    private async void OnPrevKeyframeClicked(object? sender, RoutedEventArgs e) => await JumpToMarkerAsync(-1, "keyframe");
+    private async void OnNextKeyframeClicked(object? sender, RoutedEventArgs e) => await JumpToMarkerAsync(1, "keyframe");
+    private async void OnPrevSceneClicked(object? sender, RoutedEventArgs e) => await JumpToMarkerAsync(-1, "scene");
+    private async void OnNextSceneClicked(object? sender, RoutedEventArgs e) => await JumpToMarkerAsync(1, "scene");
+
+    private async Task JumpToMarkerAsync(int direction, string mode)
+    {
+        if (_activeOutput is null || !_worker.IsRunning || _activeOutput.NumFrames <= 1) return;
+        StopPlayback();
+        var cts = BeginOperation();
+        try
+        {
+            var isScene = mode == "scene";
+            StatusText.Text = isScene
+                ? L.T("正在搜索场景切点...", "Searching for scene cut...")
+                : L.T("正在搜索 I 帧关键帧...", "Searching for I-frame keyframe...");
+            var res = await _worker.FindNextMarkerAsync(_activeOutput.Index, _currentFrame, direction, mode, maxScan: 600, cts.Token);
+            if (_isClosing) return;
+
+            if (res.FrameNumber is { } target)
+            {
+                SeekToFrame(target);
+                StatusText.Text = L.T(
+                    $"已跳转至 #{target} ({res.Label ?? mode}，扫描 {res.ScannedFrames} 帧，{res.ElapsedMs:F1} ms)",
+                    $"Jumped to #{target} ({res.Label ?? mode}, scanned {res.ScannedFrames} in {res.ElapsedMs:F1} ms)");
+            }
+            else
+            {
+                StatusText.Text = isScene
+                    ? L.T($"向该方向扫描 {res.ScannedFrames} 帧未发现场景切点。", $"No scene cut found within {res.ScannedFrames} frames.")
+                    : L.T($"向该方向扫描 {res.ScannedFrames} 帧未发现 I 帧（源滤镜可能未写入 _PictType）。", $"No I-frame found within {res.ScannedFrames} frames (_PictType may be absent).");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText.Text = L.T("已取消跳转扫描。", "Marker search cancelled.");
+        }
+        catch (Exception ex)
+        {
+            ReportError("Marker jump failed", ex.Message);
+        }
+        finally
+        {
+            EndOperation(cts);
+        }
+    }
+
+    private void PersistCurrentSession()
+    {
+        if (string.IsNullOrWhiteSpace(_sessionScriptPath)) return;
+        try
+        {
+            var crop = CurrentCropRect();
+            var state = new ScriptSessionState(
+                ScriptPath: _sessionScriptPath,
+                LastFrame: _currentFrame,
+                ActiveOutputIndex: _activeOutput?.Index ?? 0,
+                Crop: crop.IsEmpty ? null : crop,
+                Bookmarks: _basket.Items.Select(static i => new PersistedBasketItem(i.FrameNumber, i.Timecode, i.Tag)).ToArray(),
+                Scenes: _sceneRanges.Select(static r => new PersistedSceneRange(r.StartFrame, r.EndFrame)).ToArray(),
+                Chapters: _chapters.Select(static c => new PersistedChapter(c.FrameNumber, c.Name)).ToArray());
+            ScriptSessionStore.Save(state);
+        }
+        catch { }
+    }
+
+    private void RestoreSessionForScript(string scriptPath)
+    {
+        var saved = ScriptSessionStore.Load(scriptPath);
+        _basket.Clear();
+        _sceneRanges.Clear();
+        _chapters.Clear();
+        SetCropBoxes(new CropRect(0, 0, 0, 0));
+
+        if (saved is not null)
+        {
+            if (saved.Bookmarks is not null)
+            {
+                foreach (var b in saved.Bookmarks) _basket.Add(b.FrameNumber, b.Timecode, b.Tag);
+            }
+            if (saved.Scenes is not null)
+            {
+                foreach (var r in saved.Scenes) _sceneRanges.Add(new SceneRange(r.StartFrame, r.EndFrame));
+            }
+            if (saved.Chapters is not null)
+            {
+                foreach (var c in saved.Chapters) _chapters.Add(new ChapterEntry(c.FrameNumber, c.Name));
+            }
+            if (saved.Crop is { IsEmpty: false } crop)
+            {
+                SetCropBoxes(crop);
+            }
+        }
+
+        RebuildBasketList();
+        RebuildSceneRangesList();
+        UpdateChapterUi();
+        UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+    }
 
     private void JumpToPreviousChapter()
     {
@@ -819,6 +986,7 @@ public sealed partial class PreviewWindow : Window
         if (_activeOutput is null) return;
         ChapterHelper.Upsert(_chapters, _currentFrame);
         UpdateChapterUi();
+        PersistCurrentSession();
         StatusText.Text = $"Added chapter at frame #{_currentFrame} ({_chapters.Count} total).";
     }
 
@@ -832,6 +1000,7 @@ public sealed partial class PreviewWindow : Window
         if (removed > 0)
         {
             UpdateChapterUi();
+            PersistCurrentSession();
             StatusText.Text = $"Removed chapter ({_chapters.Count} remaining).";
         }
     }
@@ -870,6 +1039,7 @@ public sealed partial class PreviewWindow : Window
         {
             ChapterHelper.Upsert(_chapters, frame, ChapterRenameBox.Text.Trim());
             UpdateChapterUi();
+            PersistCurrentSession();
             StatusText.Text = $"Renamed chapter at #{frame} to '{ChapterRenameBox.Text.Trim()}'.";
         }
         CancelChapterRename();
@@ -906,6 +1076,7 @@ public sealed partial class PreviewWindow : Window
             _chapters.Clear();
             _chapters.AddRange(parsed);
             UpdateChapterUi();
+            PersistCurrentSession();
             StatusText.Text = $"Imported {_chapters.Count} chapter(s) from {Path.GetFileName(path)}.";
         }
         catch (Exception ex)
@@ -994,6 +1165,50 @@ public sealed partial class PreviewWindow : Window
 
     private void OnPlayPauseClicked(object? sender, RoutedEventArgs e) => TogglePlayback();
 
+    private void OnPlaybackSpeedClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: string tag }) return;
+        if (!double.TryParse(tag, System.Globalization.CultureInfo.InvariantCulture, out var speed)) return;
+        _playbackSpeed = Math.Clamp(speed, 0.25, 4.0);
+        PlaybackSpeedDropDown.Content = $"{_playbackSpeed:0.##}×";
+        if (_isPlaying)
+        {
+            _playbackAnchorFrame = _currentFrame;
+            _playbackClock.Restart();
+            UpdatePlaybackTimerInterval();
+        }
+    }
+
+    private void OnTogglePlaybackDropFramesClicked(object? sender, RoutedEventArgs e)
+    {
+        _playbackDropFrames = !_playbackDropFrames;
+        UpdatePlaybackDropFramesMenuText();
+        if (_isPlaying)
+        {
+            _playbackAnchorFrame = _currentFrame;
+            _playbackClock.Restart();
+            UpdatePlaybackTimerInterval();
+        }
+    }
+
+    private void UpdatePlaybackDropFramesMenuText()
+    {
+        PlaybackDropFramesMenuItem.Header = _playbackDropFrames
+            ? L.T("✓ 丢帧保实时倍速", "✓ Drop frames (Real-time)")
+            : L.T("逐帧播放（不丢帧）", "Play every frame (No drop)");
+    }
+
+    private void UpdatePlaybackTimerInterval()
+    {
+        var fps = _activeOutput is { FpsNum: > 0, FpsDen: > 0 }
+            ? (double)_activeOutput.FpsNum / _activeOutput.FpsDen
+            : 24.0;
+        var targetFps = Math.Clamp(fps * _playbackSpeed, 1.0, 120.0);
+        _playbackTimer.Interval = _playbackDropFrames
+            ? TimeSpan.FromMilliseconds(16)
+            : TimeSpan.FromSeconds(1.0 / targetFps);
+    }
+
     private void TogglePlayback()
     {
         if (_isPlaying)
@@ -1003,10 +1218,9 @@ public sealed partial class PreviewWindow : Window
         }
         if (_activeOutput is null || _activeOutput.NumFrames <= 1) return;
 
-        var fps = _activeOutput.FpsNum > 0 && _activeOutput.FpsDen > 0
-            ? (double)_activeOutput.FpsNum / _activeOutput.FpsDen
-            : 24.0;
-        _playbackTimer.Interval = TimeSpan.FromSeconds(1.0 / Math.Clamp(fps, 1.0, 120.0));
+        _playbackAnchorFrame = _currentFrame;
+        _playbackClock.Restart();
+        UpdatePlaybackTimerInterval();
         _isPlaying = true;
         PlayPauseIcon.Symbol = Symbol.Pause;
         _playbackTimer.Start();
@@ -1016,6 +1230,7 @@ public sealed partial class PreviewWindow : Window
     {
         _isPlaying = false;
         _playbackTimer.Stop();
+        _playbackClock.Stop();
         PlayPauseIcon.Symbol = Symbol.Play;
     }
 
@@ -1026,9 +1241,24 @@ public sealed partial class PreviewWindow : Window
             StopPlayback();
             return;
         }
+
+        if (_playbackDropFrames)
+        {
+            var fps = _activeOutput.FpsNum > 0 && _activeOutput.FpsDen > 0
+                ? (double)_activeOutput.FpsNum / _activeOutput.FpsDen
+                : 24.0;
+            var elapsedFrames = (long)Math.Floor(_playbackClock.Elapsed.TotalSeconds * fps * _playbackSpeed);
+            var target = (uint)((_playbackAnchorFrame + elapsedFrames) % _activeOutput.NumFrames);
+            if (target != _currentFrame)
+            {
+                SeekToFrameCore(target, fromPlayback: true);
+            }
+            return;
+        }
+
         var next = _currentFrame + 1;
         if (next >= _activeOutput.NumFrames) next = 0;
-        SeekToFrame(next);
+        SeekToFrameCore(next, fromPlayback: true);
     }
 
     private void OnZoomPresetClicked(object? sender, RoutedEventArgs e)
@@ -1091,6 +1321,7 @@ public sealed partial class PreviewWindow : Window
     {
         if (_suppressUiEvents) return;
         UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+        PersistCurrentSession();
     }
 
     private void OnCropModeChanged(object? sender, SelectionChangedEventArgs e)
@@ -1273,6 +1504,7 @@ public sealed partial class PreviewWindow : Window
         if (_basket.Add(_currentFrame, tc))
         {
             RebuildBasketList();
+            PersistCurrentSession();
             BasketStatusText.Text = $"Bookmarked frame #{_currentFrame} ({_basket.Items.Count} total).";
             StatusText.Text = BasketStatusText.Text;
         }
@@ -1282,6 +1514,7 @@ public sealed partial class PreviewWindow : Window
     {
         _basket.Clear();
         RebuildBasketList();
+        PersistCurrentSession();
         SlowPicsResultPanel.IsVisible = false;
         _lastSlowPicsUrl = null;
         BasketStatusText.Text = "Basket cleared.";
@@ -1508,6 +1741,7 @@ public sealed partial class PreviewWindow : Window
             {
                 _basket.Remove(item.FrameNumber);
                 RebuildBasketList();
+                PersistCurrentSession();
             };
             Grid.SetColumn(delBtn, 1);
             row.Children.Add(jumpBtn);
@@ -1849,6 +2083,7 @@ public sealed partial class PreviewWindow : Window
         _sceneRanges.Add(SceneRangeHelper.Normalize(start, _currentFrame));
         _sceneRanges.Sort((a, b) => a.StartFrame.CompareTo(b.StartFrame));
         RebuildSceneRangesList();
+        PersistCurrentSession();
     }
 
     private void OnSceneClearClicked(object? sender, RoutedEventArgs e)
@@ -1857,6 +2092,7 @@ public sealed partial class PreviewWindow : Window
         PendingSceneInText.IsVisible = false;
         _sceneRanges.Clear();
         RebuildSceneRangesList();
+        PersistCurrentSession();
     }
 
     private void RebuildSceneRangesList()
@@ -1880,6 +2116,7 @@ public sealed partial class PreviewWindow : Window
             {
                 _sceneRanges.Remove(range);
                 RebuildSceneRangesList();
+                PersistCurrentSession();
             };
             Grid.SetColumn(delBtn, 1);
             row.Children.Add(jumpBtn);
@@ -1932,6 +2169,7 @@ public sealed partial class PreviewWindow : Window
     {
         if (_suppressUiEvents) return;
         UpdateNitsVisibility();
+        UpdateFilterGainVisibility();
         ScheduleActiveFrameRender();
     }
 
@@ -1942,6 +2180,34 @@ public sealed partial class PreviewWindow : Window
         if (_suppressUiEvents || TargetNitsText is null) return;
         TargetNitsText.Text = $"{Math.Round(e.NewValue):0} nit";
         ScheduleActiveFrameRender();
+    }
+
+    private void OnFilterGainChanged(object? sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_suppressUiEvents || FilterGainText is null) return;
+        FilterGainText.Text = $"{e.NewValue:0.0}×";
+        ScheduleActiveFrameRender();
+    }
+
+    private void OnGridOverlayChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        var tag = (GridOverlayComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        _gridSize = int.TryParse(tag, out var g) ? g : 0;
+        UpdateGridOverlayVisual(PreviewHost.CurrentDisplayRect);
+        ScheduleActiveFrameRender();
+    }
+
+    private void UpdateGridOverlayVisual(Rect displayRect)
+    {
+        var w = _lastRenderedWidth > 0 ? _lastRenderedWidth : (_activeOutput?.Width ?? 0);
+        var h = _lastRenderedHeight > 0 ? _lastRenderedHeight : (_activeOutput?.Height ?? 0);
+        if (w == 0 || h == 0)
+        {
+            GridOverlay.UpdateState(displayRect, 0, 0, 0);
+            return;
+        }
+        GridOverlay.UpdateState(displayRect, w, h, _gridSize);
     }
 
     private void OnAlphaModeButtonClicked(object? sender, RoutedEventArgs e)
@@ -1993,9 +2259,15 @@ public sealed partial class PreviewWindow : Window
             ToneMapComboBox.SelectedIndex = 0;
             PlaneComboBox.SelectedIndex = 0;
             FilterComboBox.SelectedIndex = 0;
+            FilterGainSlider.Value = 1.0;
+            FilterGainText.Text = "1.0×";
+            GridOverlayComboBox.SelectedIndex = 0;
+            _gridSize = 0;
             FieldsToggleButton.IsChecked = false;
             SetAlphaMode("none");
             UpdateNitsVisibility();
+            UpdateFilterGainVisibility();
+            UpdateGridOverlayVisual(PreviewHost.CurrentDisplayRect);
         }
         finally
         {
@@ -2011,6 +2283,13 @@ public sealed partial class PreviewWindow : Window
         NitsPanel.IsVisible = mode is "bt2390" or "mobius" or "reinhard" or "clip";
     }
 
+    private void UpdateFilterGainVisibility()
+    {
+        if (FilterGainPanel is null) return;
+        var filter = (FilterComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "none";
+        FilterGainPanel.IsVisible = filter is "shadow_boost" or "edge_highlight";
+    }
+
     private RenderViewParams CurrentViewParams()
     {
         var toneMap = (ToneMapComboBox?.SelectedItem as ComboBoxItem)?.Tag as string ?? "passthrough";
@@ -2018,6 +2297,7 @@ public sealed partial class PreviewWindow : Window
         var filter = (FilterComboBox?.SelectedItem as ComboBoxItem)?.Tag as string ?? "none";
         var kernel = (ChromaKernelComboBox?.SelectedItem as ComboBoxItem)?.Tag as string ?? "bicubic";
         var nits = (float)(TargetNitsSlider?.Value ?? 203.0);
+        var gain = (float)(FilterGainSlider?.Value ?? 1.0);
         var fields = FieldsToggleButton?.IsChecked == true;
         return new RenderViewParams(
             ChromaKernel: kernel,
@@ -2027,7 +2307,8 @@ public sealed partial class PreviewWindow : Window
             DisplayFilter: filter,
             DitherMode: _ditherMode,
             SeparateFields: fields,
-            AlphaMode: _alphaMode);
+            AlphaMode: _alphaMode,
+            FilterGain: gain);
     }
 
     private async void OnPinSnapshotClicked(object? sender, RoutedEventArgs e)
@@ -2388,6 +2669,8 @@ public sealed partial class PreviewWindow : Window
             if (req.Compare is null && !ReferenceEquals(_activeOutput, output)) return;
             var w = (int)rendered.Width;
             var h = (int)rendered.Height;
+            _lastRenderedWidth = rendered.Width;
+            _lastRenderedHeight = rendered.Height;
 
             if (rendered.ExternalSurface is { } ext)
             {
@@ -2407,6 +2690,7 @@ public sealed partial class PreviewWindow : Window
                 UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
             }
             UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+            UpdateGridOverlayVisual(PreviewHost.CurrentDisplayRect);
             UpdatePreviewMetrics(output, rendered, req.View);
         });
     }
@@ -2434,7 +2718,13 @@ public sealed partial class PreviewWindow : Window
         if (view.ToneMapMode != "passthrough") badges.Add($"HDR:{view.ToneMapMode.ToUpperInvariant()}({view.TargetPeakNits:0}nit)");
         if (view.PlaneMode != "color") badges.Add($"Plane:{view.PlaneMode}");
         if (view.AlphaMode != "none") badges.Add($"Alpha:{view.AlphaMode}");
-        if (view.DisplayFilter != "none") badges.Add($"Filter:{view.DisplayFilter}");
+        if (view.DisplayFilter != "none")
+        {
+            badges.Add(view.DisplayFilter is "shadow_boost" or "edge_highlight" && view.FilterGain > 1.05f
+                ? $"Filter:{view.DisplayFilter}({view.FilterGain:0.#}×)"
+                : $"Filter:{view.DisplayFilter}");
+        }
+        if (_gridSize > 0) badges.Add($"Grid:{_gridSize}×{_gridSize}");
         if (view.SeparateFields) badges.Add("SeparateFields");
         if (VideoMetrics.IsDolbyVisionProfile5Likely(rendered.Color)) badges.Add("DV Profile 5 (IPTPQc2)");
 

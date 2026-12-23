@@ -74,6 +74,10 @@ struct RenderUniforms {
     alpha_raw_scale: f32,
     alpha_max_int: f32,
     alpha_sample_type: u32,
+    filter_gain: f32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 }
 
 #[repr(C)]
@@ -1256,6 +1260,10 @@ impl VulkanVideoPipeline {
             alpha_raw_scale,
             alpha_max_int,
             alpha_sample_type,
+            filter_gain: view.filter_gain.clamp(1.0, 8.0),
+            _pad0: 0,
+            _pad1: 0,
+            _pad2: 0,
         };
         let u_bytes = bytemuck::bytes_of(&uniforms);
         unsafe {

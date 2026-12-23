@@ -714,6 +714,36 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     })?,
                 }
             }
+            WorkerRequest::FindNextMarker {
+                request_id,
+                output_index,
+                start_frame,
+                direction,
+                mode,
+                max_scan,
+            } => {
+                let t0 = Instant::now();
+                match analysis::find_next_marker(
+                    &session,
+                    output_index,
+                    start_frame,
+                    direction,
+                    &mode,
+                    max_scan,
+                ) {
+                    Ok(res) => emit(&WorkerResponse::MarkerFound {
+                        request_id,
+                        frame_number: res.frame_number,
+                        label: res.label,
+                        scanned_frames: res.scanned_frames,
+                        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                    })?,
+                    Err(e) => emit(&WorkerResponse::Error {
+                        request_id,
+                        message: e.to_string(),
+                    })?,
+                }
+            }
             WorkerRequest::IntrospectPlugins { request_id } => {
                 let t0 = Instant::now();
                 cached_plugins = session.introspect_plugins();
@@ -1199,5 +1229,60 @@ yuv.set_output(0)
             assert_eq!(rgba_ap[4 * 4], 255);
             assert_eq!(rgba_ap[48 * 4], 0);
         }
+    }
+
+    #[test]
+    fn find_next_marker_keyframes_and_scene_cuts_and_filter_gain() {
+        let runtime = VsRuntime::load(None).expect("load VS");
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+dark = core.std.BlankClip(width=64, height=64, format=vs.YUV420P8, length=10, color=[30, 128, 128]).std.SetFrameProps(_PictType="B")
+bright = core.std.BlankClip(width=64, height=64, format=vs.YUV420P8, length=10, color=[210, 128, 128]).std.SetFrameProps(_PictType="B")
+c = dark + bright
+def tag(n, f):
+    fout = f.copy()
+    if n in (0, 6, 14):
+        fout.props["_PictType"] = "I"
+    return fout
+c = c.std.ModifyFrame(c, tag)
+c.set_output(0)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "markers.vpy", None, false)
+            .expect("eval markers");
+
+        let kf_next = analysis::find_next_marker(&sess, 0, 1, 1, "keyframe", 50).expect("kf next");
+        assert_eq!(kf_next.frame_number, Some(6));
+        let kf_prev = analysis::find_next_marker(&sess, 0, 14, -1, "keyframe", 50).expect("kf prev");
+        assert_eq!(kf_prev.frame_number, Some(6));
+
+        let sc_next = analysis::find_next_marker(&sess, 0, 2, 1, "scene", 50).expect("scene next");
+        assert_eq!(sc_next.frame_number, Some(10));
+        let sc_prev = analysis::find_next_marker(&sess, 0, 15, -1, "scene", 50).expect("scene prev");
+        assert_eq!(sc_prev.frame_number, Some(10));
+
+        // Verify ShadowBoost filter_gain=4.0 lifts dark luma higher than gain=1.0
+        let f_dark = sess.get_frame(0, 0).expect("dark frame");
+        let color = f_dark.color_props();
+        let adapters = VulkanVideoPipeline::enumerate_gpus().expect("enum gpus");
+        let mut pipe = VulkanVideoPipeline::new_for_adapter_index(adapters[0].index).expect("vk");
+        let v1 = vsscope_proto::RenderViewParams {
+            display_filter: vsscope_proto::DisplayFilter::ShadowBoost,
+            filter_gain: 1.0,
+            dither_mode: vsscope_proto::DitherMode::None,
+            ..Default::default()
+        };
+        pipe.render_frame(&f_dark, None, &color, &v1, false, true).expect("g1");
+        let r1 = pipe.output_rgba_slice(64, 64)[0];
+
+        let v4 = vsscope_proto::RenderViewParams {
+            display_filter: vsscope_proto::DisplayFilter::ShadowBoost,
+            filter_gain: 4.0,
+            dither_mode: vsscope_proto::DitherMode::None,
+            ..Default::default()
+        };
+        pipe.render_frame(&f_dark, None, &color, &v4, false, true).expect("g4");
+        let r4 = pipe.output_rgba_slice(64, 64)[0];
+        assert!(r4 > r1 + 15, "expected gain 4.0 ({r4}) > gain 1.0 ({r1})");
     }
 }
