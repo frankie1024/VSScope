@@ -169,4 +169,39 @@ public sealed class WorkbenchCoreTests
         Assert.True(basket.Add(10, "00:00:00.417"));
         Assert.Equal([10u, 120u], basket.Items.Select(i => i.FrameNumber).ToArray());
     }
+
+    [Fact]
+    public void ChapterHelper_ParsesExportsAndNavigatesOgmChapters()
+    {
+        const string ogm = """
+            CHAPTER01=00:00:00.000
+            CHAPTER01NAME=Intro
+            CHAPTER02=00:00:10.010
+            CHAPTER02NAME=Opening
+            CHAPTER03=00:01:00.060
+            CHAPTER03NAME=Part A
+            """;
+
+        var parsed = ChapterHelper.ParseOgmChapters(ogm, 24000, 1001, maxFrame: 2000);
+        Assert.Equal(3, parsed.Count);
+        Assert.Equal(0u, parsed[0].FrameNumber);
+        Assert.Equal("Intro", parsed[0].Name);
+        Assert.Equal(240u, parsed[1].FrameNumber);
+        Assert.Equal("Opening", parsed[1].Name);
+        Assert.Equal(1440u, parsed[2].FrameNumber);
+
+        Assert.Equal(240u, ChapterHelper.FindNext(parsed, 100)?.FrameNumber);
+        Assert.Equal(240u, ChapterHelper.FindPrevious(parsed, 500)?.FrameNumber);
+        Assert.Null(ChapterHelper.FindPrevious(parsed, 0));
+        Assert.Null(ChapterHelper.FindNext(parsed, 1440));
+
+        var exported = ChapterHelper.ExportOgmChapters(parsed, 24000, 1001);
+        Assert.Contains("CHAPTER01=00:00:00.000", exported);
+        Assert.Contains("CHAPTER02NAME=Opening", exported);
+        Assert.Contains("CHAPTER03=00:01:00.060", exported);
+
+        var list = parsed.ToList();
+        ChapterHelper.Upsert(list, 500, "Mid");
+        Assert.Equal([0u, 240u, 500u, 1440u], list.Select(c => c.FrameNumber).ToArray());
+    }
 }

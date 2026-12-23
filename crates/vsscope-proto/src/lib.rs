@@ -232,6 +232,21 @@ impl Default for CompareParams {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginFunctionDescriptor {
+    pub name: String,
+    pub arguments: String,
+    pub return_type: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginDescriptor {
+    pub namespace: String,
+    pub identifier: String,
+    pub name: String,
+    pub functions: Vec<PluginFunctionDescriptor>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CropRect {
     pub left: u32,
@@ -315,6 +330,11 @@ pub enum WorkerRequest {
         path: String,
         crop: Option<CropRect>,
     },
+    AutoCrop {
+        request_id: u64,
+        output_index: i32,
+        sample_count: u32,
+    },
     IntrospectPlugins {
         request_id: u64,
     },
@@ -374,10 +394,17 @@ pub enum WorkerResponse {
         height: u32,
         elapsed_ms: f64,
     },
+    AutoCropDetected {
+        request_id: u64,
+        crop: CropRect,
+        sampled_frames: u32,
+        elapsed_ms: f64,
+    },
     PluginsIntrospected {
         request_id: u64,
         plugin_count: usize,
         elapsed_ms: f64,
+        plugins: Vec<PluginDescriptor>,
     },
     Error {
         request_id: u64,

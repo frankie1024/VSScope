@@ -271,6 +271,45 @@ public sealed class WorkerClient : IAsyncDisposable
             root.GetProperty("elapsed_ms").GetDouble());
     }
 
+    public async Task<AutoCropResult> AutoCropAsync(
+        int outputIndex,
+        uint sampleCount = 12,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerAutoCropRequest("auto_crop", reqId, outputIndex, sampleCount),
+            WorkerJsonContext.Default.WorkerAutoCropRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "auto_crop_detected");
+        var crop = JsonSerializer.Deserialize(
+            root.GetProperty("crop").GetRawText(),
+            WorkerJsonContext.Default.CropRect) ?? new CropRect(0, 0, 0, 0);
+        return new AutoCropResult(
+            crop,
+            root.GetProperty("sampled_frames").GetUInt32(),
+            root.GetProperty("elapsed_ms").GetDouble());
+    }
+
+    public async Task<PluginsIntrospectedResult> IntrospectPluginsAsync(CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerIntrospectPluginsRequest("introspect_plugins", reqId),
+            WorkerJsonContext.Default.WorkerIntrospectPluginsRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "plugins_introspected");
+        var plugins = JsonSerializer.Deserialize(
+            root.GetProperty("plugins").GetRawText(),
+            WorkerJsonContext.Default.PluginDescriptorArray) ?? [];
+        return new PluginsIntrospectedResult(
+            root.GetProperty("plugin_count").GetInt32(),
+            root.GetProperty("elapsed_ms").GetDouble(),
+            plugins);
+    }
+
     private static JsonElement EnsureOkEvent(JsonElement root, string expectedEvent)
     {
         var ev = root.GetProperty("event").GetString();

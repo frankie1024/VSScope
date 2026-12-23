@@ -73,6 +73,24 @@ public sealed record PatchSampleResult(uint Width, uint Height, byte[] Rgba);
 
 public sealed record PngExportResult(string Path, uint Width, uint Height, double ElapsedMs);
 
+public sealed record AutoCropResult(CropRect Crop, uint SampledFrames, double ElapsedMs);
+
+public sealed record PluginFunctionDescriptor(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("arguments")] string Arguments,
+    [property: JsonPropertyName("return_type")] string ReturnType);
+
+public sealed record PluginDescriptor(
+    [property: JsonPropertyName("namespace")] string Namespace,
+    [property: JsonPropertyName("identifier")] string Identifier,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("functions")] IReadOnlyList<PluginFunctionDescriptor> Functions);
+
+public sealed record PluginsIntrospectedResult(
+    int PluginCount,
+    double ElapsedMs,
+    IReadOnlyList<PluginDescriptor> Plugins);
+
 public sealed record FramePropertyEntry(
     [property: JsonPropertyName("key")] string Key,
     [property: JsonPropertyName("value")] string Value);
@@ -178,6 +196,16 @@ internal sealed record WorkerExportPngRequest(
     [property: JsonPropertyName("path")] string Path,
     [property: JsonPropertyName("crop")] CropRect? Crop);
 
+internal sealed record WorkerAutoCropRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("output_index")] int OutputIndex,
+    [property: JsonPropertyName("sample_count")] uint SampleCount);
+
+internal sealed record WorkerIntrospectPluginsRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId);
+
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(WorkerInitRequest))]
 [JsonSerializable(typeof(WorkerEvalScriptRequest))]
@@ -187,10 +215,13 @@ internal sealed record WorkerExportPngRequest(
 [JsonSerializable(typeof(WorkerSamplePixelRequest))]
 [JsonSerializable(typeof(WorkerSamplePatchRequest))]
 [JsonSerializable(typeof(WorkerExportPngRequest))]
+[JsonSerializable(typeof(WorkerAutoCropRequest))]
+[JsonSerializable(typeof(WorkerIntrospectPluginsRequest))]
 [JsonSerializable(typeof(CropRect))]
 [JsonSerializable(typeof(OutputDescriptor[]))]
 [JsonSerializable(typeof(SharedSurfaceInfo))]
 [JsonSerializable(typeof(FrameColorProps))]
 [JsonSerializable(typeof(FramePropertyEntry[]))]
 [JsonSerializable(typeof(PixelSample))]
+[JsonSerializable(typeof(PluginDescriptor[]))]
 internal sealed partial class WorkerJsonContext : JsonSerializerContext;

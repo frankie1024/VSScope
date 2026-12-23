@@ -1,3 +1,4 @@
+mod autocrop;
 mod bench_m0;
 mod export;
 mod shm;
@@ -8,7 +9,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use vsscope_gpu::{CompareSlotInput, VulkanVideoPipeline};
-use vsscope_proto::{PlaneViewMode, WorkerRequest, WorkerResponse};
+use vsscope_proto::{
+    PlaneViewMode, PluginDescriptor, PluginFunctionDescriptor, WorkerRequest, WorkerResponse,
+};
 use vsscope_vs_sys::{VsFrameRef, VsRuntime, VsScriptSession};
 
 fn fetch_cached_frame(
@@ -543,13 +546,51 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     })?,
                 }
             }
+            WorkerRequest::AutoCrop {
+                request_id,
+                output_index,
+                sample_count,
+            } => {
+                let t0 = Instant::now();
+                match autocrop::detect_auto_crop(&session, output_index, sample_count) {
+                    Ok((crop, sampled_frames)) => emit(&WorkerResponse::AutoCropDetected {
+                        request_id,
+                        crop,
+                        sampled_frames,
+                        elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                    })?,
+                    Err(e) => emit(&WorkerResponse::Error {
+                        request_id,
+                        message: e.to_string(),
+                    })?,
+                }
+            }
             WorkerRequest::IntrospectPlugins { request_id } => {
                 let t0 = Instant::now();
-                let plugins = session.introspect_plugins();
+                let mut plugins: Vec<PluginDescriptor> = session
+                    .introspect_plugins()
+                    .into_iter()
+                    .map(|p| PluginDescriptor {
+                        namespace: p.namespace,
+                        identifier: p.identifier,
+                        name: p.name,
+                        functions: p
+                            .functions
+                            .into_iter()
+                            .map(|f| PluginFunctionDescriptor {
+                                name: f.name,
+                                arguments: f.arguments,
+                                return_type: f.return_type,
+                            })
+                            .collect(),
+                    })
+                    .collect();
+                plugins.sort_by(|a, b| a.namespace.cmp(&b.namespace));
                 emit(&WorkerResponse::PluginsIntrospected {
                     request_id,
                     plugin_count: plugins.len(),
                     elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                    plugins,
                 })?;
             }
             WorkerRequest::Shutdown => break,
@@ -725,6 +766,32 @@ clip.set_output(0)
         assert_eq!((pw, ph), (15, 15));
         assert_eq!(patch.len(), 15 * 15 * 4);
         assert_eq!(patch[3], 255);
+    }
+
+    #[test]
+    fn auto_crop_detects_letterbox_bars() {
+        let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+inner = core.std.BlankClip(width=280, height=140, format=vs.YUV420P10, length=20, color=[512, 512, 512])
+padded = inner.std.AddBorders(left=20, right=20, top=20, bottom=20, color=[64, 512, 512])
+padded = padded.std.SetFrameProps(_Range=0)
+padded.set_output(0)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "crop.vpy", None, false)
+            .expect("eval");
+        let (crop, sampled) = autocrop::detect_auto_crop(&sess, 0, 6).expect("autocrop");
+        assert!(sampled >= 1);
+        assert_eq!(
+            crop,
+            vsscope_proto::CropRect {
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: 20
+            }
+        );
     }
 
     #[cfg(windows)]

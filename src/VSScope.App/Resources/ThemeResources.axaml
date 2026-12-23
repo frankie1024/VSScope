@@ -18,6 +18,8 @@
       <SolidColorBrush x:Key="AppErrorBrush" Color="{DynamicResource SystemFillColorCritical}" />
       <SolidColorBrush x:Key="CompareSlotABrush" Color="#FF0288D1" />
       <SolidColorBrush x:Key="CompareSlotBBrush" Color="#FFEF6C00" />
+      <SolidColorBrush x:Key="ChapterTickBrush" Color="#FF8D711F" />
+      <SolidColorBrush x:Key="ChapterTickActiveBrush" Color="#FFA04E19" />
     </ResourceDictionary>
 
     <ResourceDictionary x:Key="Dark">
@@ -32,6 +34,8 @@
       <SolidColorBrush x:Key="AppErrorBrush" Color="{DynamicResource SystemFillColorCritical}" />
       <SolidColorBrush x:Key="CompareSlotABrush" Color="#FF4FC3F7" />
       <SolidColorBrush x:Key="CompareSlotBBrush" Color="#FFFFB74D" />
+      <SolidColorBrush x:Key="ChapterTickBrush" Color="#FFB49A59" />
+      <SolidColorBrush x:Key="ChapterTickActiveBrush" Color="#FFE6B578" />
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
 </ResourceDictionary>

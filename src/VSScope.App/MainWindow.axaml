@@ -428,6 +428,7 @@
               <TextBlock Text="B" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
               <NumericUpDown x:Name="CropBottomBox" Width="78" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
             </StackPanel>
+            <Button x:Name="CropAutoDetectButton" Content="Auto Detect" Margin="0,0,6,2" Padding="8,4" Click="OnCropAutoDetectClicked" ToolTip.Tip="Sample frames and detect black letterbox/pillarbox borders" />
             <Button Content="Align Mod" Margin="0,0,6,2" Padding="8,4" Click="OnCropAlignClicked" />
             <Button Content="Reset" Margin="0,0,6,2" Padding="8,4" Click="OnCropResetClicked" />
             <Button Classes="accent" Content="Insert std.Crop" Margin="0,0,8,2" Padding="8,4" Click="OnInsertCropClicked" />
@@ -499,7 +500,7 @@
                 BorderThickness="{StaticResource AppCardBorderThickness}"
                 CornerRadius="{StaticResource AppCardCornerRadius}"
                 Padding="10,8">
-          <Grid RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
+          <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6">
             <!-- Row 1: Output, Frame, Zoom, SAR, View / HDR / Diagnostic Controls -->
             <WrapPanel Orientation="Horizontal">
               <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,10,4">
@@ -604,8 +605,26 @@
               <Button Grid.Column="4" Content="&gt;|" Padding="8,4" Click="OnLastFrameClicked" ToolTip.Tip="Last frame (End)" />
               <TextBlock Grid.Column="5" Text="Step" VerticalAlignment="Center" FontSize="12" Margin="4,0,0,0" Foreground="{DynamicResource SubtleTextBrush}" />
               <NumericUpDown Grid.Column="6" x:Name="StepSizeBox" Minimum="1" Maximum="1000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" />
-              <Slider Grid.Column="7" x:Name="FrameSlider" Minimum="0" Maximum="0" Value="0" ValueChanged="OnFrameSliderChanged" VerticalAlignment="Center" />
+              <Grid Grid.Column="7" VerticalAlignment="Center">
+                <controls:ChapterTimelineTrack x:Name="ChapterTrack" Height="22" VerticalAlignment="Center" />
+                <Slider x:Name="FrameSlider" Minimum="0" Maximum="0" Value="0" ValueChanged="OnFrameSliderChanged" VerticalAlignment="Center" />
+              </Grid>
             </Grid>
+
+            <!-- Row 4: Compact Chapter Navigation & OGM Import/Export -->
+            <WrapPanel Grid.Row="3" Orientation="Horizontal">
+              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,8,0" VerticalAlignment="Center">
+                <TextBlock Text="Ch" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+                <ComboBox x:Name="ChapterComboBox" Width="170" SelectionChanged="OnChapterSelectionChanged" ToolTip.Tip="Jump to chapter" />
+              </StackPanel>
+              <Button Content="&lt;Ch" Margin="0,0,4,0" Padding="7,3" Click="OnPrevChapterClicked" ToolTip.Tip="Previous chapter ([)" />
+              <Button Content="Ch&gt;" Margin="0,0,6,0" Padding="7,3" Click="OnNextChapterClicked" ToolTip.Tip="Next chapter (])" />
+              <Button Content="+Ch" Margin="0,0,4,0" Padding="7,3" Click="OnAddChapterClicked" ToolTip.Tip="Add chapter at current frame" />
+              <Button Content="-Ch" Margin="0,0,8,0" Padding="7,3" Click="OnRemoveChapterClicked" ToolTip.Tip="Remove chapter at current frame" />
+              <Button Content="Import OGM" Margin="0,0,4,0" Padding="7,3" Click="OnImportChaptersClicked" ToolTip.Tip="Import OGM chapter file (.txt)" />
+              <Button Content="Export OGM" Margin="0,0,8,0" Padding="7,3" Click="OnExportChaptersClicked" ToolTip.Tip="Export OGM chapter file (.txt)" />
+              <TextBlock x:Name="ChapterStatusText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Text="0 chapters" />
+            </WrapPanel>
           </Grid>
         </Border>
       </Grid>

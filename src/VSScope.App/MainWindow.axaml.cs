@@ -65,6 +65,7 @@ public sealed partial class MainWindow : Window
     private readonly StringBuilder _logBuffer = new();
     private readonly ComparisonBasket _basket = new();
     private readonly List<SceneRange> _sceneRanges = [];
+    private readonly List<ChapterEntry> _chapters = [];
     private uint? _pendingSceneIn;
 
     private ScriptDocument _activeDoc;
@@ -571,6 +572,14 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
                 BookmarkCurrentFrame();
                 break;
+            case Key.OemOpenBrackets when !ctrl:
+                e.Handled = true;
+                JumpToPreviousChapter();
+                break;
+            case Key.OemCloseBrackets when !ctrl:
+                e.Handled = true;
+                JumpToNextChapter();
+                break;
             case >= Key.D0 and <= Key.D9 when !ctrl:
                 var targetIdx = e.Key - Key.D0;
                 if (SelectOutputByIndex(targetIdx)) e.Handled = true;
@@ -724,6 +733,7 @@ public sealed partial class MainWindow : Window
 
         var sar = VideoMetrics.ComputeSarRatio(output.InitialColor.SarNum, output.InitialColor.SarDen);
         PreviewHost.SetSar(SarToggleButton.IsChecked == true, sar);
+        UpdateChapterUi();
     }
 
     private bool SelectOutputByIndex(int outputIndex)
@@ -773,6 +783,7 @@ public sealed partial class MainWindow : Window
         _currentFrame = clamped;
         _activeDoc.CurrentFrame = clamped;
         SyncFrameControls(clamped);
+        UpdateChapterTrackOnly();
         ScheduleActiveFrameRender();
     }
 
@@ -805,6 +816,179 @@ public sealed partial class MainWindow : Window
     private void OnLastFrameClicked(object? sender, RoutedEventArgs e)
     {
         if (_activeOutput is { NumFrames: > 0 }) SeekToFrame(_activeOutput.NumFrames - 1);
+    }
+
+    private void OnChapterSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        if (ChapterComboBox.SelectedItem is ComboBoxItem { Tag: uint frame })
+        {
+            SeekToFrame(frame);
+        }
+    }
+
+    private void OnPrevChapterClicked(object? sender, RoutedEventArgs e) => JumpToPreviousChapter();
+    private void OnNextChapterClicked(object? sender, RoutedEventArgs e) => JumpToNextChapter();
+
+    private void JumpToPreviousChapter()
+    {
+        if (ChapterHelper.FindPrevious(_chapters, _currentFrame) is { } ch)
+        {
+            SeekToFrame(ch.FrameNumber);
+        }
+    }
+
+    private void JumpToNextChapter()
+    {
+        if (ChapterHelper.FindNext(_chapters, _currentFrame) is { } ch)
+        {
+            SeekToFrame(ch.FrameNumber);
+        }
+    }
+
+    private void OnAddChapterClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOutput is null) return;
+        ChapterHelper.Upsert(_chapters, _currentFrame);
+        UpdateChapterUi();
+        StatusText.Text = $"Added chapter at frame #{_currentFrame} ({_chapters.Count} total).";
+    }
+
+    private void OnRemoveChapterClicked(object? sender, RoutedEventArgs e)
+    {
+        var removed = _chapters.RemoveAll(c => c.FrameNumber == _currentFrame);
+        if (removed == 0 && ChapterComboBox.SelectedItem is ComboBoxItem { Tag: uint selFrame })
+        {
+            removed = _chapters.RemoveAll(c => c.FrameNumber == selFrame);
+        }
+        if (removed > 0)
+        {
+            UpdateChapterUi();
+            StatusText.Text = $"Removed chapter ({_chapters.Count} remaining).";
+        }
+    }
+
+    private async void OnImportChaptersClicked(object? sender, RoutedEventArgs e)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Import OGM Chapters",
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("OGM Chapter File") { Patterns = ["*.txt"] },
+                FilePickerFileTypes.All
+            ]
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        try
+        {
+            var text = await File.ReadAllTextAsync(path);
+            var fpsNum = _activeOutput?.FpsNum ?? 24000;
+            var fpsDen = _activeOutput?.FpsDen ?? 1001;
+            var maxFrame = _activeOutput is { NumFrames: > 0 } ? _activeOutput.NumFrames - 1 : uint.MaxValue;
+            var parsed = ChapterHelper.ParseOgmChapters(text, fpsNum, fpsDen, maxFrame);
+
+            _chapters.Clear();
+            _chapters.AddRange(parsed);
+            UpdateChapterUi();
+            StatusText.Text = $"Imported {_chapters.Count} chapter(s) from {Path.GetFileName(path)}.";
+        }
+        catch (Exception ex)
+        {
+            ReportError("Import chapters failed", ex.Message);
+        }
+    }
+
+    private async void OnExportChaptersClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_chapters.Count == 0)
+        {
+            StatusText.Text = "No chapters to export.";
+            return;
+        }
+        var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export OGM Chapters",
+            SuggestedFileName = "chapters.txt",
+            DefaultExtension = "txt",
+            FileTypeChoices = [new FilePickerFileType("OGM Chapter File") { Patterns = ["*.txt"] }]
+        });
+        var path = picked?.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        try
+        {
+            var fpsNum = _activeOutput?.FpsNum ?? 24000;
+            var fpsDen = _activeOutput?.FpsDen ?? 1001;
+            var ogm = ChapterHelper.ExportOgmChapters(_chapters, fpsNum, fpsDen);
+            await File.WriteAllTextAsync(path, ogm);
+            StatusText.Text = $"Exported {_chapters.Count} chapter(s) to {path}.";
+        }
+        catch (Exception ex)
+        {
+            ReportError("Export chapters failed", ex.Message);
+        }
+    }
+
+    private void UpdateChapterUi()
+    {
+        var fpsNum = _activeOutput?.FpsNum ?? 24000;
+        var fpsDen = _activeOutput?.FpsDen ?? 1001;
+        var maxFrame = _activeOutput is { NumFrames: > 0 } ? _activeOutput.NumFrames - 1 : 0u;
+
+        _suppressUiEvents = true;
+        try
+        {
+            ChapterComboBox.Items.Clear();
+            var activeIdx = -1;
+            for (var i = 0; i < _chapters.Count; i++)
+            {
+                var ch = _chapters[i];
+                var tc = VideoMetrics.FormatTimecode(ch.FrameNumber, fpsNum, fpsDen);
+                ChapterComboBox.Items.Add(new ComboBoxItem
+                {
+                    Content = $"{ch.Name} · #{ch.FrameNumber} ({tc})",
+                    Tag = ch.FrameNumber
+                });
+                if (ch.FrameNumber <= _currentFrame)
+                {
+                    activeIdx = i;
+                }
+            }
+            ChapterComboBox.SelectedIndex = activeIdx;
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+
+        ChapterStatusText.Text = _chapters.Count == 1 ? "1 chapter" : $"{_chapters.Count} chapters";
+        ChapterTrack.UpdateState(_chapters, maxFrame, _currentFrame);
+    }
+
+    private void UpdateChapterTrackOnly()
+    {
+        var maxFrame = _activeOutput is { NumFrames: > 0 } ? _activeOutput.NumFrames - 1 : 0u;
+        ChapterTrack.UpdateState(_chapters, maxFrame, _currentFrame);
+        if (_chapters.Count == 0) return;
+
+        var activeIdx = -1;
+        for (var i = 0; i < _chapters.Count; i++)
+        {
+            if (_chapters[i].FrameNumber <= _currentFrame)
+            {
+                activeIdx = i;
+            }
+        }
+        if (ChapterComboBox.SelectedIndex != activeIdx)
+        {
+            _suppressUiEvents = true;
+            try { ChapterComboBox.SelectedIndex = activeIdx; }
+            finally { _suppressUiEvents = false; }
+        }
     }
 
     private void OnPlayPauseClicked(object? sender, RoutedEventArgs e) => TogglePlayback();
@@ -952,6 +1136,29 @@ public sealed partial class MainWindow : Window
                 : $"{check.ResultWidth}×{check.ResultHeight} · ⚠ {check.Warning}")
             : $"⚠ {check.Warning}";
         CropOverlay.UpdateState(displayRect, _activeOutput.Width, _activeOutput.Height, crop);
+    }
+
+    private async void OnCropAutoDetectClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOutput is null || !_worker.IsRunning) return;
+        CropAutoDetectButton.IsEnabled = false;
+        try
+        {
+            StatusText.Text = "Detecting black borders...";
+            var detected = await _worker.AutoCropAsync(_activeOutput.Index, sampleCount: 12);
+            if (_isClosing) return;
+            SetCropBoxes(detected.Crop);
+            UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+            StatusText.Text = $"Auto-crop ({detected.SampledFrames} frames in {detected.ElapsedMs:F1} ms): L={detected.Crop.Left} R={detected.Crop.Right} T={detected.Crop.Top} B={detected.Crop.Bottom}";
+        }
+        catch (Exception ex)
+        {
+            ReportError("Auto-crop failed", ex.Message);
+        }
+        finally
+        {
+            CropAutoDetectButton.IsEnabled = true;
+        }
     }
 
     private void OnCropAlignClicked(object? sender, RoutedEventArgs e)

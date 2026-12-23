@@ -185,6 +185,32 @@ public sealed partial class WorkerIpcTests
         Assert.Equal(15 * 15 * 4, patch.Rgba.Length);
     }
 
+    [Fact]
+    public async Task AutoCrop_And_PluginIntrospection_IPC()
+    {
+        var workerPath = LocateWorker();
+        await using var client = new WorkerClient();
+        await client.StartAsync(workerPath, uiPid: (uint)Environment.ProcessId);
+
+        var plugins = await client.IntrospectPluginsAsync();
+        Assert.True(plugins.PluginCount >= 2);
+        Assert.Contains(plugins.Plugins, p => p.Namespace == "std" && p.Functions.Any(f => f.Name == "Crop"));
+        Assert.Contains(plugins.Plugins, p => p.Namespace == "resize" && p.Functions.Any(f => f.Name == "Bicubic"));
+
+        const string letterbox = """
+            import vapoursynth as vs
+            core = vs.core
+            inner = core.std.BlankClip(width=280, height=140, format=vs.YUV420P8, length=24, color=[180, 128, 128])
+            clip = inner.std.AddBorders(left=20, right=20, top=16, bottom=24, color=[16, 128, 128])
+            clip.set_output(0)
+            """;
+
+        await client.EvalScriptAsync(letterbox, "letterbox.vpy");
+        var detected = await client.AutoCropAsync(0, sampleCount: 6);
+        Assert.Equal(new CropRect(20, 20, 16, 24), detected.Crop);
+        Assert.True(detected.SampledFrames >= 1);
+    }
+
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool CloseHandle(IntPtr handle);
