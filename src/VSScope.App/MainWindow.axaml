@@ -21,7 +21,7 @@
           BorderThickness="{StaticResource AppCardBorderThickness}"
           CornerRadius="{StaticResource AppCardCornerRadius}"
           ClipToBounds="True">
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto">
       <!-- Row 0: FE-style Transparent Borderless Command Bar -->
       <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="10,6,10,4">
         <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
@@ -31,7 +31,7 @@
               <TextBlock x:Name="OpenBtnLabel" Text="Open" FontSize="12.5" VerticalAlignment="Center" />
             </StackPanel>
             <SplitButton.Flyout>
-              <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="OnOpenMenuOpening" />
+              <MenuFlyout Placement="BottomEdgeAlignedLeft" />
             </SplitButton.Flyout>
           </SplitButton>
 
@@ -73,7 +73,7 @@
               <TextBlock x:Name="InsertBtnLabel" Text="Insert" FontSize="12.5" VerticalAlignment="Center" />
             </StackPanel>
             <DropDownButton.Flyout>
-              <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="OnInsertMenuOpening" />
+              <MenuFlyout Placement="BottomEdgeAlignedLeft" />
             </DropDownButton.Flyout>
           </DropDownButton>
 
@@ -94,6 +94,9 @@
                 <MenuItem x:Name="ToggleAbCompareMenuItem" Header="Before / After Compare (Cursor)" Click="OnToggleAbCompareClicked" />
                 <MenuItem x:Name="ToggleFrameInfoMenuItem" Header="FrameInfo Overlay (Managed)" Click="OnToggleFrameInfoClicked" />
                 <Separator />
+                <MenuItem x:Name="ToggleWordWrapMenuItem" Header="Word Wrap" InputGesture="Alt+Z" Click="OnToggleWordWrapClicked" />
+                <MenuItem x:Name="ReloadFromDiskMenuItem" Header="Reload from Disk" Click="OnReloadFromDiskClicked" />
+                <Separator />
                 <MenuItem x:Name="PreflightMenuItem" Header="Encode Preflight Check" InputGesture="F9" Click="OnSendToFeClicked" />
                 <MenuItem x:Name="RestartWorkerToolsMenuItem" Header="Restart Isolated Worker" Click="OnRestartWorkerClicked">
                   <MenuItem.Icon><ui:SymbolIcon Symbol="Refresh" FontSize="14" /></MenuItem.Icon>
@@ -111,21 +114,20 @@
           <ToggleButton x:Name="PluginsDrawerToggle" Classes="iconBtn" Click="OnPluginsDrawerToggled">
             <ui:SymbolIcon Symbol="Library" FontSize="15" />
           </ToggleButton>
+
+          <Border Width="1" Height="18" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
+
+          <Button x:Name="SettingsIconButton" Classes="iconBtn" Click="OnSettingsClicked">
+            <ui:SymbolIcon Symbol="Setting" FontSize="15" />
+          </Button>
         </StackPanel>
 
-        <!-- Right: Primary Actions + Global Settings Gear -->
+        <!-- Right: Primary Actions (Preview anchored at far right) -->
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
           <Button x:Name="SendToFeButton" Classes="accentSubtle" Click="OnSendToFeClicked" IsVisible="False">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <ui:SymbolIcon Symbol="Video" FontSize="15" />
               <TextBlock x:Name="EncodeBtnLabel" Text="Encode (F9)" FontSize="12.5" VerticalAlignment="Center" />
-            </StackPanel>
-          </Button>
-
-          <Button x:Name="WindowPreviewButton" Classes="subtle" Click="OnOpenPreviewWindowClicked">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <ui:SymbolIcon Symbol="NewWindow" FontSize="15" />
-              <TextBlock x:Name="WindowBtnLabel" Text="Window" FontSize="12.5" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
 
@@ -135,17 +137,20 @@
               <TextBlock x:Name="PreviewBtnLabel" Text="Preview" FontSize="12.5" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
-
-          <Border Width="1" Height="18" Margin="2,0" Background="{DynamicResource CardBorderBrush}" />
-
-          <Button x:Name="SettingsIconButton" Classes="iconBtn" Click="OnSettingsClicked">
-            <ui:SymbolIcon Symbol="Setting" FontSize="15" />
-          </Button>
         </StackPanel>
       </Grid>
 
-      <!-- Row 1: Subtle Integrated Tab Strip -->
-      <Border Grid.Row="1" Padding="10,2,10,4">
+      <!-- Row 1: Indeterminate Single-Flight Eval Progress Strip -->
+      <ProgressBar x:Name="EvalProgressBar"
+                   Grid.Row="1"
+                   Height="2"
+                   MinHeight="2"
+                   IsIndeterminate="True"
+                   IsVisible="False"
+                   Margin="0" />
+
+      <!-- Row 2: Subtle Integrated Tab Strip -->
+      <Border Grid.Row="2" Padding="10,2,10,4">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
           <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
             <StackPanel x:Name="TabStripPanel" Orientation="Horizontal" Spacing="4" />
@@ -156,8 +161,8 @@
         </Grid>
       </Border>
 
-      <!-- Row 2: FE-style Document Header Strip -->
-      <Border Grid.Row="2"
+      <!-- Row 3: FE-style Document Header Strip -->
+      <Border Grid.Row="3"
               Padding="14,5"
               Background="{DynamicResource CardAltBrush}"
               BorderBrush="{DynamicResource CardBorderBrush}"
@@ -187,9 +192,9 @@
         </Grid>
       </Border>
 
-      <!-- Row 3: FE-style Filter Chain Node Flow Strip -->
+      <!-- Row 4: FE-style Filter Chain Node Flow Strip -->
       <Border x:Name="PipelineStripBorder"
-              Grid.Row="3"
+              Grid.Row="4"
               Padding="14,4,10,4"
               BorderBrush="{DynamicResource CardBorderBrush}"
               BorderThickness="0,0,0,1"
@@ -213,23 +218,25 @@
         </Grid>
       </Border>
 
-      <!-- Row 4: Inline Collapsible Find / Replace & Go To Line Bar -->
+      <!-- Row 5: Inline Collapsible Find / Replace & Go To Line Bar -->
       <Border x:Name="FindBarBorder"
-              Grid.Row="4"
+              Grid.Row="5"
               Padding="12,5"
               Background="{DynamicResource CardAltBrush}"
               BorderBrush="{DynamicResource CardBorderBrush}"
               BorderThickness="0,0,0,1"
               IsVisible="False">
         <StackPanel Spacing="5">
-          <Grid x:Name="FindRowGrid" ColumnDefinitions="Auto,220,Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="6">
+          <Grid x:Name="FindRowGrid" ColumnDefinitions="Auto,220,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="6">
             <TextBlock x:Name="FindLbl" Text="Find" Width="54" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
             <TextBox x:Name="FindTextBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="12" KeyDown="OnFindTextBoxKeyDown" />
             <CheckBox x:Name="FindMatchCaseCheck" Grid.Column="2" Content="Aa" FontSize="11.5" />
-            <Button x:Name="FindPrevBtn" Grid.Column="3" Classes="subtle" Content="Prev" Padding="8,3" FontSize="11.5" Click="OnFindPrevClicked" />
-            <Button x:Name="FindNextBtn" Grid.Column="4" Classes="subtle" Content="Next" Padding="8,3" FontSize="11.5" Click="OnFindNextClicked" />
-            <TextBlock x:Name="FindStatusText" Grid.Column="5" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0" />
-            <Button Grid.Column="7" Classes="iconBtn" Width="26" Height="26" Click="OnCloseFindBarClicked">
+            <CheckBox x:Name="FindWholeWordCheck" Grid.Column="3" Content="\b" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
+            <CheckBox x:Name="FindRegexCheck" Grid.Column="4" Content=".*" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
+            <Button x:Name="FindPrevBtn" Grid.Column="5" Classes="subtle" Content="Prev" Padding="8,3" FontSize="11.5" Click="OnFindPrevClicked" />
+            <Button x:Name="FindNextBtn" Grid.Column="6" Classes="subtle" Content="Next" Padding="8,3" FontSize="11.5" Click="OnFindNextClicked" />
+            <TextBlock x:Name="FindStatusText" Grid.Column="7" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0" />
+            <Button Grid.Column="9" Classes="iconBtn" Width="26" Height="26" Click="OnCloseFindBarClicked">
               <ui:SymbolIcon Symbol="Clear" FontSize="12" />
             </Button>
           </Grid>
@@ -252,8 +259,8 @@
         </StackPanel>
       </Border>
 
-      <!-- Row 5: Elevated Charcoal-Slate Editor Surface + Optional Right Plugins Drawer -->
-      <Grid Grid.Row="5" x:Name="EditorWorkspaceGrid" ColumnDefinitions="*,0">
+      <!-- Row 6: Elevated Charcoal-Slate Editor Surface + Optional Right Plugins Drawer -->
+      <Grid Grid.Row="6" x:Name="EditorWorkspaceGrid" ColumnDefinitions="*,0">
         <Grid Grid.Column="0" RowDefinitions="Auto,*">
           <Border x:Name="SignatureHelpBorder"
                   Grid.Row="0"
@@ -282,22 +289,53 @@
           </Border>
           <Border Grid.Row="1" Background="{DynamicResource EditorSurfaceBrush}">
             <Grid x:Name="EditorSplitGrid" ColumnDefinitions="*,0,0">
-            <ae:TextEditor Grid.Column="0"
-                           x:Name="ScriptEditor"
-                           ShowLineNumbers="True"
-                           FontFamily="{StaticResource AppMonoFont}"
-                           FontSize="13"
-                           Background="Transparent"
-                           Padding="8,6" />
-            <GridSplitter x:Name="EditorInnerSplitter" Grid.Column="1" Background="{DynamicResource CardBorderBrush}" IsVisible="False" />
-            <ae:TextEditor Grid.Column="2"
-                           x:Name="SecondaryEditor"
-                           ShowLineNumbers="True"
-                           FontFamily="{StaticResource AppMonoFont}"
-                           FontSize="13"
-                           Background="Transparent"
-                           Padding="8,6"
-                           IsVisible="False" />
+              <Grid Grid.Column="0" RowDefinitions="Auto,*">
+                <Border x:Name="LeftPaneHeader"
+                        Grid.Row="0"
+                        Padding="10,4"
+                        Background="{DynamicResource CardAltBrush}"
+                        BorderBrush="{DynamicResource CardBorderBrush}"
+                        BorderThickness="0,0,0,1"
+                        IsVisible="False">
+                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                    <Border x:Name="LeftPaneActiveBar" Width="6" Height="6" CornerRadius="3" Background="{DynamicResource AppAccentBrush}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="LeftPaneTitleText" Grid.Column="1" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <ComboBox x:Name="LeftPaneTabCombo" Grid.Column="2" MinWidth="130" FontSize="11.5" Padding="6,2" SelectionChanged="OnLeftPaneTabComboChanged" />
+                  </Grid>
+                </Border>
+                <ae:TextEditor Grid.Row="1"
+                               x:Name="ScriptEditor"
+                               ShowLineNumbers="True"
+                               FontFamily="{StaticResource AppMonoFont}"
+                               FontSize="13"
+                               Background="Transparent"
+                               Padding="8,6" />
+              </Grid>
+              <GridSplitter x:Name="EditorInnerSplitter" Grid.Column="1" Background="{DynamicResource CardBorderBrush}" IsVisible="False" />
+              <Grid x:Name="RightPaneContainer" Grid.Column="2" RowDefinitions="Auto,*" IsVisible="False">
+                <Border x:Name="RightPaneHeader"
+                        Grid.Row="0"
+                        Padding="10,4"
+                        Background="{DynamicResource CardAltBrush}"
+                        BorderBrush="{DynamicResource CardBorderBrush}"
+                        BorderThickness="0,0,0,1">
+                  <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                    <Border x:Name="RightPaneActiveBar" Width="6" Height="6" CornerRadius="3" Background="Transparent" VerticalAlignment="Center" />
+                    <TextBlock x:Name="RightPaneTitleText" Grid.Column="1" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <ComboBox x:Name="RightPaneTabCombo" Grid.Column="2" MinWidth="130" FontSize="11.5" Padding="6,2" SelectionChanged="OnRightPaneTabComboChanged" />
+                    <Button x:Name="CloseSplitBtn" Grid.Column="3" Classes="iconBtn" Width="24" Height="24" Click="OnCloseSplitClicked">
+                      <ui:SymbolIcon Symbol="Clear" FontSize="11" />
+                    </Button>
+                  </Grid>
+                </Border>
+                <ae:TextEditor Grid.Row="1"
+                               x:Name="SecondaryEditor"
+                               ShowLineNumbers="True"
+                               FontFamily="{StaticResource AppMonoFont}"
+                               FontSize="13"
+                               Background="Transparent"
+                               Padding="8,6" />
+              </Grid>
             </Grid>
           </Border>
         </Grid>
@@ -324,9 +362,9 @@
         </Border>
       </Grid>
 
-      <!-- Row 6: Collapsible Log / Diagnostics Drawer -->
+      <!-- Row 7: Collapsible Log / Diagnostics Drawer -->
       <Expander x:Name="LogExpander"
-                Grid.Row="6"
+                Grid.Row="7"
                 HorizontalAlignment="Stretch"
                 Header="Log &amp; Diagnostics"
                 IsExpanded="False"
@@ -359,13 +397,12 @@
                    Background="Transparent"
                    FontFamily="{StaticResource AppMonoFont}"
                    FontSize="11.5"
-                   Padding="10,4"
-                   DoubleTapped="OnLogDoubleTapped" />
+                   Padding="10,4" />
         </Grid>
       </Expander>
 
-      <!-- Row 7: Integrated Slim Status Line -->
-      <Border Grid.Row="7"
+      <!-- Row 8: Integrated Slim Status Line -->
+      <Border Grid.Row="8"
               Background="{DynamicResource CardAltBrush}"
               BorderBrush="{DynamicResource CardBorderBrush}"
               BorderThickness="0,1,0,0"
@@ -373,7 +410,7 @@
         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="14">
           <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
           <TextBlock x:Name="RuntimeBadge" Grid.Column="1" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextTrimming="CharacterEllipsis" MaxWidth="420" VerticalAlignment="Center" />
-          <TextBlock x:Name="PreviewStateText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+          <TextBlock x:Name="PreviewStateText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" PointerPressed="OnPreviewStateTextPressed" />
         </Grid>
       </Border>
     </Grid>

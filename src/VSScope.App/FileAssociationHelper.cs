@@ -77,7 +77,7 @@ internal static partial class FileAssociationHelper
                     "Registered VSScope handler. Windows currently pins .vpy to another default app — choose VSScope in Windows Default Apps or Open With."));
             }
 
-            return (true, L.T("已将 .vpy 文件关联到 VSScope（双击直接打开编辑与预览）。", "Associated .vpy files with VSScope (double-click to edit & preview)."));
+            return (true, L.T("已将 .vpy 文件关联到 VSScope（双击直接打开编辑）。", "Associated .vpy files with VSScope (double-click to open in editor)."));
         }
         catch
         {

@@ -450,38 +450,70 @@ fn main(
         let v = select(raw_val / max_int, float_v, u.sample_type == 1u);
         rgb = vec3<f32>(v, v, v);
     } else if (u.display_filter == 4u) {
-        let raw_y = read_elem_p0(i32(gid.x), src_y_int);
         let low_y = 16.0 * scale_bits;
         let high_y = 235.0 * scale_bits;
         let low_c = 16.0 * scale_bits;
         let high_c = 240.0 * scale_bits;
-        var chroma_low = false;
-        var chroma_high = false;
-        if (u.color_family == 3u) {
-            let cc = chroma_coord(px, py);
-            let uv = sample_chroma_pair(cc, false);
+        if (u.color_family == 2u) {
+            let raw_rgb = sample_rgb(px, py, i32(gid.x), src_y_int, false);
             if (u.sample_type == 1u) {
-                chroma_low = uv.x < -0.5001 || uv.y < -0.5001;
-                chroma_high = uv.x > 0.5001 || uv.y > 0.5001;
+                let luma = dot(clamp(raw_rgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.2126, 0.7152, 0.0722));
+                let g = clamp(luma * 158.0 + 26.0, 26.0, 184.0) / 255.0;
+                let any_low = raw_rgb.r < -0.0001 || raw_rgb.g < -0.0001 || raw_rgb.b < -0.0001;
+                let any_high = raw_rgb.r > 1.0001 || raw_rgb.g > 1.0001 || raw_rgb.b > 1.0001;
+                rgb = select(
+                    select(vec3<f32>(g, g, g), vec3<f32>(1.0, 41.0 / 255.0, 41.0 / 255.0), any_high),
+                    vec3<f32>(0.0, 184.0 / 255.0, 1.0),
+                    any_low
+                );
+            } else if (u.full_range != 0u) {
+                let norm_rgb = clamp(raw_rgb / max_int, vec3<f32>(0.0), vec3<f32>(1.0));
+                let luma = dot(norm_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+                let g = clamp(luma * 158.0 + 26.0, 26.0, 184.0) / 255.0;
+                let any_high = raw_rgb.r > max_int + 0.5 || raw_rgb.g > max_int + 0.5 || raw_rgb.b > max_int + 0.5;
+                rgb = select(vec3<f32>(g, g, g), vec3<f32>(1.0, 41.0 / 255.0, 41.0 / 255.0), any_high);
             } else {
-                chroma_low = uv.x < low_c || uv.y < low_c;
-                chroma_high = uv.x > high_c || uv.y > high_c;
+                let norm_rgb = clamp((raw_rgb - vec3<f32>(low_y)) / max(high_y - low_y, 1.0), vec3<f32>(0.0), vec3<f32>(1.0));
+                let luma = dot(norm_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+                let g = clamp(luma * 158.0 + 26.0, 26.0, 184.0) / 255.0;
+                let any_low = raw_rgb.r < low_y || raw_rgb.g < low_y || raw_rgb.b < low_y;
+                let any_high = raw_rgb.r > high_y || raw_rgb.g > high_y || raw_rgb.b > high_y;
+                rgb = select(
+                    select(vec3<f32>(g, g, g), vec3<f32>(1.0, 41.0 / 255.0, 41.0 / 255.0), any_high),
+                    vec3<f32>(0.0, 184.0 / 255.0, 1.0),
+                    any_low
+                );
             }
-        }
-        if (u.sample_type == 1u) {
-            let g = clamp(raw_y * 158.0 + 26.0, 26.0, 184.0) / 255.0;
-            rgb = select(
-                select(vec3<f32>(g, g, g), vec3<f32>(1.0, 41.0 / 255.0, 41.0 / 255.0), raw_y > 1.0001 || chroma_high),
-                vec3<f32>(0.0, 184.0 / 255.0, 1.0),
-                raw_y < -0.0001 || chroma_low
-            );
         } else {
-            let g = clamp((raw_y - low_y) / max(high_y - low_y, 1.0) * 158.0 + 26.0, 26.0, 184.0) / 255.0;
-            rgb = select(
-                select(vec3<f32>(g, g, g), vec3<f32>(1.0, 41.0 / 255.0, 41.0 / 255.0), raw_y > high_y || chroma_high),
-                vec3<f32>(0.0, 184.0 / 255.0, 1.0),
-                raw_y < low_y || chroma_low
-            );
+            let raw_y = read_elem_p0(i32(gid.x), src_y_int);
+            var chroma_low = false;
+            var chroma_high = false;
+            if (u.color_family == 3u) {
+                let cc = chroma_coord(px, py);
+                let uv = sample_chroma_pair(cc, false);
+                if (u.sample_type == 1u) {
+                    chroma_low = uv.x < -0.5001 || uv.y < -0.5001;
+                    chroma_high = uv.x > 0.5001 || uv.y > 0.5001;
+                } else {
+                    chroma_low = uv.x < low_c || uv.y < low_c;
+                    chroma_high = uv.x > high_c || uv.y > high_c;
+                }
+            }
+            if (u.sample_type == 1u) {
+                let g = clamp(raw_y * 158.0 + 26.0, 26.0, 184.0) / 255.0;
+                rgb = select(
+                    select(vec3<f32>(g, g, g), vec3<f32>(1.0, 41.0 / 255.0, 41.0 / 255.0), raw_y > 1.0001 || chroma_high),
+                    vec3<f32>(0.0, 184.0 / 255.0, 1.0),
+                    raw_y < -0.0001 || chroma_low
+                );
+            } else {
+                let g = clamp((raw_y - low_y) / max(high_y - low_y, 1.0) * 158.0 + 26.0, 26.0, 184.0) / 255.0;
+                rgb = select(
+                    select(vec3<f32>(g, g, g), vec3<f32>(1.0, 41.0 / 255.0, 41.0 / 255.0), raw_y > high_y || chroma_high),
+                    vec3<f32>(0.0, 184.0 / 255.0, 1.0),
+                    raw_y < low_y || chroma_low
+                );
+            }
         }
     } else if (u.color_family == 2u) {
         let raw_rgb = sample_rgb(px, py, i32(gid.x), src_y_int, has_shift);

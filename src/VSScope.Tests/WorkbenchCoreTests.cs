@@ -91,6 +91,8 @@ public sealed class WorkbenchCoreTests
 
         Assert.True(ScriptPipeline.TryParseErrorLine("File \"test.vpy\", line 4, in <module>\nNameError: x", out var errLine));
         Assert.Equal(4, errLine);
+        Assert.True(ScriptPipeline.TryParseErrorLine("[ERROR] 第 12 行语法错误", out var cnLine));
+        Assert.Equal(12, cnLine);
     }
 
     [Fact]
@@ -833,5 +835,157 @@ public sealed class WorkbenchCoreTests
         var sched = new LatestWinsScheduler<int>((_, _) => Task.CompletedTask);
         sched.Dispose();
         sched.Dispose(); // Must be idempotent
+
+        // 7. Pipeline node actions: BuildTwoNodesCompareScript, SetNodeAsPrimaryOutput, ToggleBypassNode
+        const string chainScript = """
+            import vapoursynth as vs
+            from vsview import set_output
+            core = vs.core
+            src = core.std.BlankClip(width=320, height=180, format=vs.YUV420P8)
+            flt = src.std.BoxBlur()
+            fin = flt.std.Crop(2, 2)
+            set_output(fin, "Final")
+            """;
+        var chainNodes = ScriptPipeline.ExtractNodes(chainScript);
+        Assert.Equal(3, chainNodes.Count);
+
+        var twoCmp = SmartScriptEditor.BuildTwoNodesCompareScript(chainScript, chainNodes[0], chainNodes[2]);
+        Assert.NotNull(twoCmp);
+        Assert.Contains("__vsscope_node_a = src", twoCmp!.Script);
+        Assert.Contains("__vsscope_node_b = fin", twoCmp.Script);
+
+        var setOut = SmartScriptEditor.SetNodeAsPrimaryOutput(chainScript, chainNodes[1]);
+        Assert.Contains("set_output(flt, \"Final\")", setOut.UpdatedScript);
+
+        var bypassed = SmartScriptEditor.ToggleBypassNode(chainScript, chainNodes[1]);
+        Assert.Contains("# [vsscope:bypass] flt = src.std.BoxBlur()", bypassed.UpdatedScript);
+        Assert.Contains("flt = src  # [vsscope:bypass-alias]", bypassed.UpdatedScript);
+        var bypassedNodes = ScriptPipeline.ExtractNodes(bypassed.UpdatedScript);
+        Assert.Equal(3, bypassedNodes.Count);
+        Assert.True(bypassedNodes[1].IsBypassed);
+
+        var restored = SmartScriptEditor.ToggleBypassNode(bypassed.UpdatedScript, bypassedNodes[1]);
+        Assert.DoesNotContain("[vsscope:bypass]", restored.UpdatedScript);
+        Assert.DoesNotContain("[vsscope:bypass-alias]", restored.UpdatedScript);
+        Assert.Contains("flt = src.std.BoxBlur()", restored.UpdatedScript);
+
+        // 8. Mid-pipeline cursor insertion + token-safe downstream rewiring
+        const string midScript = """
+            import vapoursynth as vs
+            from vsview import set_output
+            core = vs.core
+            src = core.std.BlankClip(width=640, height=360, format=vs.YUV420P8)
+            denoised = src.std.BoxBlur() # src comment must stay
+            set_output(denoised, "src label")
+            """;
+        var midInserted = SmartScriptEditor.ApplyFilterTemplate(
+            midScript,
+            outputIndex: 0,
+            templateCode: "{target} = core.std.CropRel({var}, left=2, right=2)",
+            derivedVar: "cropped",
+            insertAtLineNumber: 4);
+        Assert.Contains("cropped = core.std.CropRel(src, left=2, right=2)", midInserted.UpdatedScript);
+        Assert.Contains("denoised = cropped.std.BoxBlur() # src comment must stay", midInserted.UpdatedScript);
+        Assert.Contains("set_output(denoised, \"src label\")", midInserted.UpdatedScript);
+
+        // 8b. Mid-pipeline insertion preserves non-primary set_output(src, ..., index=1) & Preflight marks vsview auto-fixable
+        const string multiOutScript = """
+            import vapoursynth as vs
+            from vsview import set_output
+            core = vs.core
+            src = core.std.BlankClip(width=640, height=360, format=vs.YUV420P8)
+            flt = src.std.BoxBlur()
+            set_output(flt, "Filtered", index=0)
+            set_output(src, "Original", index=1)
+            """;
+        var preflightVsview = SmartScriptEditor.AnalyzeEncodePreflight(multiOutScript);
+        Assert.True(preflightVsview.HasUnguardedVsviewImport);
+        Assert.True(preflightVsview.HasAutoFixableIssues);
+
+        var midMulti = SmartScriptEditor.ApplyFilterTemplate(
+            multiOutScript,
+            outputIndex: 0,
+            templateCode: "{target} = core.std.CropRel({var}, left=2, right=2)",
+            derivedVar: "cropped",
+            insertAtLineNumber: 4);
+        Assert.Contains("flt = cropped.std.BoxBlur()", midMulti.UpdatedScript);
+        Assert.Contains("set_output(src, \"Original\", index=1)", midMulti.UpdatedScript);
+
+        // 8c. Adjacent same-variable bypassed nodes restore individually (never un-bypassing neighbor)
+        const string adjScript = """
+            import vapoursynth as vs
+            core = vs.core
+            clip = core.std.BlankClip()
+            clip = clip.std.BoxBlur()
+            clip = clip.std.CropRel(left=2)
+            clip.set_output(0)
+            """;
+        var adjNodes = ScriptPipeline.ExtractNodes(adjScript);
+        var b1 = SmartScriptEditor.ToggleBypassNode(adjScript, adjNodes[1]).UpdatedScript;
+        var adjNodes2 = ScriptPipeline.ExtractNodes(b1);
+        var b2 = SmartScriptEditor.ToggleBypassNode(b1, adjNodes2[2]).UpdatedScript;
+        var adjNodes3 = ScriptPipeline.ExtractNodes(b2);
+        var unb1 = SmartScriptEditor.ToggleBypassNode(b2, adjNodes3[1]).UpdatedScript;
+        Assert.Contains("clip = clip.std.BoxBlur()", unb1);
+        Assert.DoesNotContain("# [vsscope:bypass] clip = clip.std.BoxBlur()", unb1);
+        Assert.Contains("# [vsscope:bypass] clip = clip.std.CropRel(left=2)", unb1);
+
+        // 9. ApplyReplaceRanges scaffolds undefined flt variable
+        var ranged = SmartScriptEditor.ApplyReplaceRanges(chainScript.Replace("flt", "blur"), 0, [new SceneRange(10, 20)]);
+        Assert.Contains("flt = fin  # TODO: filtered clip", ranged.UpdatedScript);
+
+        // 10. ExtractNodes: alias + managed guard + skip def/_tmp, and BuildNodePreviewScript extends past guard
+        const string guardScript = """
+            import vapoursynth as vs
+            core = vs.core
+            def helper(x):
+                local = x.std.BoxBlur()
+                return local
+            src = core.std.BlankClip()
+            _tmp = src.std.BoxBlur()
+            sample_enabled = True  # [vsscope:smart-sampling]
+            sample = src
+            if sample_enabled:
+                sample = core.std.SelectRangeEvery(src, cycle=500, length=25)
+            out = sample
+            out.set_output(0)
+            """;
+        var guardNodes = ScriptPipeline.ExtractNodes(guardScript);
+        Assert.Equal(["src", "sample", "out"], guardNodes.Select(n => n.Name).ToArray());
+        Assert.Contains("SelectRangeEvery", guardNodes[1].Summary);
+        var samplePreview = ScriptPipeline.BuildNodePreviewScript(guardScript, guardNodes[1]);
+        Assert.Contains("SelectRangeEvery", samplePreview);
+
+        // 11. WorkspaceSessionStore persistence round-trip
+        var wsPath = Path.Combine(Path.GetTempPath(), $"vsscope_ws_{Guid.NewGuid():N}.json");
+        try
+        {
+            var id1 = Guid.NewGuid();
+            var id2 = Guid.NewGuid();
+            var wsState = new WorkspaceSessionState(
+                [
+                    new PersistedWorkspaceTab(id1, "a.vpy", null, "a = 1", "a = 1", true, 0, 12, 3, 5),
+                    new PersistedWorkspaceTab(id2, "b.vpy", null, "b = 2", "b = 1", false, 1, 34, 7, 2)
+                ],
+                ActiveTabId: id2,
+                IsSplitMode: true,
+                LeftTabId: id1,
+                RightTabId: id2,
+                ActivePane: "right");
+            WorkspaceSessionStore.Save(wsState, wsPath);
+            var loadedWs = WorkspaceSessionStore.Load(wsPath);
+            Assert.NotNull(loadedWs);
+            Assert.Equal(2, loadedWs!.Tabs.Count);
+            Assert.True(loadedWs.IsSplitMode);
+            Assert.Equal(id1, loadedWs.LeftTabId);
+            Assert.Equal(id2, loadedWs.RightTabId);
+            Assert.Equal("right", loadedWs.ActivePane);
+            Assert.True(loadedWs.Tabs[0].IsPinned);
+            Assert.Equal("b = 2", loadedWs.Tabs[1].Content);
+        }
+        finally
+        {
+            if (File.Exists(wsPath)) File.Delete(wsPath);
+        }
     }
 }

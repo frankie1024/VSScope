@@ -66,9 +66,13 @@ public sealed partial class PreviewWindow : Window
     private bool _suppressUiEvents = true;
     private bool _isPlaying;
     private bool _isClosing;
-    private bool _isFullscreen;
-    private WindowState _restoreWindowState = WindowState.Normal;
+    private bool _isFullscreen = true;
+    private WindowState _restoreWindowState = WindowState.Maximized;
     private bool _interopInitialized;
+    private bool _tabHoldActive;
+    private string? _tabHoldPrevMode;
+    private bool _tabHoldPrevBlinkB;
+    private bool _zHoldTempLoupe;
 
     private string _compareMode = "single";
     private bool _hasPinnedSnapshot;
@@ -159,10 +163,22 @@ public sealed partial class PreviewWindow : Window
             ScheduleActiveFrameRender();
         };
 
-        AddHandler(DragDrop.DropEvent, OnFileDropped);
+        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Tunnel);
+        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Tunnel);
         KeyDown += OnWindowKeyDown;
+        KeyUp += OnWindowKeyUp;
+        Deactivated += (_, _) => CancelHoldStates();
+        PropertyChanged += (_, ev) =>
+        {
+            if (ev.Property == WindowStateProperty && WindowState != WindowState.Minimized)
+            {
+                _isFullscreen = WindowState == WindowState.FullScreen;
+            }
+        };
         Opened += (_, _) => RunSafe(async () =>
         {
+            ApplyFullscreenPresentation(true, recordRestoreState: false);
+            PreviewHost.Focus();
             await EnsureGpuInteropReadyAsync();
             if (_activeOutput is not null)
             {
@@ -271,8 +287,9 @@ public sealed partial class PreviewWindow : Window
         AlphaTintBtn.Content = L.T("蒙版着色", "Mask Tint");
         AlphaPlaneBtn.Content = L.T("Alpha 平面", "Alpha Plane");
         ResetWysiwygBannerBtn.Content = L.T("恢复严格 WYSIWYG", "Reset WYSIWYG");
-        FsFitBtn.Content = L.T("适应", "Fit");
-        FsExitBtn.Content = L.T("退出 (F11 / Esc)", "Exit (F11 / Esc)");
+        ExitPreviewLabel.Text = L.T("退出", "Exit");
+        ToolTip.SetTip(ShortcutsBtn, L.T("快捷键速查 (F1)", "Keyboard shortcuts (F1)"));
+        ToolTip.SetTip(ExitPreviewBtn, L.T("关闭预览并返回编辑器 (Esc)", "Close preview and return to editor (Esc)"));
 
         TabPropsButton.Content = L.T("帧属性", "Props");
         TabBasketButton.Content = L.T("对比篮", "Basket");
@@ -352,7 +369,7 @@ public sealed partial class PreviewWindow : Window
         ToolTip.SetTip(CropToggleButton, L.T("交互拖边裁切 & 自动检测", "Interactive crop & Auto Detect"));
         ToolTip.SetTip(PinSnapshotButton, L.T("钉选当前显存快照到 Slot A", "Pin current VRAM snapshot to Slot A"));
         ToolTip.SetTip(PropsToggleButton, L.T("切换右侧检查器 (帧属性 / 对比篮 / 区间)", "Toggle Inspector (Props / Basket / Scenes)"));
-        ToolTip.SetTip(FullscreenBtn, L.T("全屏监看 (F11)", "Fullscreen Monitor (F11)"));
+        ToolTip.SetTip(FullscreenBtn, L.T("切换全屏 / 窗口模式 (F11)", "Toggle Fullscreen / Windowed (F11)"));
         ToolTip.SetTip(SettingsBtn, L.T("设置 (Ctrl+,)", "Settings (Ctrl+,)"));
 
         ChapterComboBox.PlaceholderText = L.T("章节", "Chapters");
@@ -455,6 +472,7 @@ public sealed partial class PreviewWindow : Window
         bool preserveSessionBinding = false)
     {
         StopPlayback();
+        CancelHoldStates();
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var sessionChanged = false;
         if (!preserveSessionBinding)
@@ -494,7 +512,7 @@ public sealed partial class PreviewWindow : Window
         _documentTitle = string.IsNullOrWhiteSpace(titleHint) ? _activeOutput.Name : titleHint;
         _lastDirtyEdgeReport = null;
         CropApplyRepairButton.IsVisible = false;
-        AlphaBannerBorder.IsVisible = _activeOutput.HasAlpha && !_isFullscreen;
+        AlphaBannerBorder.IsVisible = _activeOutput.HasAlpha;
         if (!_activeOutput.HasAlpha)
         {
             SetAlphaMode("none");
@@ -555,6 +573,7 @@ public sealed partial class PreviewWindow : Window
     public void ResetForWorkerRestart()
     {
         StopPlayback();
+        CancelHoldStates();
         _blinkTimer.Stop();
         _renderScheduler.ClearPending();
         _pipetteScheduler.ClearPending();
@@ -597,12 +616,23 @@ public sealed partial class PreviewWindow : Window
         ScheduleActiveFrameRender();
     }
 
+    private void OnFileDragOver(object? sender, DragEventArgs e)
+    {
+        if (e.DataTransfer.Contains(DataFormat.File))
+        {
+            e.DragEffects = DragDropEffects.Copy;
+            e.Handled = true;
+        }
+    }
+
     private void OnFileDropped(object? sender, DragEventArgs e)
     {
         var files = e.DataTransfer.TryGetFiles();
         if (files is null) return;
         var paths = files.Select(static f => f.TryGetLocalPath()).Where(static p => !string.IsNullOrWhiteSpace(p)).Cast<string>().ToList();
-        if (paths.Count > 0) FilesDropRequested?.Invoke(paths);
+        if (paths.Count == 0) return;
+        e.Handled = true;
+        FilesDropRequested?.Invoke(paths);
     }
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
@@ -611,7 +641,13 @@ public sealed partial class PreviewWindow : Window
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         var alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
 
-        if (e.Key == Key.F5)
+        if (e.Key == Key.F1)
+        {
+            e.Handled = true;
+            RunSafe(ShowShortcutsDialogAsync, L.T("打开快捷键窗口失败", "Failed to open shortcuts dialog"));
+            return;
+        }
+        if (e.Key == Key.F5 || (ctrl && e.Key == Key.R))
         {
             e.Handled = true;
             ReloadRequested?.Invoke();
@@ -629,16 +665,28 @@ public sealed partial class PreviewWindow : Window
             ToggleFullscreen();
             return;
         }
-        if (e.Key == Key.Escape && _isFullscreen)
+        if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            ToggleFullscreen();
+            HandleEscapeKey();
             return;
         }
         if (ctrl && e.Key == Key.OemComma)
         {
             e.Handled = true;
             SettingsRequested?.Invoke();
+            return;
+        }
+        if (ctrl && e.Key == Key.G)
+        {
+            e.Handled = true;
+            FrameNumberBox.Focus();
+            return;
+        }
+        if (ctrl && e.Key == Key.S)
+        {
+            e.Handled = true;
+            RunSafe(ExportCurrentFramePngAsync, L.T("导出 PNG 失败", "PNG export failed"));
             return;
         }
         if (ctrl && e.Key == Key.C && e.Source is not TextBox)
@@ -697,11 +745,11 @@ public sealed partial class PreviewWindow : Window
                 e.Handled = true;
                 RunSafe(() => JumpToMarkerAsync(1, "scene"), L.T("场景切点跳转失败", "Scene cut jump failed"));
                 break;
-            case Key.Left when noMods:
+            case Key.Left or Key.Up when noMods:
                 e.Handled = true;
                 StepFrame(-(int)GetStepSize());
                 break;
-            case Key.Right when noMods:
+            case Key.Right or Key.Down when noMods:
                 e.Handled = true;
                 StepFrame((int)GetStepSize());
                 break;
@@ -713,6 +761,14 @@ public sealed partial class PreviewWindow : Window
                 e.Handled = true;
                 SeekToFrame(_activeOutput.NumFrames - 1);
                 break;
+            case Key.OemPlus or Key.Add when !alt:
+                e.Handled = true;
+                PreviewHost.ZoomBy(1.25);
+                break;
+            case Key.OemMinus or Key.Subtract when !alt:
+                e.Handled = true;
+                PreviewHost.ZoomBy(1.0 / 1.25);
+                break;
             case Key.S when noMods:
                 e.Handled = true;
                 RunSafe(ExportCurrentFramePngAsync, L.T("导出 PNG 失败", "PNG export failed"));
@@ -720,6 +776,63 @@ public sealed partial class PreviewWindow : Window
             case Key.B when noMods:
                 e.Handled = true;
                 BookmarkCurrentFrame();
+                break;
+            case Key.I when noMods:
+                e.Handled = true;
+                OnSceneMarkInClicked(null, new RoutedEventArgs());
+                StatusText.Text = L.T($"已标记区间起点 In: #{_currentFrame}", $"Marked Scene In: #{_currentFrame}");
+                break;
+            case Key.O when noMods:
+                e.Handled = true;
+                OnSceneMarkOutClicked(null, new RoutedEventArgs());
+                StatusText.Text = L.T($"已标记区间终点 Out: #{_currentFrame}（共 {_sceneRanges.Count} 段）", $"Marked Scene Out: #{_currentFrame} ({_sceneRanges.Count} range(s))");
+                break;
+            case Key.C when !ctrl && !alt:
+                e.Handled = true;
+                CycleCompareMode(reverse: shift);
+                break;
+            case Key.X when noMods && _compareMode != "single":
+                e.Handled = true;
+                OnSwapCompareClicked(null, new RoutedEventArgs());
+                break;
+            case Key.Tab when noMods:
+                e.Handled = true;
+                if (_compareMode != "single") BeginTabHoldFlip();
+                break;
+            case Key.OemComma when alt && !ctrl && !shift && _compareMode != "single":
+                e.Handled = true;
+                NudgeCompareOffsetB(-1);
+                break;
+            case Key.OemPeriod when alt && !ctrl && !shift && _compareMode != "single":
+                e.Handled = true;
+                NudgeCompareOffsetB(1);
+                break;
+            case Key.F when alt && !ctrl && !shift:
+                e.Handled = true;
+                OnResetWysiwygClicked(null, new RoutedEventArgs());
+                break;
+            case Key.F when !ctrl && !alt:
+                e.Handled = true;
+                CycleDisplayFilter(reverse: shift);
+                break;
+            case Key.A when !ctrl && !alt && _activeOutput?.HasAlpha == true:
+                e.Handled = true;
+                CycleAlphaMode(reverse: shift);
+                break;
+            case Key.Z when shift && !ctrl && !alt:
+                e.Handled = true;
+                _zHoldTempLoupe = false;
+                LoupeToggleButton.IsChecked = !(LoupeToggleButton.IsChecked == true);
+                OnLoupeToggled(null, new RoutedEventArgs());
+                break;
+            case Key.Z when noMods:
+                e.Handled = true;
+                if (!_zHoldTempLoupe && LoupeToggleButton.IsChecked != true)
+                {
+                    _zHoldTempLoupe = true;
+                    LoupeToggleButton.IsChecked = true;
+                    OnLoupeToggled(null, new RoutedEventArgs());
+                }
                 break;
             case Key.OemOpenBrackets when noMods:
                 e.Handled = true;
@@ -729,55 +842,224 @@ public sealed partial class PreviewWindow : Window
                 e.Handled = true;
                 JumpToNextChapter();
                 break;
-            case >= Key.D0 and <= Key.D9 when noMods && _compareMode == "single":
-                if (SelectOutputByIndex(e.Key - Key.D0)) e.Handled = true;
+            case >= Key.D0 and <= Key.D9 when !ctrl && !alt:
+                var digit = e.Key - Key.D0;
+                if (_compareMode == "single" && !shift)
+                {
+                    if (SelectOutputByIndex(digit)) e.Handled = true;
+                }
+                else if (_compareMode != "single")
+                {
+                    if (SelectCompareSlotByOutputIndex(slotB: shift, digit)) e.Handled = true;
+                }
                 break;
         }
     }
 
+    private void OnWindowKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Tab && _tabHoldActive)
+        {
+            e.Handled = true;
+            EndTabHoldFlip();
+        }
+        else if (e.Key == Key.Z && _zHoldTempLoupe)
+        {
+            e.Handled = true;
+            _zHoldTempLoupe = false;
+            LoupeToggleButton.IsChecked = false;
+            OnLoupeToggled(null, new RoutedEventArgs());
+        }
+    }
+
+    private void CancelHoldStates()
+    {
+        if (_tabHoldActive) EndTabHoldFlip();
+        if (_zHoldTempLoupe)
+        {
+            _zHoldTempLoupe = false;
+            LoupeToggleButton.IsChecked = false;
+            OnLoupeToggled(null, new RoutedEventArgs());
+        }
+    }
+
+    private void HandleEscapeKey()
+    {
+        if (_opCts is { } activeOp)
+        {
+            try { activeOp.Cancel(); } catch { }
+            StatusText.Text = L.T("正在取消操作...", "Cancelling operation...");
+            return;
+        }
+        if (ChapterRenamePanel.IsVisible)
+        {
+            CancelChapterRename();
+            return;
+        }
+        if (FrameNumberBox.IsKeyboardFocusWithin
+            || StepSizeBox.IsKeyboardFocusWithin
+            || CompareOffsetBBox.IsKeyboardFocusWithin
+            || CropLeftBox.IsKeyboardFocusWithin
+            || CropRightBox.IsKeyboardFocusWithin
+            || CropTopBox.IsKeyboardFocusWithin
+            || CropBottomBox.IsKeyboardFocusWithin
+            || PropsSearchBox.IsKeyboardFocusWithin)
+        {
+            PreviewHost.Focus();
+            return;
+        }
+        if (PipetteToggleButton.IsChecked == true)
+        {
+            PipetteToggleButton.IsChecked = false;
+            OnPipetteToggled(null, new RoutedEventArgs());
+            return;
+        }
+        if (LoupeToggleButton.IsChecked == true)
+        {
+            _zHoldTempLoupe = false;
+            LoupeToggleButton.IsChecked = false;
+            OnLoupeToggled(null, new RoutedEventArgs());
+            return;
+        }
+        if (CropToggleButton.IsChecked == true)
+        {
+            CropToggleButton.IsChecked = false;
+            OnCropToggled(null, new RoutedEventArgs());
+            return;
+        }
+        if (_compareMode != "single")
+        {
+            CancelHoldStates();
+            SetCompareMode("single");
+            _blinkTimer.Stop();
+            BlinkAutoToggle.IsChecked = false;
+            UpdateCompareUiVisibility();
+            ScheduleActiveFrameRender();
+            return;
+        }
+        Close();
+    }
+
+    private void CycleCompareMode(bool reverse)
+    {
+        if (_outputs.Count < 2 && !_hasPinnedSnapshot)
+        {
+            StatusText.Text = L.T("需要至少 2 路输出或先钉选快照才能开启对比模式。", "Need at least 2 outputs or a pinned snapshot to enter compare mode.");
+            return;
+        }
+        string[] modes = ["single", "wipe", "side_by_side", "difference", "blink"];
+        var cur = Array.IndexOf(modes, _compareMode);
+        if (cur < 0) cur = 0;
+        var next = (cur + (reverse ? -1 : 1) + modes.Length) % modes.Length;
+        SetCompareMode(modes[next]);
+        if (_compareMode != "blink")
+        {
+            _blinkTimer.Stop();
+            BlinkAutoToggle.IsChecked = false;
+        }
+        UpdateCompareUiVisibility();
+        ScheduleActiveFrameRender();
+    }
+
+    private void BeginTabHoldFlip()
+    {
+        if (_tabHoldActive || _compareMode == "single") return;
+        _tabHoldActive = true;
+        _tabHoldPrevMode = _compareMode;
+        _tabHoldPrevBlinkB = _blinkShowB;
+        _blinkTimer.Stop();
+        WipeDividerHandle.IsVisible = false;
+        _compareMode = "blink";
+        _blinkShowB = !_tabHoldPrevBlinkB;
+        if (_tabHoldPrevMode != "blink") _blinkShowB = true;
+        ScheduleActiveFrameRender();
+    }
+
+    private void EndTabHoldFlip()
+    {
+        if (!_tabHoldActive) return;
+        _tabHoldActive = false;
+        _compareMode = _tabHoldPrevMode ?? "wipe";
+        _blinkShowB = _tabHoldPrevBlinkB;
+        _tabHoldPrevMode = null;
+        WipeDividerHandle.IsVisible = _compareMode == "wipe";
+        if (_compareMode == "blink" && BlinkAutoToggle.IsChecked == true) _blinkTimer.Start();
+        ScheduleActiveFrameRender();
+    }
+
+    private void NudgeCompareOffsetB(int delta)
+    {
+        var cur = CompareOffsetBBox.Value is { } v ? (int)v : 0;
+        CompareOffsetBBox.Value = Math.Clamp(cur + delta, -10000, 10000);
+    }
+
+    private void CycleDisplayFilter(bool reverse)
+    {
+        var count = FilterComboBox.Items.Count;
+        if (count <= 0) return;
+        var cur = Math.Max(0, FilterComboBox.SelectedIndex);
+        FilterComboBox.SelectedIndex = (cur + (reverse ? -1 : 1) + count) % count;
+    }
+
+    private void CycleAlphaMode(bool reverse)
+    {
+        string[] modes = ["none", "checkerboard", "mask_tint", "alpha_plane"];
+        var cur = Array.IndexOf(modes, _alphaMode);
+        if (cur < 0) cur = 0;
+        var next = (cur + (reverse ? -1 : 1) + modes.Length) % modes.Length;
+        SetAlphaMode(modes[next]);
+        ScheduleActiveFrameRender();
+    }
+
+    private bool SelectCompareSlotByOutputIndex(bool slotB, int outputIndex)
+    {
+        if (_outputs.All(o => o.Index != outputIndex)) return false;
+        var combo = slotB ? CompareOutputBComboBox : CompareOutputAComboBox;
+        SelectComboByTag(combo, outputIndex, 0);
+        return true;
+    }
+
+    public void RestoreFromMinimized()
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            ApplyFullscreenPresentation(_isFullscreen, recordRestoreState: false);
+        }
+        Activate();
+    }
+
     private void OnToggleFullscreenClicked(object? sender, RoutedEventArgs e) => ToggleFullscreen();
 
-    private void ToggleFullscreen()
+    private void ToggleFullscreen() => ApplyFullscreenPresentation(!_isFullscreen, recordRestoreState: true);
+
+    private void ApplyFullscreenPresentation(bool fullscreen, bool recordRestoreState)
     {
-        _isFullscreen = !_isFullscreen;
+        _isFullscreen = fullscreen;
         if (_isFullscreen)
         {
-            _restoreWindowState = WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState;
-            RootGrid.Margin = new Thickness(0);
-            RootGrid.RowSpacing = 0;
-            ViewportCardBorder.BorderThickness = new Thickness(0);
-            ViewportCardBorder.CornerRadius = new CornerRadius(0);
-            ControlCardBorder.IsVisible = false;
-            CropBarBorder.IsVisible = false;
-            CompareBarBorder.IsVisible = false;
-            AlphaBannerBorder.IsVisible = false;
-            InspectorBorder.IsVisible = false;
-            PreviewContentGrid.ColumnDefinitions[1].Width = new GridLength(0);
-            FullscreenHudBar.IsVisible = true;
-            SystemDecorations = SystemDecorations.None;
+            if (recordRestoreState && WindowState is not WindowState.FullScreen and not WindowState.Minimized)
+            {
+                _restoreWindowState = WindowState;
+            }
+            RootGrid.Margin = new Thickness(4);
+            RootGrid.RowSpacing = 6;
             WindowState = WindowState.FullScreen;
         }
         else
         {
-            SystemDecorations = SystemDecorations.Full;
-            WindowState = _restoreWindowState;
             RootGrid.Margin = new Thickness(8);
             RootGrid.RowSpacing = 8;
-            ViewportCardBorder.BorderThickness = new Thickness(1);
-            ViewportCardBorder.CornerRadius = new CornerRadius(8);
-            FullscreenHudBar.IsVisible = false;
-            ControlCardBorder.IsVisible = true;
-            CropBarBorder.IsVisible = CropToggleButton.IsChecked == true;
-            CompareBarBorder.IsVisible = _compareMode != "single";
-            AlphaBannerBorder.IsVisible = _activeOutput?.HasAlpha == true;
-            var showInspector = PropsToggleButton.IsChecked == true;
-            InspectorBorder.IsVisible = showInspector;
-            PreviewContentGrid.ColumnDefinitions[1].Width = showInspector ? new GridLength(290) : new GridLength(0);
+            WindowState = _restoreWindowState == WindowState.FullScreen ? WindowState.Maximized : _restoreWindowState;
         }
     }
 
-    private void OnFullscreenFitClicked(object? sender, RoutedEventArgs e) => PreviewHost.SetZoom(fit: true, factor: 1.0);
-    private void OnFullscreenOneToOneClicked(object? sender, RoutedEventArgs e) => PreviewHost.SetZoom(fit: false, factor: 1.0);
+    private void OnExitPreviewClicked(object? sender, RoutedEventArgs e) => Close();
+    private void OnShowShortcutsClicked(object? sender, RoutedEventArgs e) => RunSafe(ShowShortcutsDialogAsync, L.T("打开快捷键窗口失败", "Failed to open shortcuts dialog"));
+    private async Task ShowShortcutsDialogAsync()
+    {
+        var dlg = new ShortcutsWindow();
+        await dlg.ShowDialog(this);
+    }
     private void OnFocusEditorClicked(object? sender, RoutedEventArgs e) => FocusEditorRequested?.Invoke();
     private void OnReloadRequestedClicked(object? sender, RoutedEventArgs e) => ReloadRequested?.Invoke();
     private void OnSettingsClicked(object? sender, RoutedEventArgs e) => SettingsRequested?.Invoke();
@@ -867,7 +1149,7 @@ public sealed partial class PreviewWindow : Window
         if (found is null) return false;
         _activeOutput = found;
         ActiveOutputChanged?.Invoke(found.Index);
-        AlphaBannerBorder.IsVisible = found.HasAlpha && !_isFullscreen;
+        AlphaBannerBorder.IsVisible = found.HasAlpha;
         if (!found.HasAlpha)
         {
             SetAlphaMode("none");
@@ -1366,7 +1648,7 @@ public sealed partial class PreviewWindow : Window
     private void OnCropToggled(object? sender, RoutedEventArgs e)
     {
         var active = CropToggleButton.IsChecked == true;
-        CropBarBorder.IsVisible = active && !_isFullscreen;
+        CropBarBorder.IsVisible = active;
         CropOverlay.IsVisible = active;
         UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
     }
@@ -2242,7 +2524,7 @@ public sealed partial class PreviewWindow : Window
 
     private void OnPropsToggled(object? sender, RoutedEventArgs e)
     {
-        var show = PropsToggleButton.IsChecked == true && !_isFullscreen;
+        var show = PropsToggleButton.IsChecked == true;
         InspectorBorder.IsVisible = show;
         PreviewContentGrid.ColumnDefinitions[1].Width = show ? new GridLength(290) : new GridLength(0);
         if (show) ScheduleActiveFrameRender();
@@ -2439,6 +2721,11 @@ public sealed partial class PreviewWindow : Window
 
     private void SetCompareMode(string mode)
     {
+        if (_tabHoldActive)
+        {
+            _tabHoldActive = false;
+            _tabHoldPrevMode = null;
+        }
         _compareMode = mode;
         CompareModeDropDown.Content = mode switch
         {
@@ -2641,7 +2928,7 @@ public sealed partial class PreviewWindow : Window
         ToolTip.SetTip(OutputSelectorComboBox, comparing
             ? L.T("对比模式已开启 — 请在对比栏切换 Slot A / Slot B", "Compare mode active — use Slot A / B in Compare Bar")
             : L.T("输出槽位 (数字键 0-9)", "Output slot (0-9 keys)"));
-        CompareBarBorder.IsVisible = comparing && !_isFullscreen;
+        CompareBarBorder.IsVisible = comparing;
         CompareOverlayLayer.IsVisible = comparing;
         PropsOnlyDiffsToggle.IsVisible = comparing;
         if (!comparing) PropsOnlyDiffsToggle.IsChecked = false;
@@ -2818,7 +3105,6 @@ public sealed partial class PreviewWindow : Window
         FormatText.Text = $"{output.FormatName} ({output.BitsPerSample}b)";
         FpsText.Text = VideoMetrics.FormatFps(output.FpsNum, output.FpsDen);
         LatencyText.Text = $"{PreviewHost.ActiveTransportLabel} · GPU {rendered.GpuRenderMs:F2} ms / {rendered.TotalMs:F2} ms";
-        FullscreenHudText.Text = $"#{rendered.FrameNumber} · {tc} · {rendered.Width}×{rendered.Height} · {colorSummary} · {PreviewHost.ActiveTransportLabel}";
 
         var badges = new List<string>(6);
         var hasResettable = false;

@@ -1,0 +1,124 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+
+namespace VSScope.App;
+
+public sealed partial class ShortcutsWindow : Window
+{
+    public ShortcutsWindow()
+    {
+        InitializeComponent();
+        Title = L.T("预览快捷键参考 (F1)", "Preview Keyboard Shortcuts (F1)");
+        CloseBtn.Content = L.T("关闭", "Close");
+
+        AddSection(L.T("窗口与通用", "Window & General"),
+        [
+            ("F5 / Ctrl+R", L.T("热重载编辑器脚本", "Hot-reload script from editor")),
+            ("F6", L.T("切换焦点到脚本编辑器", "Focus script editor")),
+            ("F11", L.T("切换全屏 / 窗口模式", "Toggle Fullscreen / Windowed")),
+            ("Esc", L.T("逐层取消（输入框 → 吸管 → 放大镜 → 裁切 → 对比 → 关闭预览）", "Layered dismiss (Input → Pipette → Loupe → Crop → Compare → Close)")),
+            ("F1", L.T("显示此快捷键参考", "Show keyboard shortcuts")),
+            ("Ctrl+,", L.T("打开设置", "Open Settings"))
+        ]);
+
+        AddSection(L.T("播放、步进与跳转", "Playback, Stepping & Navigation"),
+        [
+            ("Space", L.T("播放 / 暂停", "Play / Pause")),
+            ("← / → / ↑ / ↓", L.T("按步进前后移动帧", "Step frame backward / forward")),
+            ("Home / End", L.T("跳到首帧 / 尾帧", "Jump to first / last frame")),
+            ("Ctrl+G", L.T("聚焦帧号输入框", "Focus frame number box")),
+            ("Shift+← / →", L.T("上一 / 下一关键帧 (I-Frame)", "Previous / Next keyframe (I-Frame)")),
+            ("Alt+← / →", L.T("上一 / 下一场景切点", "Previous / Next scene cut")),
+            ("[ / ]", L.T("上一 / 下一章节", "Previous / Next chapter"))
+        ]);
+
+        AddSection(L.T("输出槽位与 A/B 对比", "Outputs & A/B Comparison"),
+        [
+            ("0–9", L.T("切换主输出（对比模式下切换 Slot A）", "Select output (Slot A in compare mode)")),
+            ("Shift+0–9", L.T("对比模式下切换 Slot B 输出", "Select Slot B output in compare mode")),
+            ("C / Shift+C", L.T("正向 / 反向循环切换对比模式", "Cycle compare mode forward / backward")),
+            ("X", L.T("交换 Slot A ↔ Slot B", "Swap Slot A ↔ Slot B")),
+            ("Tab（按住）", L.T("按住瞬切查看 Slot B，松开恢复", "Hold to flip to Slot B, release to restore")),
+            ("Alt+, / Alt+.", L.T("微调 Slot B 帧偏移 ΔB (-1 / +1)", "Nudge Slot B frame offset ΔB (-1 / +1)"))
+        ]);
+
+        AddSection(L.T("缩放、视图、吸管与放大镜", "Zoom, View, Pipette & Loupe"),
+        [
+            ("Ctrl+0 / Ctrl+1", L.T("适应窗口 / 100% 物理 1:1", "Fit to viewport / 100% physical 1:1")),
+            ("+ / - / 滚轮", L.T("放大 / 缩小视口", "Zoom in / out")),
+            ("F / Shift+F", L.T("循环切换诊断滤镜", "Cycle diagnostic display filters")),
+            ("Alt+F", L.T("一键恢复严格 WYSIWYG", "Reset strict WYSIWYG")),
+            ("A / Shift+A", L.T("循环切换 Alpha 叠加模式", "Cycle Alpha overlay mode")),
+            ("Z（按住） / Shift+Z", L.T("临时按住放大镜 / 持久开关放大镜", "Hold temporary loupe / toggle persistent loupe"))
+        ]);
+
+        AddSection(L.T("截图、对比篮与区间", "Snapshot, Basket & Scening"),
+        [
+            ("S / Ctrl+S", L.T("保存 zimg 参考 PNG", "Save reference PNG (zimg)")),
+            ("Ctrl+C", L.T("复制当前帧 PNG 到剪贴板", "Copy current frame PNG to clipboard")),
+            ("B", L.T("收藏当前帧到对比篮", "Bookmark current frame to Basket")),
+            ("I / O", L.T("标记区间起点 In / 终点 Out", "Mark Scene In / Out"))
+        ]);
+    }
+
+    private void AddSection(string title, IReadOnlyList<(string Key, string Desc)> items)
+    {
+        var card = new Border
+        {
+            Background = this.FindResource("CardBrush") as IBrush,
+            BorderBrush = this.FindResource("CardBorderBrush") as IBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(12, 8)
+        };
+        var panel = new StackPanel { Spacing = 6 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontWeight = FontWeight.SemiBold,
+            FontSize = 13,
+            Margin = new Thickness(0, 0, 0, 2)
+        });
+
+        var monoFont = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default;
+        var keyBg = this.FindResource("CardAltBrush") as IBrush;
+        var borderBrush = this.FindResource("CardBorderBrush") as IBrush;
+        var subtle = this.FindResource("SubtleTextBrush") as IBrush;
+
+        foreach (var (key, desc) in items)
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("168,*"), ColumnSpacing = 10 };
+            var badge = new Border
+            {
+                Background = keyBg,
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(7, 2),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = key, FontFamily = monoFont, FontSize = 11.5 }
+            };
+            var descBlock = new TextBlock
+            {
+                Text = desc,
+                FontSize = 12,
+                Foreground = subtle,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            };
+            Grid.SetColumn(descBlock, 1);
+            row.Children.Add(badge);
+            row.Children.Add(descBlock);
+            panel.Children.Add(row);
+        }
+
+        card.Child = panel;
+        ContentPanel.Children.Add(card);
+    }
+
+    private void OnCloseClicked(object? sender, RoutedEventArgs e) => Close();
+}

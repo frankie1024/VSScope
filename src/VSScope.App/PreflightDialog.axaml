@@ -1,0 +1,27 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="VSScope.App.PreflightDialog"
+        Title="Encode Preflight Check"
+        Width="520"
+        MinWidth="440"
+        SizeToContent="Height"
+        CanResize="True"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WindowBackgroundBrush}">
+  <StackPanel Margin="18" Spacing="12">
+    <TextBlock x:Name="HeaderText" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+    <TextBlock x:Name="SubtitleText" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
+    <Border Background="{DynamicResource CardBrush}"
+            BorderBrush="{DynamicResource CardBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="6"
+            Padding="12,10">
+      <StackPanel x:Name="IssuesPanel" Spacing="6" />
+    </Border>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,4,0,0">
+      <Button x:Name="CancelBtn" Classes="subtle" Content="Cancel" MinWidth="84" IsCancel="True" Click="OnCancelClicked" />
+      <Button x:Name="ContinueBtn" Classes="subtle" Content="Continue Anyway" MinWidth="112" Click="OnContinueAnywayClicked" />
+      <Button x:Name="AutoFixBtn" Classes="accent" Content="Auto-Fix &amp; Continue" MinWidth="136" IsDefault="True" Click="OnAutoFixClicked" />
+    </StackPanel>
+  </StackPanel>
+</Window>

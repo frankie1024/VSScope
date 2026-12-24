@@ -4,10 +4,18 @@ using System.Text.RegularExpressions;
 
 namespace VSScope.Core;
 
-public sealed record PipelineNode(string Name, int LineNumber, string Summary = "", bool IsOutputTarget = false);
+public sealed record PipelineNode(
+    string Name,
+    int LineNumber,
+    string Summary = "",
+    bool IsOutputTarget = false,
+    bool IsBypassed = false);
 
 public static partial class ScriptPipeline
 {
+    public const string BypassPrefix = "# [vsscope:bypass] ";
+    public const string BypassAliasMarker = "# [vsscope:bypass-alias]";
+
     private static readonly HashSet<string> IgnoredAssignees = new(StringComparer.Ordinal)
     {
         "core", "vs", "vapoursynth", "os", "sys", "path", "Path"
@@ -16,7 +24,7 @@ public static partial class ScriptPipeline
     [GeneratedRegex(@"^([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.+)$")]
     private static partial Regex TopLevelAssignRegex();
 
-    [GeneratedRegex(@"\bline\s+(\d+)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:\bline\s+(?<num>\d+)\b|第\s*(?<num>\d+)\s*行)", RegexOptions.IgnoreCase)]
     private static partial Regex PythonErrorLineRegex();
 
     public static IReadOnlyList<PipelineNode> ExtractNodes(string script)
@@ -24,39 +32,83 @@ public static partial class ScriptPipeline
         if (string.IsNullOrWhiteSpace(script)) return [];
 
         var nodes = new List<PipelineNode>();
+        var knownClips = new HashSet<string>(StringComparer.Ordinal);
         var lines = script.Replace("\r\n", "\n").Split('\n');
         for (var i = 0; i < lines.Length; i++)
         {
             var raw = lines[i];
-            if (raw.Length == 0 || char.IsWhiteSpace(raw[0]) || raw[0] == '#')
+            if (string.IsNullOrWhiteSpace(raw) || char.IsWhiteSpace(raw[0]))
+            {
+                continue;
+            }
+            if (raw.StartsWith("def ", StringComparison.Ordinal) || raw.StartsWith("class ", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            var match = TopLevelAssignRegex().Match(raw);
+            if (raw.Contains(BypassAliasMarker, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var isBypassed = false;
+            var candidate = raw;
+            if (raw.StartsWith(BypassPrefix, StringComparison.Ordinal))
+            {
+                isBypassed = true;
+                candidate = raw[BypassPrefix.Length..];
+                if (candidate.Length == 0 || char.IsWhiteSpace(candidate[0]) || candidate[0] == '#')
+                {
+                    continue;
+                }
+            }
+            else if (raw[0] == '#')
+            {
+                continue;
+            }
+
+            var match = TopLevelAssignRegex().Match(candidate);
             if (!match.Success) continue;
 
             var name = match.Groups[1].Value;
             var rhs = match.Groups[2].Value.Trim();
-            if (IgnoredAssignees.Contains(name) || rhs.StartsWith("vs.core", StringComparison.Ordinal))
-            {
-                continue;
-            }
-            if (!LooksLikeClipExpression(rhs))
+            if (IgnoredAssignees.Contains(name)
+                || name.StartsWith('_')
+                || name.EndsWith("_enabled", StringComparison.Ordinal)
+                || rhs.StartsWith("vs.core", StringComparison.Ordinal))
             {
                 continue;
             }
 
-            var summary = rhs.Length <= 42 ? rhs : rhs[..39] + "...";
-            nodes.Add(new PipelineNode(name, i + 1, summary, IsOutputTarget: false));
+            var strippedRhs = StripInlineComment(rhs).Trim();
+            var isClipExpr = LooksLikeClipExpression(rhs) || knownClips.Contains(strippedRhs);
+            if (!isClipExpr)
+            {
+                continue;
+            }
+
+            // Unwrap managed guard block summary (e.g. `sample = src` + `if sample_enabled:\n    sample = core.std.SelectRangeEvery(...)`)
+            var displayRhs = strippedRhs;
+            if (!isBypassed && knownClips.Contains(strippedRhs))
+            {
+                var guardInner = TryExtractManagedGuardSummary(lines, i, name);
+                if (!string.IsNullOrWhiteSpace(guardInner))
+                {
+                    displayRhs = guardInner;
+                }
+            }
+
+            knownClips.Add(name);
+            var summary = displayRhs.Length <= 42 ? displayRhs : displayRhs[..39] + "...";
+            nodes.Add(new PipelineNode(name, i + 1, summary, IsOutputTarget: false, IsBypassed: isBypassed));
         }
 
         if (nodes.Count > 0)
         {
             var target = SmartScriptEditor.ResolveExplicitSetOutput(script, 0);
             var targetIdx = target is not null
-                ? nodes.FindLastIndex(n => n.Name == target.VariableName && n.LineNumber <= target.SetOutputLineIndex + 1)
-                : nodes.Count - 1;
+                ? nodes.FindLastIndex(n => !n.IsBypassed && n.Name == target.VariableName && n.LineNumber <= target.SetOutputLineIndex + 1)
+                : nodes.FindLastIndex(static n => !n.IsBypassed);
             if (targetIdx >= 0)
             {
                 nodes[targetIdx] = nodes[targetIdx] with { IsOutputTarget = true };
@@ -71,7 +123,7 @@ public static partial class ScriptPipeline
         PipelineNode? best = null;
         foreach (var node in nodes)
         {
-            if (node.LineNumber <= lineNumber)
+            if (!node.IsBypassed && node.LineNumber <= lineNumber)
             {
                 best = node;
             }
@@ -84,7 +136,7 @@ public static partial class ScriptPipeline
         var normalized = script.Replace("\r\n", "\n");
         var lines = normalized.Split('\n');
         var startIdx = Math.Clamp(node.LineNumber - 1, 0, lines.Length - 1);
-        var endLine = FindStatementEndLine(lines, startIdx);
+        var endLine = ExtendForManagedGuard(lines, FindStatementEndLine(lines, startIdx), node.Name);
 
         var sb = new StringBuilder(normalized.Length + 128);
         for (var i = 0; i <= endLine; i++)
@@ -202,7 +254,46 @@ public static partial class ScriptPipeline
 
         var matches = PythonErrorLineRegex().Matches(errorMessage);
         if (matches.Count == 0) return false;
-        return int.TryParse(matches[^1].Groups[1].Value, out lineNumber) && lineNumber > 0;
+        return int.TryParse(matches[^1].Groups["num"].Value, out lineNumber) && lineNumber > 0;
+    }
+
+    private static string? TryExtractManagedGuardSummary(string[] lines, int assignIdx, string varName)
+    {
+        var next = assignIdx + 1;
+        while (next < lines.Length && string.IsNullOrWhiteSpace(lines[next])) next++;
+        if (next >= lines.Length || !Regex.IsMatch(lines[next], $@"^[ \t]*if[ \t]+{Regex.Escape(varName)}_enabled[ \t]*:"))
+        {
+            return null;
+        }
+        for (var j = next + 1; j < lines.Length; j++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[j])) continue;
+            if (!char.IsWhiteSpace(lines[j][0])) break;
+            var m = TopLevelAssignRegex().Match(lines[j].Trim());
+            if (m.Success && string.Equals(m.Groups[1].Value, varName, StringComparison.Ordinal))
+            {
+                return StripInlineComment(m.Groups[2].Value).Trim();
+            }
+        }
+        return null;
+    }
+
+    private static int ExtendForManagedGuard(string[] lines, int endLine, string varName)
+    {
+        var next = endLine + 1;
+        while (next < lines.Length && string.IsNullOrWhiteSpace(lines[next])) next++;
+        if (next >= lines.Length || !Regex.IsMatch(lines[next], $@"^[ \t]*if[ \t]+{Regex.Escape(varName)}_enabled[ \t]*:"))
+        {
+            return endLine;
+        }
+        var blockEnd = next;
+        for (var j = next + 1; j < lines.Length; j++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[j])) continue;
+            if (char.IsWhiteSpace(lines[j][0])) blockEnd = j;
+            else break;
+        }
+        return blockEnd;
     }
 
     private static bool LooksLikeClipExpression(string rhs)

@@ -29,6 +29,34 @@ public sealed partial class ConfirmSaveDialog : Window
         CancelBtn.Content = L.T("取消", "Cancel");
     }
 
+    public static ConfirmSaveDialog CreateDiscardReloadPrompt(string documentName)
+    {
+        var dlg = new ConfirmSaveDialog(documentName);
+        dlg.Title = L.T("从磁盘重新加载 — VSScope", "Reload from Disk — VSScope");
+        dlg.HeadingText.Text = L.T("放弃当前未保存修改并重新加载？", "Discard unsaved changes and reload?");
+        dlg.MessageText.Text = L.T(
+            $"文档 “{documentName}” 有未保存修改。从磁盘重新加载将覆盖编辑器中的未保存内容。",
+            $"\"{documentName}\" has unsaved edits. Reloading from disk will discard them.");
+        dlg.SaveBtn.IsVisible = false;
+        dlg.DiscardBtn.Content = L.T("放弃并重新加载", "Discard & Reload");
+        dlg.DiscardBtn.IsDefault = true;
+        dlg.SaveBtn.IsDefault = false;
+        return dlg;
+    }
+
+    public static ConfirmSaveDialog CreateExternalOverwritePrompt(string documentName)
+    {
+        var dlg = new ConfirmSaveDialog(documentName);
+        dlg.Title = L.T("文件已被外部修改 — VSScope", "File Modified Externally — VSScope");
+        dlg.HeadingText.Text = L.T("磁盘上的文件已在外部被修改，仍要覆盖保存吗？", "File changed on disk. Overwrite it?");
+        dlg.MessageText.Text = L.T(
+            $"文档 “{documentName}” 自上次打开/保存后在磁盘上发生了变化。覆盖保存将丢弃外部更改。",
+            $"\"{documentName}\" was modified externally since it was last loaded/saved. Overwriting will replace external changes.");
+        dlg.SaveBtn.Content = L.T("覆盖保存", "Overwrite");
+        dlg.DiscardBtn.IsVisible = false;
+        return dlg;
+    }
+
     private void OnSaveClicked(object? sender, RoutedEventArgs e)
     {
         Choice = SavePromptChoice.Save;

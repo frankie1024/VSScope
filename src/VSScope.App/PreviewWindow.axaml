@@ -182,29 +182,6 @@
                          HorizontalAlignment="Center" />
             </StackPanel>
           </Border>
-
-          <!-- Minimal Fullscreen Monitor HUD -->
-          <Border x:Name="FullscreenHudBar"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Bottom"
-                  Margin="0,0,0,18"
-                  Padding="14,6"
-                  Background="#CC0E1116"
-                  BorderBrush="#55FFFFFF"
-                  BorderThickness="1"
-                  CornerRadius="8"
-                  IsVisible="False">
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-              <TextBlock x:Name="FullscreenHudText"
-                         FontFamily="{StaticResource AppMonoFont}"
-                         FontSize="12"
-                         Foreground="White"
-                         VerticalAlignment="Center" />
-              <Button x:Name="FsFitBtn" Classes="subtle" Foreground="White" Content="Fit" Padding="8,2" FontSize="11.5" Click="OnFullscreenFitClicked" />
-              <Button Classes="subtle" Foreground="White" Content="1:1" Padding="8,2" FontSize="11.5" Click="OnFullscreenOneToOneClicked" />
-              <Button x:Name="FsExitBtn" Classes="subtle" Foreground="White" Content="Exit (F11 / Esc)" Padding="8,2" FontSize="11.5" Click="OnToggleFullscreenClicked" />
-            </StackPanel>
-          </Border>
         </Grid>
       </Border>
 
@@ -493,11 +470,20 @@
 
           <!-- Far Right Icon Controls -->
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-            <Button x:Name="FullscreenBtn" Classes="iconBtn" Click="OnToggleFullscreenClicked" ToolTip.Tip="Fullscreen Monitor (F11)">
-              <ui:SymbolIcon Symbol="FullScreen" FontSize="15" />
+            <Button x:Name="ShortcutsBtn" Classes="iconBtn" Click="OnShowShortcutsClicked" ToolTip.Tip="Keyboard shortcuts (F1)">
+              <ui:SymbolIcon Symbol="Help" FontSize="15" />
             </Button>
             <Button x:Name="SettingsBtn" Classes="iconBtn" Click="OnSettingsClicked" ToolTip.Tip="Settings (Ctrl+,)">
               <ui:SymbolIcon Symbol="Setting" FontSize="15" />
+            </Button>
+            <Button x:Name="FullscreenBtn" Classes="iconBtn" Click="OnToggleFullscreenClicked" ToolTip.Tip="Toggle Fullscreen / Windowed (F11)">
+              <ui:SymbolIcon Symbol="FullScreen" FontSize="15" />
+            </Button>
+            <Button x:Name="ExitPreviewBtn" Classes="subtle" Padding="8,4" FontSize="12" Click="OnExitPreviewClicked" ToolTip.Tip="Close preview and return to editor (Esc)">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <ui:SymbolIcon Symbol="Dismiss" FontSize="13" />
+                <TextBlock x:Name="ExitPreviewLabel" Text="Exit" VerticalAlignment="Center" />
+              </StackPanel>
             </Button>
           </StackPanel>
         </Grid>

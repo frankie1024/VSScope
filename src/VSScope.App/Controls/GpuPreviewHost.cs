@@ -60,6 +60,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
 
     public GpuPreviewHost()
     {
+        Focusable = true;
         ClipToBounds = true;
         PointerWheelChanged += OnPointerWheelChanged;
         PointerPressed += OnPointerPressed;
@@ -119,6 +120,15 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         }
         UpdateLayoutAndRedraw();
         ZoomChanged?.Invoke(_fitToViewport, _zoomFactor);
+    }
+
+    public void ZoomBy(double multiplier)
+    {
+        var current = EffectiveZoomFactor;
+        if (current <= 0) current = 1.0;
+        var next = Math.Clamp(current * multiplier, 0.125, 32.0);
+        if (Math.Abs(next - 1.0) < 0.06) next = 1.0;
+        SetZoom(fit: false, factor: next);
     }
 
     public void SetSar(bool enabled, double ratio)
