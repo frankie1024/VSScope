@@ -27,6 +27,7 @@
           <controls:GpuPreviewHost x:Name="PreviewHost" />
           <controls:GridOverlay x:Name="GridOverlay" IsVisible="False" />
           <controls:CropOverlay x:Name="CropOverlay" IsVisible="False" />
+          <controls:PipetteReticleOverlay x:Name="PipetteReticle" IsVisible="False" />
 
           <TextBlock x:Name="ViewportPlaceholder"
                      Text="Press F5 to evaluate script or drop a video / .vpy file"
@@ -122,26 +123,47 @@
             </Border>
           </ThemeVariantScope>
 
-          <!-- Active Non-WYSIWYG / HDR / DV Diagnostic Badge Strip -->
-          <Border x:Name="DiagnosticBadgeBorder"
-                  HorizontalAlignment="Center"
-                  VerticalAlignment="Top"
-                  Margin="0,10,0,0"
-                  Padding="10,5"
-                  Background="#D8161A20"
-                  BorderBrush="{DynamicResource AppWarningBrush}"
-                  BorderThickness="1"
-                  CornerRadius="6"
-                  IsVisible="False">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <TextBlock x:Name="DiagnosticBadgeText"
-                         FontFamily="{StaticResource AppMonoFont}"
-                         FontSize="11.5"
-                         Foreground="#FFFFD54F"
-                         VerticalAlignment="Center" />
-              <Button x:Name="ResetWysiwygBannerBtn" Classes="subtle" Content="Reset WYSIWYG" Padding="6,2" FontSize="11" Foreground="White" Click="OnResetWysiwygClicked" />
-            </StackPanel>
-          </Border>
+          <!-- Top Stacked Banners: Diagnostic / Non-WYSIWYG Badge + HDR Auto-Detection Suggestion -->
+          <StackPanel HorizontalAlignment="Center"
+                      VerticalAlignment="Top"
+                      Margin="0,10,0,0"
+                      Spacing="6">
+            <Border x:Name="DiagnosticBadgeBorder"
+                    HorizontalAlignment="Center"
+                    Padding="10,5"
+                    Background="#D8161A20"
+                    BorderBrush="{DynamicResource AppWarningBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    IsVisible="False">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock x:Name="DiagnosticBadgeText"
+                           FontFamily="{StaticResource AppMonoFont}"
+                           FontSize="11.5"
+                           Foreground="#FFFFD54F"
+                           VerticalAlignment="Center" />
+                <Button x:Name="ResetWysiwygBannerBtn" Classes="subtle" Content="Reset WYSIWYG" Padding="6,2" FontSize="11" Foreground="White" Click="OnResetWysiwygClicked" />
+              </StackPanel>
+            </Border>
+
+            <Border x:Name="HdrSuggestBannerBorder"
+                    HorizontalAlignment="Center"
+                    Padding="10,5"
+                    Background="#E2141C26"
+                    BorderBrush="{DynamicResource CompareSlotABrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    IsVisible="False">
+              <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <TextBlock x:Name="HdrSuggestText"
+                           FontSize="11.5"
+                           Foreground="#FFE0F2FE"
+                           VerticalAlignment="Center" />
+                <Button x:Name="HdrEnableBt2390Btn" Classes="accentSubtle" Content="Enable BT.2390" Padding="8,2" FontSize="11" Click="OnEnableHdrBt2390Clicked" />
+                <Button x:Name="HdrDismissBtn" Classes="subtle" Content="×" Padding="6,1" FontSize="12" Foreground="#FFB0BEC5" Click="OnDismissHdrSuggestClicked" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
 
           <!-- Live Native Bit-Exact Pipette HUD -->
           <Border x:Name="PipetteHudBorder"
@@ -161,27 +183,29 @@
                        Foreground="White" />
           </Border>
 
-          <!-- Pixel Magnifier Loupe -->
-          <Border x:Name="LoupeHudBorder"
-                  HorizontalAlignment="Right"
-                  VerticalAlignment="Bottom"
-                  Margin="10"
-                  Padding="4"
-                  Background="#E610141A"
-                  BorderBrush="{DynamicResource CompareSlotABrush}"
-                  BorderThickness="1"
-                  CornerRadius="6"
-                  IsHitTestVisible="False"
-                  IsVisible="False">
-            <StackPanel Spacing="3">
-              <controls:LoupeOverlay x:Name="LoupeView" />
-              <TextBlock x:Name="LoupeCoordText"
-                         FontFamily="{StaticResource AppMonoFont}"
-                         FontSize="10.5"
-                         Foreground="White"
-                         HorizontalAlignment="Center" />
-            </StackPanel>
-          </Border>
+          <!-- Floating / Pinnable Single or Dual A|B Pixel Magnifier Loupe -->
+          <Canvas x:Name="FloatingLoupeCanvas" IsHitTestVisible="False">
+            <Border x:Name="LoupeHudBorder"
+                    Padding="5"
+                    Background="#EB10141A"
+                    BorderBrush="{DynamicResource CompareSlotABrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    IsHitTestVisible="False"
+                    IsVisible="False">
+              <StackPanel Spacing="4">
+                <controls:LoupeOverlay x:Name="LoupeView" />
+                <TextBlock x:Name="LoupeCoordText"
+                           FontFamily="{StaticResource AppMonoFont}"
+                           FontSize="10.5"
+                           Foreground="White"
+                           TextWrapping="Wrap"
+                           TextAlignment="Center"
+                           MaxWidth="{Binding Width, ElementName=LoupeView}"
+                           HorizontalAlignment="Center" />
+              </StackPanel>
+            </Border>
+          </Canvas>
         </Grid>
       </Border>
 
@@ -208,7 +232,7 @@
           </Border>
 
           <!-- Props Panel -->
-          <Grid x:Name="InspectorPropsPanel" Grid.Row="1" RowDefinitions="Auto,Auto,*">
+          <Grid x:Name="InspectorPropsPanel" Grid.Row="1" RowDefinitions="Auto,Auto,Auto,*">
             <Border Grid.Row="0"
                     Padding="10,6"
                     BorderBrush="{DynamicResource CardBorderBrush}"
@@ -219,13 +243,37 @@
                          Foreground="{DynamicResource SubtleTextBrush}"
                          TextWrapping="Wrap" />
             </Border>
-            <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" Margin="8,6,8,4" ColumnSpacing="4">
+            <Border x:Name="PipetteInspectorBorder"
+                    Grid.Row="1"
+                    Padding="8,6"
+                    Background="{DynamicResource CardAltBrush}"
+                    BorderBrush="{DynamicResource CardBorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    IsVisible="False">
+              <StackPanel Spacing="4">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                  <TextBlock x:Name="PipetteInspectorHeader" Text="Pipette" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource CompareSlotABrush}" VerticalAlignment="Center" />
+                  <Button x:Name="PipetteUnlockBtn" Grid.Column="1" Classes="subtle" Content="Unlock" Padding="5,1" FontSize="10.5" IsVisible="False" Click="OnUnlockPipetteClicked" />
+                  <Button x:Name="PipetteCopyDetailBtn" Grid.Column="2" Classes="subtle" Content="Copy" Padding="5,1" FontSize="10.5" Click="OnCopyPipetteDetailClicked" />
+                </Grid>
+                <TextBox x:Name="PipetteDetailBox"
+                         IsReadOnly="True"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="11"
+                         Padding="6,4"
+                         MinHeight="44"
+                         MaxHeight="96" />
+              </StackPanel>
+            </Border>
+            <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" Margin="8,6,8,4" ColumnSpacing="4">
               <TextBox x:Name="PropsSearchBox" Watermark="Filter props..." FontSize="11.5" TextChanged="OnPropsFilterChanged" />
               <ToggleButton x:Name="PropsOnlyDiffsToggle" Grid.Column="1" Classes="subtle" Content="Diffs" Padding="6,3" FontSize="11" IsVisible="False" Click="OnPropsOnlyDiffsToggled" ToolTip.Tip="Show only property differences between Slot A and Slot B" />
               <Button x:Name="PropsCopyBtn" Grid.Column="2" Classes="subtle" Content="Copy" Padding="6,3" FontSize="11" Click="OnCopyFramePropsClicked" ToolTip.Tip="Copy visible frame properties" />
             </Grid>
             <ListBox x:Name="FramePropsList"
-                     Grid.Row="2"
+                     Grid.Row="3"
                      Background="Transparent"
                      BorderThickness="0"
                      FontFamily="{StaticResource AppMonoFont}"
@@ -303,20 +351,21 @@
           <ComboBoxItem x:Name="CropAbsItem" Content="Absolute" Tag="abs" />
         </ComboBox>
         <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,8,0" VerticalAlignment="Center">
-          <TextBlock Text="L" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
-          <NumericUpDown x:Name="CropLeftBox" Width="76" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
-          <TextBlock Text="R" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
-          <NumericUpDown x:Name="CropRightBox" Width="76" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
-          <TextBlock Text="T" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
-          <NumericUpDown x:Name="CropTopBox" Width="76" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
-          <TextBlock Text="B" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
-          <NumericUpDown x:Name="CropBottomBox" Width="76" Minimum="0" Maximum="4096" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
+          <TextBlock x:Name="CropLbl0" Text="L" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+          <NumericUpDown x:Name="CropLeftBox" Width="76" Minimum="0" Maximum="65536" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
+          <TextBlock x:Name="CropLbl1" Text="R" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
+          <NumericUpDown x:Name="CropRightBox" Width="76" Minimum="0" Maximum="65536" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
+          <TextBlock x:Name="CropLbl2" Text="T" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
+          <NumericUpDown x:Name="CropTopBox" Width="76" Minimum="0" Maximum="65536" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
+          <TextBlock x:Name="CropLbl3" Text="B" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
+          <NumericUpDown x:Name="CropBottomBox" Width="76" Minimum="0" Maximum="65536" Value="0" Increment="2" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCropValueChanged" />
         </StackPanel>
         <Button x:Name="CropAutoDetectButton" Classes="subtle" Content="Auto Detect" Margin="0,0,4,0" Click="OnCropAutoDetectClicked" />
         <Button x:Name="CropScanEdgesButton" Classes="subtle" Content="Scan Edges" Margin="0,0,4,0" Click="OnScanDirtyEdgesClicked" />
         <Button x:Name="CropApplyRepairButton" Classes="accentSubtle" Content="Apply Repair" Margin="0,0,4,0" IsVisible="False" Click="OnApplyDirtyEdgeRepairClicked" />
         <Button x:Name="CropAlignBtn" Classes="subtle" Content="Align Mod" Margin="0,0,4,0" Click="OnCropAlignClicked" />
         <Button x:Name="CropResetBtn" Classes="subtle" Content="Reset" Margin="0,0,4,0" Click="OnCropResetClicked" />
+        <Button x:Name="CropCopyBtn" Classes="subtle" Content="Copy Code" Margin="0,0,4,0" Click="OnCopyCropSnippetClicked" />
         <Button x:Name="CropInsertBtn" Classes="accentSubtle" Content="Insert std.Crop" Margin="0,0,8,0" Click="OnInsertCropClicked" />
         <TextBlock x:Name="CropStatusText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
       </WrapPanel>
@@ -349,7 +398,15 @@
           <TextBlock Text="B" FontWeight="SemiBold" Foreground="{DynamicResource CompareSlotBBrush}" VerticalAlignment="Center" />
           <ComboBox x:Name="CompareOutputBComboBox" Width="170" SelectionChanged="OnCompareOptionChanged" />
           <TextBlock x:Name="CompareDeltaBLabel" Text="ΔB" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" ToolTip.Tip="Frame offset for Slot B" />
-          <NumericUpDown x:Name="CompareOffsetBBox" Width="80" Minimum="-10000" Maximum="10000" Value="0" Increment="1" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCompareOffsetChanged" />
+          <NumericUpDown x:Name="CompareOffsetBBox" Width="76" Minimum="-10000" Maximum="10000" Value="0" Increment="1" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCompareOffsetChanged" />
+          <TextBlock Text="dX" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" ToolTip.Tip="Slot B horizontal subpixel shift" />
+          <NumericUpDown x:Name="CompareShiftXBox" Width="62" Minimum="-16" Maximum="16" Value="0" Increment="0.25" FormatString="0.##" ShowButtonSpinner="False" ValueChanged="OnCompareShiftBoxChanged" />
+          <TextBlock Text="dY" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" ToolTip.Tip="Slot B vertical subpixel shift" />
+          <NumericUpDown x:Name="CompareShiftYBox" Width="62" Minimum="-16" Maximum="16" Value="0" Increment="0.25" FormatString="0.##" ShowButtonSpinner="False" ValueChanged="OnCompareShiftBoxChanged" />
+          <ComboBox x:Name="CompareSizeAlignComboBox" Width="96" SelectedIndex="0" SelectionChanged="OnCompareOptionChanged" ToolTip.Tip="Resolution mismatch alignment mode">
+            <ComboBoxItem x:Name="CompareAlignUniformItem" Content="Fit Aspect" Tag="uniform_fit" />
+            <ComboBoxItem x:Name="CompareAlignCenterItem" Content="1:1 Center" Tag="center_1to1" />
+          </ComboBox>
           <Button x:Name="CompareAlignButton" Classes="subtle" Content="Align" Click="OnCompareAlignClicked" ToolTip.Tip="Auto-detect temporal ΔB and subpixel spatial shift" />
           <Button x:Name="CompareApplyShiftButton" Classes="accentSubtle" Content="Apply to Script" IsVisible="False" Click="OnCompareApplyShiftClicked" ToolTip.Tip="Write detected temporal ΔB and subpixel shift into Slot B in editor" />
           <Button x:Name="CompareResetShiftButton" Classes="subtle" Content="Shift 0" IsVisible="False" Click="OnCompareResetShiftClicked" ToolTip.Tip="Reset spatial alignment shift" />
@@ -366,19 +423,27 @@
             <ComboBoxItem x:Name="DiffSignedItem" Content="Signed" Tag="signed" />
             <ComboBoxItem x:Name="DiffHeatItem" Content="Heatmap" Tag="heatmap" />
           </ComboBox>
-          <ComboBox x:Name="DiffGainComboBox" Width="76" SelectedIndex="2" SelectionChanged="OnCompareOptionChanged">
+          <ComboBox x:Name="DiffGainComboBox" Width="92" SelectedIndex="2" SelectionChanged="OnCompareOptionChanged">
             <ComboBoxItem Content="1×" Tag="1" />
             <ComboBoxItem Content="2×" Tag="2" />
             <ComboBoxItem Content="4×" Tag="4" />
             <ComboBoxItem Content="8×" Tag="8" />
             <ComboBoxItem Content="16×" Tag="16" />
+            <ComboBoxItem x:Name="DiffGainBoostItem" Content="Boost (γ)" Tag="-1" />
           </ComboBox>
         </StackPanel>
 
         <StackPanel x:Name="BlinkControlsPanel" Orientation="Horizontal" Spacing="6" Margin="0,0,8,0" VerticalAlignment="Center" IsVisible="False">
           <Button x:Name="BlinkToggleSlotButton" Classes="subtle" Content="Show: A" Click="OnBlinkManualFlipClicked" />
           <ToggleButton x:Name="BlinkAutoToggle" Classes="subtle" Content="Auto Blink" Click="OnBlinkAutoToggled" />
+          <ComboBox x:Name="BlinkIntervalComboBox" Width="82" SelectedIndex="1" SelectionChanged="OnBlinkIntervalChanged" ToolTip.Tip="Auto blink interval">
+            <ComboBoxItem Content="300 ms" Tag="300" />
+            <ComboBoxItem Content="500 ms" Tag="500" />
+            <ComboBoxItem Content="1000 ms" Tag="1000" />
+          </ComboBox>
         </StackPanel>
+
+        <Button x:Name="ReturnBoundScriptBtn" Classes="accentSubtle" Content="Return to Script" IsVisible="False" Click="OnReturnBoundScriptClicked" ToolTip.Tip="Exit Quick Compare and return to the bound editor script" />
       </WrapPanel>
     </Border>
 
@@ -436,6 +501,8 @@
                   <MenuItem x:Name="MenuSavePngItem" Header="Save Reference PNG (zimg)" InputGesture="S" Click="OnSavePngClicked">
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Camera" FontSize="14" /></MenuItem.Icon>
                   </MenuItem>
+                  <MenuItem x:Name="MenuSaveCompositePngItem" Header="Save Current View PNG (with Filters / Compare)" Click="OnSaveCompositePngClicked" />
+                  <MenuItem x:Name="MenuSaveAllOutputsPngItem" Header="Save All Outputs PNG (Current Frame)..." Click="OnSaveAllOutputsPngClicked" />
                   <MenuItem x:Name="MenuCopyImgItem" Header="Copy Frame Image (PNG)" InputGesture="Ctrl+C" Click="OnCopyFrameImageClicked" />
                   <MenuItem x:Name="MenuInsertFrameItem" Header="Insert Frame # into Editor" Click="OnInsertFrameNumberClicked" />
                   <MenuItem x:Name="MenuBookmarkItem" Header="Bookmark Frame to Basket" InputGesture="B" Click="OnBasketAddClicked">
@@ -554,10 +621,11 @@
             </DropDownButton>
           </StackPanel>
 
-          <!-- Step Size -->
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <!-- Step Size (Frames / Seconds) -->
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
             <TextBlock x:Name="LblStep" Text="Step" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-            <NumericUpDown x:Name="StepSizeBox" Width="74" Minimum="1" Maximum="1000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" />
+            <NumericUpDown x:Name="StepSizeBox" Width="68" Minimum="1" Maximum="10000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnStepSizeChanged" />
+            <Button x:Name="StepUnitToggleBtn" Classes="subtle" Content="f" Padding="6,2" MinWidth="30" FontSize="11.5" Click="OnStepUnitToggled" ToolTip.Tip="Toggle step unit: Frames / Seconds" />
           </StackPanel>
 
           <!-- Compact Inline Chapters (FE Pattern: Combo + Add + Overflow Menu) -->
@@ -598,8 +666,8 @@
             </Button>
           </StackPanel>
 
-          <!-- Wide Timeline Scrub Bar with Gold Chapter Ticks -->
-          <Grid Grid.Column="3" VerticalAlignment="Center" Margin="4,0">
+          <!-- Wide Timeline Scrub Bar with Cyan Scene Spans & Clickable Gold Chapter Ticks -->
+          <Grid x:Name="TimelineTrackGrid" Grid.Column="3" VerticalAlignment="Center" Margin="4,0">
             <controls:ChapterTimelineTrack x:Name="ChapterTrack" Height="22" VerticalAlignment="Center" />
             <Slider x:Name="FrameSlider" Minimum="0" Maximum="0" Value="0" ValueChanged="OnFrameSliderChanged" VerticalAlignment="Center" />
           </Grid>

@@ -52,7 +52,9 @@ public sealed partial class ShortcutsWindow : Window
             ("F / Shift+F", L.T("循环切换诊断滤镜", "Cycle diagnostic display filters")),
             ("Alt+F", L.T("一键恢复严格 WYSIWYG", "Reset strict WYSIWYG")),
             ("A / Shift+A", L.T("循环切换 Alpha 叠加模式", "Cycle Alpha overlay mode")),
-            ("Z（按住） / Shift+Z", L.T("临时按住放大镜 / 持久开关放大镜", "Hold temporary loupe / toggle persistent loupe"))
+            ("Z（按住） / Shift+Z", L.T("临时按住放大镜 / 持久开关放大镜", "Hold temporary loupe / toggle persistent loupe")),
+            ("Z + 滚轮 / M", L.T("调整放大镜倍率 (2×–16×) / 切换双画面 A|B 放大镜", "Adjust loupe zoom (2×–16×) / toggle Dual A|B loupe")),
+            ("左键 / 右键", L.T("吸管或放大镜激活时：锁定/钉选坐标 · 右键解锁（中键或 Shift+拖拽平移）", "With Pipette/Loupe active: Left-click locks/pins · Right-click unlocks (Middle or Shift+Drag pans)"))
         ]);
 
         AddSection(L.T("截图、对比篮与区间", "Snapshot, Basket & Scening"),

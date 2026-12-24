@@ -191,6 +191,43 @@ public sealed partial class WorkerIpcTests
         Assert.Equal(15u, patch.Width);
         Assert.Equal(15u, patch.Height);
         Assert.Equal(15 * 15 * 4, patch.Rgba.Length);
+
+        // 4. Phase 2: SizeAlign (center_1to1) + Boost diff (-1) + Dual A|B ComparePatches + Composite PNG IPC
+        var centered = await client.RenderCompareAsync(
+            slotAPinned: false,
+            outputA: 0, frameA: 0, viewA: view,
+            outputB: 1, frameB: 0, viewB: view,
+            compare: new CompareParams("wipe", 1.0f, "absolute", 1.0f, false, "center_1to1"),
+            useExternalSurface: false,
+            shm: shm);
+        Assert.Equal(320u, centered.Width);
+        Assert.Equal(180u, centered.Height);
+        var centeredPx = shm.ReadBytes(320 * 180 * 4);
+        // Outside centered 160x90 (x in [80..240), y in [45..135)) must be black pad
+        Assert.Equal(0, centeredPx[(90 * 320 + 10) * 4]);
+        Assert.Equal(30, centeredPx[(90 * 320 + 160) * 4]);
+
+        var dualPatches = await client.SampleComparePatchesAsync(
+            cx: 160, cy: 90, radius: 4, mode: "wipe", sizeAlign: "center_1to1", slotAPinned: false);
+        Assert.Equal(9u, dualPatches.Width);
+        Assert.Equal(9u, dualPatches.Height);
+        Assert.Equal(new byte[] { 30, 60, 90 }, dualPatches.CenterA);
+        Assert.Equal(new byte[] { 210, 120, 40 }, dualPatches.CenterB);
+
+        var tmpComposite = Path.Combine(Path.GetTempPath(), $"vsscope_composite_{Guid.NewGuid():N}.png");
+        try
+        {
+            var comp = await client.ExportCompositePngAsync(tmpComposite);
+            Assert.Equal(320u, comp.Width);
+            Assert.Equal(180u, comp.Height);
+            Assert.True(File.Exists(tmpComposite));
+            var header = (await File.ReadAllBytesAsync(tmpComposite))[..8];
+            Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, header);
+        }
+        finally
+        {
+            if (File.Exists(tmpComposite)) File.Delete(tmpComposite);
+        }
     }
 
     [Fact]

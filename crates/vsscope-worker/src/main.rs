@@ -505,8 +505,32 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     })?;
                     continue;
                 };
-                let color = frame.color_props();
-                match pipe.pin_snapshot(&frame, Some((generation, output_index as u32, frame_number)), &color, &view) {
+                let alpha = if view.alpha_mode != vsscope_proto::AlphaMode::None
+                    || view.plane_mode == vsscope_proto::PlaneViewMode::Alpha
+                {
+                    session.get_alpha_frame(output_index, frame_number).ok().flatten()
+                } else {
+                    None
+                };
+                let (target_frame, overlay_alpha, effective_color, effective_view) =
+                    if view.plane_mode == vsscope_proto::PlaneViewMode::Alpha {
+                        if let Some(af) = alpha.as_ref() {
+                            (af, None, af.color_props(), view.clone())
+                        } else {
+                            let mut fv = view.clone();
+                            fv.plane_mode = vsscope_proto::PlaneViewMode::Color;
+                            (&frame, None, frame.color_props(), fv)
+                        }
+                    } else {
+                        (&frame, alpha.as_ref(), frame.color_props(), view.clone())
+                    };
+                match pipe.pin_snapshot(
+                    target_frame,
+                    overlay_alpha,
+                    Some((generation, output_index as u32, frame_number)),
+                    &effective_color,
+                    &effective_view,
+                ) {
                     Ok((width, height)) => emit(&WorkerResponse::SnapshotPinned {
                         request_id,
                         width,
@@ -597,19 +621,88 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 let use_ext = use_external_surface && pipe.supports_zero_copy_surface();
                 let need_shm = !use_ext && shm_name.is_some() && shm_capacity.is_some();
 
-                let slot_a_arg = frame_a_res.as_ref().zip(color_a.as_ref()).map(|((f, _), c)| {
-                    CompareSlotInput {
-                        frame: f,
-                        key: (generation, output_a, frame_a),
-                        color: c,
-                        view: &view_a,
+                let alpha_a = if !slot_a_pinned
+                    && (view_a.alpha_mode != vsscope_proto::AlphaMode::None
+                        || view_a.plane_mode == vsscope_proto::PlaneViewMode::Alpha)
+                {
+                    session.get_alpha_frame(output_a, frame_a).ok().flatten()
+                } else {
+                    None
+                };
+                let alpha_b = if view_b.alpha_mode != vsscope_proto::AlphaMode::None
+                    || view_b.plane_mode == vsscope_proto::PlaneViewMode::Alpha
+                {
+                    session.get_alpha_frame(output_b, frame_b).ok().flatten()
+                } else {
+                    None
+                };
+
+                let eff_color_a: Option<vsscope_proto::FrameColorProps>;
+                let mut eff_view_a = view_a.clone();
+                let slot_a_arg = if let Some(((f, _), c)) = frame_a_res.as_ref().zip(color_a.as_ref()) {
+                    if view_a.plane_mode == vsscope_proto::PlaneViewMode::Alpha {
+                        if let Some(af) = alpha_a.as_ref() {
+                            eff_color_a = Some(af.color_props());
+                            Some(CompareSlotInput {
+                                frame: af,
+                                alpha_frame: None,
+                                key: (generation, output_a, frame_a),
+                                color: eff_color_a.as_ref().expect("color a"),
+                                view: &eff_view_a,
+                            })
+                        } else {
+                            eff_view_a.plane_mode = vsscope_proto::PlaneViewMode::Color;
+                            Some(CompareSlotInput {
+                                frame: f,
+                                alpha_frame: None,
+                                key: (generation, output_a, frame_a),
+                                color: c,
+                                view: &eff_view_a,
+                            })
+                        }
+                    } else {
+                        Some(CompareSlotInput {
+                            frame: f,
+                            alpha_frame: alpha_a.as_ref(),
+                            key: (generation, output_a, frame_a),
+                            color: c,
+                            view: &eff_view_a,
+                        })
                     }
-                });
-                let slot_b_arg = CompareSlotInput {
-                    frame: &frame_b_ref,
-                    key: (generation, output_b, frame_b),
-                    color: &color_b,
-                    view: &view_b,
+                } else {
+                    None
+                };
+
+                let eff_color_b: vsscope_proto::FrameColorProps;
+                let mut eff_view_b = view_b.clone();
+                let slot_b_arg = if view_b.plane_mode == vsscope_proto::PlaneViewMode::Alpha {
+                    if let Some(af) = alpha_b.as_ref() {
+                        eff_color_b = af.color_props();
+                        CompareSlotInput {
+                            frame: af,
+                            alpha_frame: None,
+                            key: (generation, output_b, frame_b),
+                            color: &eff_color_b,
+                            view: &eff_view_b,
+                        }
+                    } else {
+                        eff_view_b.plane_mode = vsscope_proto::PlaneViewMode::Color;
+                        CompareSlotInput {
+                            frame: &frame_b_ref,
+                            alpha_frame: None,
+                            key: (generation, output_b, frame_b),
+                            color: &color_b,
+                            view: &eff_view_b,
+                        }
+                    }
+                } else {
+                    CompareSlotInput {
+                        frame: &frame_b_ref,
+                        alpha_frame: alpha_b.as_ref(),
+                        key: (generation, output_b, frame_b),
+                        color: &color_b,
+                        view: &eff_view_b,
+                    }
                 };
 
                 match pipe.render_compare(slot_a_pinned, slot_a_arg, slot_b_arg, &compare, use_ext, need_shm) {
@@ -709,6 +802,38 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     })?,
                 }
             }
+            WorkerRequest::SampleComparePatches {
+                request_id,
+                cx,
+                cy,
+                radius,
+                mode,
+                size_align,
+                slot_a_pinned,
+            } => {
+                let Some(pipe) = gpu.as_mut() else {
+                    emit(&WorkerResponse::Error {
+                        request_id,
+                        message: "GPU pipeline not initialized".into(),
+                    })?;
+                    continue;
+                };
+                match pipe.read_compare_patches(cx, cy, radius, mode, size_align, slot_a_pinned) {
+                    Ok(out) => emit(&WorkerResponse::ComparePatchesSampled {
+                        request_id,
+                        width: out.width,
+                        height: out.height,
+                        rgba_a_base64: export::encode_base64(&out.rgba_a),
+                        rgba_b_base64: export::encode_base64(&out.rgba_b),
+                        center_a: out.center_a,
+                        center_b: out.center_b,
+                    })?,
+                    Err(e) => emit(&WorkerResponse::Error {
+                        request_id,
+                        message: e.to_string(),
+                    })?,
+                }
+            }
             WorkerRequest::ExportPng {
                 request_id,
                 output_index,
@@ -735,6 +860,37 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                         height,
                         elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
                     })?,
+                    Err(e) => emit(&WorkerResponse::Error {
+                        request_id,
+                        message: e.to_string(),
+                    })?,
+                }
+            }
+            WorkerRequest::ExportCompositePng { request_id, path } => {
+                let t0 = Instant::now();
+                let Some(pipe) = gpu.as_mut() else {
+                    emit(&WorkerResponse::Error {
+                        request_id,
+                        message: "GPU pipeline not initialized".into(),
+                    })?;
+                    continue;
+                };
+                match pipe.read_last_output_rgba() {
+                    Ok((w, h, rgba)) => {
+                        match export::write_rgba8_png(&rgba, w, h, std::path::Path::new(&path)) {
+                            Ok((width, height)) => emit(&WorkerResponse::PngExported {
+                                request_id,
+                                path,
+                                width,
+                                height,
+                                elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                            })?,
+                            Err(e) => emit(&WorkerResponse::Error {
+                                request_id,
+                                message: e.to_string(),
+                            })?,
+                        }
+                    }
                     Err(e) => emit(&WorkerResponse::Error {
                         request_id,
                         message: e.to_string(),
@@ -968,8 +1124,12 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
 
+    /// Embedded CPython / VSScript4 is not safe for concurrent multi-thread session init in one process.
+    static TEST_VS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn golden_wysiwyg_all_gpus_and_vsview_names() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
         let adapters = VulkanVideoPipeline::enumerate_gpus().expect("enumerate GPUs");
         assert!(!adapters.is_empty(), "at least one Vulkan GPU required");
@@ -1003,6 +1163,7 @@ set_output(clip, "FP16 Named Output")
 
     #[test]
     fn compare_wipe_diff_sidebyside_and_pin_all_gpus() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use vsscope_proto::{CompareMode, CompareParams, DiffStyle, RenderViewParams};
 
         let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
@@ -1027,12 +1188,14 @@ b.set_output(1)
 
             let mk_a = || CompareSlotInput {
                 frame: &fa,
+                alpha_frame: None,
                 key: (1, 0, 0),
                 color: &ca,
                 view: &view,
             };
             let mk_b = || CompareSlotInput {
                 frame: &fb,
+                alpha_frame: None,
                 key: (1, 1, 0),
                 color: &cb,
                 view: &view,
@@ -1078,7 +1241,7 @@ b.set_output(1)
             assert_eq!((w, h), (640, 180));
 
             // Snapshot Pin -> compare pinned A against B
-            let (pw, ph) = gpu.pin_snapshot(&fa, Some((1, 0, 0)), &ca, &view).expect("pin");
+            let (pw, ph) = gpu.pin_snapshot(&fa, None, Some((1, 0, 0)), &ca, &view).expect("pin");
             assert_eq!((pw, ph), (160, 90));
             let (w, h, _) = gpu
                 .render_compare(true, None, mk_b(), &wipe, false, true)
@@ -1091,6 +1254,7 @@ b.set_output(1)
 
     #[test]
     fn deterministic_png_export_and_loupe_patch() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use vsscope_proto::CropRect;
 
         let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
@@ -1135,6 +1299,7 @@ clip.set_output(0)
 
     #[test]
     fn auto_crop_detects_letterbox_bars() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
         let script = r#"
 import vapoursynth as vs
@@ -1162,6 +1327,7 @@ padded.set_output(0)
     #[cfg(windows)]
     #[test]
     fn external_d3d11_vulkan_surface_roundtrip() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
         let pid = std::process::id();
         let mut gpu = VulkanVideoPipeline::new_for_ui(None, Some(pid)).expect("Vulkan GPU");
@@ -1192,6 +1358,7 @@ clip.set_output(0)
 
     #[test]
     fn analysis_scan_worst_frames_and_align_clips() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
         let script = r#"
 import vapoursynth as vs
@@ -1232,6 +1399,7 @@ b_shifted.set_output(3)
 
     #[test]
     fn diagnostics_catches_syntax_and_unknown_vs_plugin() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
         let sess = VsScriptSession::new(Arc::clone(&runtime)).expect("session");
         let plugins = sess.introspect_plugins();
@@ -1254,6 +1422,7 @@ b_shifted.set_output(3)
 
     #[test]
     fn r82_vsvulkan4_enumerate_and_gpu_upload_roundtrip() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
         let vk_devs = runtime.enumerate_vulkan_devices();
         assert!(!vk_devs.is_empty(), "R82 VSVULKANAPI should enumerate local Vulkan devices");
@@ -1278,6 +1447,7 @@ clip.set_output(0)
 
     #[test]
     fn sample_comparison_frames_buckets_dark_normal_light_and_pict_type() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
         let script = r#"
 import vapoursynth as vs
@@ -1319,6 +1489,7 @@ clip.set_output(1)
 
     #[test]
     fn dirty_edge_scan_and_gpu_alpha_modes_all_gpus() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let runtime = VsRuntime::load(None).expect("VapourSynth runtime");
         let script = r#"
 import vapoursynth as vs
@@ -1399,6 +1570,7 @@ yuv.set_output(0)
 
     #[test]
     fn find_next_marker_keyframes_and_scene_cuts_and_filter_gain() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let runtime = VsRuntime::load(None).expect("load VS");
         let script = r#"
 import vapoursynth as vs
@@ -1450,5 +1622,129 @@ c.set_output(0)
         pipe.render_frame(&f_dark, None, &color, &v4, false, true).expect("g4");
         let r4 = pipe.output_rgba_slice(64, 64)[0];
         assert!(r4 > r1 + 15, "expected gain 4.0 ({r4}) > gain 1.0 ({r1})");
+    }
+
+    #[test]
+    fn compare_size_align_boost_dual_patches_and_composite_png() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use vsscope_proto::{
+            CompareMode, CompareParams, CompareSizeAlign, DiffStyle, RenderViewParams,
+        };
+
+        let runtime = VsRuntime::load(None).expect("load VS");
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+# Different aspect ratios: A=80x40 (2:1), B=160x120 (4:3)
+a = core.std.BlankClip(width=80, height=40, format=vs.RGB24, length=1, color=[40, 80, 120])
+b = core.std.BlankClip(width=160, height=120, format=vs.RGB24, length=1, color=[48, 88, 128])
+a.set_output(0)
+b.set_output(1)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "cmp_p2.vpy", None, false)
+            .expect("eval");
+        let fa = sess.get_frame(0, 0).expect("fa");
+        let fb = sess.get_frame(1, 0).expect("fb");
+        let ca = fa.color_props();
+        let cb = fb.color_props();
+        let view = RenderViewParams::default();
+        let mut gpu = VulkanVideoPipeline::new(None).expect("gpu");
+
+        let mk_a = || CompareSlotInput {
+            frame: &fa,
+            alpha_frame: None,
+            key: (1, 0, 0),
+            color: &ca,
+            view: &view,
+        };
+        let mk_b = || CompareSlotInput {
+            frame: &fb,
+            alpha_frame: None,
+            key: (1, 1, 0),
+            color: &cb,
+            view: &view,
+        };
+
+        // 1. UniformFit: 80x40 inside 160x120 scales to 160x80 centered vertically -> y=5 is black letterbox, y=60 is A
+        let uf = CompareParams {
+            mode: CompareMode::Wipe,
+            split_ratio: 1.0,
+            size_align: CompareSizeAlign::UniformFit,
+            ..Default::default()
+        };
+        let (w, h, _) = gpu.render_compare(false, Some(mk_a()), mk_b(), &uf, false, true).expect("uf");
+        assert_eq!((w, h), (160, 120));
+        let px = gpu.output_rgba_slice(w, h);
+        assert_eq!(&px[(5 * 160 + 80) * 4..(5 * 160 + 80) * 4 + 3], &[0, 0, 0]);
+        assert_eq!(&px[(60 * 160 + 80) * 4..(60 * 160 + 80) * 4 + 3], &[40, 80, 120]);
+
+        // 2. Center1To1: 80x40 centered inside 160x120 -> x in [40..120), y in [40..80)
+        let c1 = CompareParams {
+            mode: CompareMode::Wipe,
+            split_ratio: 1.0,
+            size_align: CompareSizeAlign::Center1To1,
+            ..Default::default()
+        };
+        let (w, h, _) = gpu.render_compare(false, Some(mk_a()), mk_b(), &c1, false, true).expect("c1");
+        let px = gpu.output_rgba_slice(w, h);
+        assert_eq!(&px[(60 * 160 + 10) * 4..(60 * 160 + 10) * 4 + 3], &[0, 0, 0]);
+        assert_eq!(&px[(60 * 160 + 80) * 4..(60 * 160 + 80) * 4 + 3], &[40, 80, 120]);
+
+        // 3. Non-linear Boost diff (diff_gain = -1.0) vs linear 1x on small 8/255 diff
+        let boost = CompareParams {
+            mode: CompareMode::Difference,
+            diff_style: DiffStyle::Absolute,
+            diff_gain: -1.0,
+            size_align: CompareSizeAlign::Center1To1,
+            ..Default::default()
+        };
+        let _ = gpu.render_compare(false, Some(mk_a()), mk_b(), &boost, false, true).expect("boost");
+        let boosted_r = gpu.output_rgba_slice(160, 120)[(60 * 160 + 80) * 4];
+        // (8/255)^0.35 * 255 ≈ 76, much higher than linear 8
+        assert!(boosted_r > 60 && boosted_r < 95, "boosted_r={boosted_r}");
+
+        // 3b. Boost diff on identical pixels (A vs A) must produce exact 0 (Absolute) / ~128 (Signed), never NaN
+        let boost_same = CompareParams {
+            mode: CompareMode::Difference,
+            diff_style: DiffStyle::Signed,
+            diff_gain: -1.0,
+            size_align: CompareSizeAlign::Center1To1,
+            ..Default::default()
+        };
+        let _ = gpu.render_compare(false, Some(mk_b()), mk_b(), &boost_same, false, true).expect("boost same");
+        let mid_r = gpu.output_rgba_slice(160, 120)[(60 * 160 + 80) * 4];
+        assert!((mid_r as i32 - 128).abs() <= 1, "expected neutral gray ~128 for identical signed boost, got {mid_r}");
+
+        // Restore A vs B render for dual patch + composite checks
+        let _ = gpu.render_compare(false, Some(mk_a()), mk_b(), &boost, false, true).expect("boost restore");
+
+        // 4. Dual A|B VRAM patch readback (Center1To1 at center (80, 60) and outside (10, 60))
+        // Also verify pin_snapshot (FP16 internal render) does NOT clobber last_out_dims (160x120)
+        let _ = gpu.pin_snapshot(&fa, None, Some((1, 0, 0)), &ca, &view).expect("pin a");
+        let (cw_after_pin, ch_after_pin, _) = gpu.read_last_output_rgba().expect("read_last_output_rgba after pin");
+        assert_eq!((cw_after_pin, ch_after_pin), (160, 120));
+
+        let patches = gpu
+            .read_compare_patches(80, 60, 4, CompareMode::Wipe, CompareSizeAlign::Center1To1, false)
+            .expect("dual patches center");
+        assert_eq!((patches.width, patches.height), (9, 9));
+        assert_eq!(patches.center_a, [40, 80, 120]);
+        assert_eq!(patches.center_b, [48, 88, 128]);
+
+        let patches_pad = gpu
+            .read_compare_patches(10, 60, 4, CompareMode::Wipe, CompareSizeAlign::Center1To1, false)
+            .expect("dual patches pad");
+        assert_eq!(patches_pad.center_a, [0, 0, 0]);
+        assert_eq!(patches_pad.center_b, [48, 88, 128]);
+
+        // 5. Composite PNG readback from last output
+        let (cw, ch, rgba) = gpu.read_last_output_rgba().expect("read_last_output_rgba");
+        assert_eq!((cw, ch), (160, 120));
+        let tmp = std::env::temp_dir().join("vsscope_test_composite.png");
+        let (pw, ph) = export::write_rgba8_png(&rgba, cw, ch, &tmp).expect("write composite png");
+        assert_eq!((pw, ph), (160, 120));
+        let bytes = std::fs::read(&tmp).expect("read composite png");
+        assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n");
+        let _ = std::fs::remove_file(&tmp);
     }
 }

@@ -60,6 +60,46 @@ pub fn write_rgb24_png(
     Ok((out_w, out_h))
 }
 
+pub fn write_rgba8_png(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    path: &Path,
+) -> Result<(u32, u32), Box<dyn std::error::Error>> {
+    let expected = (width as usize) * (height as usize) * 4;
+    if width == 0 || height == 0 || rgba.len() < expected {
+        return Err(format!(
+            "Invalid RGBA buffer ({} bytes) for {}x{}",
+            rgba.len(),
+            width,
+            height
+        )
+        .into());
+    }
+    let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
+    for px in rgba[..expected].as_chunks::<4>().0 {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = File::create(path)?;
+    let writer = BufWriter::new(file);
+    let mut encoder = png::Encoder::new(writer, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_compression(png::Compression::Fast);
+    encoder.set_filter(png::FilterType::Sub);
+    let mut png_writer = encoder.write_header()?;
+    png_writer.write_image_data(&rgb)?;
+    png_writer.finish()?;
+    Ok((width, height))
+}
+
 pub fn encode_base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);

@@ -67,11 +67,20 @@ public sealed record CompareParams(
     [property: JsonPropertyName("split_ratio")] float SplitRatio = 0.5f,
     [property: JsonPropertyName("diff_style")] string DiffStyle = "absolute",
     [property: JsonPropertyName("diff_gain")] float DiffGain = 4.0f,
-    [property: JsonPropertyName("blink_show_b")] bool BlinkShowB = false);
+    [property: JsonPropertyName("blink_show_b")] bool BlinkShowB = false,
+    [property: JsonPropertyName("size_align")] string SizeAlign = "uniform_fit");
 
 public sealed record SnapshotPinnedResult(uint Width, uint Height);
 
 public sealed record PatchSampleResult(uint Width, uint Height, byte[] Rgba);
+
+public sealed record ComparePatchesResult(
+    uint Width,
+    uint Height,
+    byte[] RgbaA,
+    byte[] RgbaB,
+    byte[] CenterA,
+    byte[] CenterB);
 
 public sealed record PngExportResult(string Path, uint Width, uint Height, double ElapsedMs);
 
@@ -261,6 +270,16 @@ internal sealed record WorkerSamplePatchRequest(
     [property: JsonPropertyName("cy")] uint Cy,
     [property: JsonPropertyName("radius")] uint Radius);
 
+internal sealed record WorkerSampleComparePatchesRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("cx")] uint Cx,
+    [property: JsonPropertyName("cy")] uint Cy,
+    [property: JsonPropertyName("radius")] uint Radius,
+    [property: JsonPropertyName("mode")] string Mode,
+    [property: JsonPropertyName("size_align")] string SizeAlign,
+    [property: JsonPropertyName("slot_a_pinned")] bool SlotAPinned);
+
 internal sealed record WorkerExportPngRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
     [property: JsonPropertyName("request_id")] long RequestId,
@@ -268,6 +287,11 @@ internal sealed record WorkerExportPngRequest(
     [property: JsonPropertyName("frame_number")] uint FrameNumber,
     [property: JsonPropertyName("path")] string Path,
     [property: JsonPropertyName("crop")] CropRect? Crop);
+
+internal sealed record WorkerExportCompositePngRequest(
+    [property: JsonPropertyName("cmd")] string Cmd,
+    [property: JsonPropertyName("request_id")] long RequestId,
+    [property: JsonPropertyName("path")] string Path);
 
 internal sealed record WorkerAutoCropRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
@@ -341,7 +365,9 @@ internal sealed record WorkerDiagnoseScriptRequest(
 [JsonSerializable(typeof(WorkerRenderCompareRequest))]
 [JsonSerializable(typeof(WorkerSamplePixelRequest))]
 [JsonSerializable(typeof(WorkerSamplePatchRequest))]
+[JsonSerializable(typeof(WorkerSampleComparePatchesRequest))]
 [JsonSerializable(typeof(WorkerExportPngRequest))]
+[JsonSerializable(typeof(WorkerExportCompositePngRequest))]
 [JsonSerializable(typeof(WorkerAutoCropRequest))]
 [JsonSerializable(typeof(WorkerScanWorstFramesRequest))]
 [JsonSerializable(typeof(WorkerAlignClipsRequest))]

@@ -247,6 +247,45 @@ public static partial class ScriptPipeline
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Wraps the active script and appends a single dropped video/image as Output #1
+    /// for non-destructive Quick Compare against the current script output (Output #0).
+    /// </summary>
+    public static string BuildScriptVsFileCompareScript(string currentScript, int outputIndex, string mediaPath)
+    {
+        var esc = EscapePythonString(mediaPath);
+        var fileName = EscapePythonString(Path.GetFileName(mediaPath));
+        var isImg = Path.GetExtension(mediaPath).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".tif" or ".tiff";
+        var sb = new StringBuilder(currentScript.Length + 512);
+        sb.AppendLine(currentScript.TrimEnd());
+        sb.AppendLine();
+        sb.AppendLine("# --- VSScope Quick Compare Wrapper (non-destructive) ---");
+        sb.AppendLine("import vapoursynth as __vsscope_qc_vs");
+        sb.AppendLine("from vsview import set_output as __vsscope_qc_out");
+        sb.AppendLine($"__vsscope_qc_outs = __vsscope_qc_vs.get_outputs()");
+        sb.AppendLine($"__vsscope_qc_a = __vsscope_qc_outs.get({outputIndex}) or next(iter(__vsscope_qc_outs.values()), None)");
+        sb.AppendLine("if __vsscope_qc_a is None:");
+        sb.AppendLine("    raise RuntimeError(\"Current script has no output to compare against.\")");
+        sb.AppendLine("__vsscope_qc_clip_a = __vsscope_qc_a.clip if hasattr(__vsscope_qc_a, \"clip\") else __vsscope_qc_a");
+        sb.AppendLine("__vsscope_qc_alpha_a = getattr(__vsscope_qc_a, \"alpha\", None)");
+        sb.AppendLine("__vsscope_qc_core = __vsscope_qc_vs.core");
+        sb.AppendLine("def __vsscope_qc_open(p, is_img=False):");
+        sb.AppendLine("    if is_img and hasattr(__vsscope_qc_core, \"imwri\"):");
+        sb.AppendLine("        return __vsscope_qc_core.imwri.Read(p)");
+        sb.AppendLine("    if hasattr(__vsscope_qc_core, \"bs\"):");
+        sb.AppendLine("        return __vsscope_qc_core.bs.VideoSource(p)");
+        sb.AppendLine("    if hasattr(__vsscope_qc_core, \"ffms2\"):");
+        sb.AppendLine("        return __vsscope_qc_core.ffms2.Source(p)");
+        sb.AppendLine("    if hasattr(__vsscope_qc_core, \"lsmas\"):");
+        sb.AppendLine("        return __vsscope_qc_core.lsmas.LWLibavSource(p)");
+        sb.AppendLine("    raise RuntimeError(\"No source plugin found (install imwri, bestsource, ffms2, or lsmas).\")");
+        sb.AppendLine($"__vsscope_qc_clip_b = __vsscope_qc_open(\"{esc}\", is_img={(isImg ? "True" : "False")})");
+        sb.AppendLine("__vsscope_qc_vs.clear_outputs()");
+        sb.AppendLine("__vsscope_qc_out(__vsscope_qc_clip_a, \"A: Script\", index=0, alpha=__vsscope_qc_alpha_a)");
+        sb.AppendLine($"__vsscope_qc_out(__vsscope_qc_clip_b, \"B: {fileName}\", index=1)");
+        return sb.ToString();
+    }
+
     public static bool TryParseErrorLine(string? errorMessage, out int lineNumber)
     {
         lineNumber = 0;

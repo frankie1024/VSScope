@@ -268,6 +268,37 @@ public sealed class WorkerClient : IAsyncDisposable
             Convert.FromBase64String(b64));
     }
 
+    public async Task<ComparePatchesResult> SampleComparePatchesAsync(
+        uint cx,
+        uint cy,
+        uint radius = 7,
+        string mode = "wipe",
+        string sizeAlign = "uniform_fit",
+        bool slotAPinned = false,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerSampleComparePatchesRequest("sample_compare_patches", reqId, cx, cy, radius, mode, sizeAlign, slotAPinned),
+            WorkerJsonContext.Default.WorkerSampleComparePatchesRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "compare_patches_sampled", reqId);
+        var b64A = root.GetProperty("rgba_a_base64").GetString() ?? string.Empty;
+        var b64B = root.GetProperty("rgba_b_base64").GetString() ?? string.Empty;
+        static byte[] ReadRgb(JsonElement el) =>
+            el.ValueKind == JsonValueKind.Array && el.GetArrayLength() >= 3
+                ? [el[0].GetByte(), el[1].GetByte(), el[2].GetByte()]
+                : [0, 0, 0];
+        return new ComparePatchesResult(
+            root.GetProperty("width").GetUInt32(),
+            root.GetProperty("height").GetUInt32(),
+            Convert.FromBase64String(b64A),
+            Convert.FromBase64String(b64B),
+            ReadRgb(root.GetProperty("center_a")),
+            ReadRgb(root.GetProperty("center_b")));
+    }
+
     public async Task<PngExportResult> ExportPngAsync(
         int outputIndex,
         uint frameNumber,
@@ -279,6 +310,24 @@ public sealed class WorkerClient : IAsyncDisposable
         var json = JsonSerializer.Serialize(
             new WorkerExportPngRequest("export_png", reqId, outputIndex, frameNumber, path, crop),
             WorkerJsonContext.Default.WorkerExportPngRequest);
+
+        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        var root = EnsureOkEvent(doc.RootElement, "png_exported", reqId);
+        return new PngExportResult(
+            root.GetProperty("path").GetString() ?? path,
+            root.GetProperty("width").GetUInt32(),
+            root.GetProperty("height").GetUInt32(),
+            root.GetProperty("elapsed_ms").GetDouble());
+    }
+
+    public async Task<PngExportResult> ExportCompositePngAsync(
+        string path,
+        CancellationToken ct = default)
+    {
+        var reqId = Interlocked.Increment(ref _nextRequestId);
+        var json = JsonSerializer.Serialize(
+            new WorkerExportCompositePngRequest("export_composite_png", reqId, path),
+            WorkerJsonContext.Default.WorkerExportCompositePngRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
         var root = EnsureOkEvent(doc.RootElement, "png_exported", reqId);

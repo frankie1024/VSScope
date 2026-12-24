@@ -10,8 +10,9 @@ use ash::vk;
 use bytemuck::{Pod, Zeroable};
 use thiserror::Error;
 use vsscope_proto::{
-    AlphaMode, ChromaKernel, CompareMode, CompareParams, DiffStyle, DisplayFilter, DitherMode,
-    FrameColorProps, PlaneViewMode, RenderViewParams, SharedSurfaceInfo, ToneMapMode,
+    AlphaMode, ChromaKernel, CompareMode, CompareParams, CompareSizeAlign, DiffStyle,
+    DisplayFilter, DitherMode, FrameColorProps, PlaneViewMode, RenderViewParams, SharedSurfaceInfo,
+    ToneMapMode,
 };
 use vsscope_vs_sys::VsFrameRef;
 
@@ -92,7 +93,7 @@ struct CompareUniforms {
     mode: u32,
     diff_style: u32,
     blink_show_b: u32,
-    _pad0: u32,
+    size_align: u32,
     split_ratio: f32,
     diff_gain: f32,
 }
@@ -102,6 +103,7 @@ struct SlotRenderKey {
     generation: u64,
     output_index: i32,
     frame_number: u32,
+    has_alpha: bool,
     view: RenderViewParams,
 }
 
@@ -329,9 +331,19 @@ impl DeviceImage2D {
 
 pub struct CompareSlotInput<'a> {
     pub frame: &'a VsFrameRef,
+    pub alpha_frame: Option<&'a VsFrameRef>,
     pub key: (u64, i32, u32),
     pub color: &'a FrameColorProps,
     pub view: &'a RenderViewParams,
+}
+
+pub struct ComparePatchesOutput {
+    pub width: u32,
+    pub height: u32,
+    pub rgba_a: Vec<u8>,
+    pub rgba_b: Vec<u8>,
+    pub center_a: [u8; 3],
+    pub center_b: [u8; 3],
 }
 
 pub struct GpuRenderTimings {
@@ -955,6 +967,7 @@ impl VulkanVideoPipeline {
             }
             self.bound_out_view = vk::ImageView::null();
             self.last_out_is_external = false;
+            self.last_out_dims = (0, 0);
         }
     }
 
@@ -1709,7 +1722,11 @@ impl VulkanVideoPipeline {
                     &[copy],
                 );
                 if !using_external {
-                    self.out_img.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+                    if use_fp16_out {
+                        self.out_img_fp16.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+                    } else {
+                        self.out_img.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+                    }
                 } else {
                     let back = image_barrier(
                         out_vk_img,
@@ -1829,8 +1846,10 @@ impl VulkanVideoPipeline {
             None
         };
 
-        self.last_out_is_external = using_external;
-        self.last_out_dims = (width, height);
+        if !use_fp16_out {
+            self.last_out_is_external = using_external;
+            self.last_out_dims = (width, height);
+        }
 
         Ok(GpuRenderTimings {
             upload_ms,
@@ -2010,23 +2029,463 @@ impl VulkanVideoPipeline {
         Ok((side, side, grid))
     }
 
+    /// Reads the entire last rendered RGBA8 output image (works for both Zero-Copy GPU and SHM,
+    /// preserving tone mapping, display filters, alpha compositing, and compare wipe/SBS/diff).
+    pub fn read_last_output_rgba(&mut self) -> Result<(u32, u32, Vec<u8>), GpuError> {
+        let (out_w, out_h) = self.last_out_dims;
+        if out_w == 0 || out_h == 0 {
+            return Err(GpuError::ExternalSurface("No frame rendered yet".into()));
+        }
+        let rb_need = (out_w as u64) * (out_h as u64) * 4;
+        if rb_need > self.readback_buf.size {
+            let next = unsafe {
+                HostBuffer::create(
+                    &self.device,
+                    &self.mem_props,
+                    rb_need.next_power_of_two(),
+                    vk::BufferUsageFlags::TRANSFER_DST,
+                    true,
+                    false,
+                )?
+            };
+            unsafe { self.readback_buf.destroy(&self.device) };
+            self.readback_buf = next;
+        }
+
+        let using_ext = self.last_out_is_external;
+        let (src_img, old_layout) = if using_ext {
+            #[cfg(windows)]
+            {
+                let surf = self
+                    .ext_surface
+                    .as_ref()
+                    .ok_or_else(|| GpuError::ExternalSurface("External surface missing".into()))?;
+                (surf.image, vk::ImageLayout::GENERAL)
+            }
+            #[cfg(not(windows))]
+            {
+                return Err(GpuError::ExternalSurface("External surface unsupported".into()));
+            }
+        } else {
+            (self.out_img.image, self.out_img.layout)
+        };
+
+        unsafe {
+            self.device.reset_fences(&[self.fence])?;
+            self.device
+                .reset_command_buffer(self.command_buffer, vk::CommandBufferResetFlags::empty())?;
+            self.device.begin_command_buffer(
+                self.command_buffer,
+                &vk::CommandBufferBeginInfo::default()
+                    .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+            )?;
+
+            if old_layout != vk::ImageLayout::TRANSFER_SRC_OPTIMAL {
+                let to_src = image_barrier(
+                    src_img,
+                    old_layout,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    vk::AccessFlags::SHADER_WRITE,
+                    vk::AccessFlags::TRANSFER_READ,
+                );
+                self.device.cmd_pipeline_barrier(
+                    self.command_buffer,
+                    vk::PipelineStageFlags::COMPUTE_SHADER,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[to_src],
+                );
+            }
+
+            let copy = vk::BufferImageCopy::default()
+                .image_subresource(vk::ImageSubresourceLayers {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                })
+                .image_extent(vk::Extent3D {
+                    width: out_w,
+                    height: out_h,
+                    depth: 1,
+                });
+            self.device.cmd_copy_image_to_buffer(
+                self.command_buffer,
+                src_img,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                self.readback_buf.buffer,
+                &[copy],
+            );
+
+            if using_ext {
+                let back = image_barrier(
+                    src_img,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    vk::ImageLayout::GENERAL,
+                    vk::AccessFlags::TRANSFER_READ,
+                    vk::AccessFlags::empty(),
+                );
+                self.device.cmd_pipeline_barrier(
+                    self.command_buffer,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[back],
+                );
+            } else {
+                self.out_img.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+            }
+            self.device.end_command_buffer(self.command_buffer)?;
+
+            #[cfg(windows)]
+            if using_ext {
+                let surf = self.ext_surface.as_ref().expect("external surface");
+                let syncs = [surf.memory];
+                let keys = [0u64];
+                let timeouts = [5_000u32];
+                let mut km = vk::Win32KeyedMutexAcquireReleaseInfoKHR::default()
+                    .acquire_syncs(&syncs)
+                    .acquire_keys(&keys)
+                    .acquire_timeouts(&timeouts)
+                    .release_syncs(&syncs)
+                    .release_keys(&keys);
+                let submit = vk::SubmitInfo::default()
+                    .push_next(&mut km)
+                    .command_buffers(std::slice::from_ref(&self.command_buffer));
+                self.device.queue_submit(self.queue, &[submit], self.fence)?;
+            } else {
+                let submit = vk::SubmitInfo::default()
+                    .command_buffers(std::slice::from_ref(&self.command_buffer));
+                self.device.queue_submit(self.queue, &[submit], self.fence)?;
+            }
+
+            #[cfg(not(windows))]
+            {
+                let submit = vk::SubmitInfo::default()
+                    .command_buffers(std::slice::from_ref(&self.command_buffer));
+                self.device.queue_submit(self.queue, &[submit], self.fence)?;
+            }
+            self.device.wait_for_fences(&[self.fence], true, u64::MAX)?;
+        }
+
+        let rgba = self.output_rgba_slice(out_w, out_h).to_vec();
+        Ok((out_w, out_h, rgba))
+    }
+
+    /// Reads simultaneous Slot A and Slot B patches directly from VRAM compare slots
+    /// using the exact same alignment math as compare.wgsl, for Dual A|B Loupe & A/B/Δ HUD.
+    pub fn read_compare_patches(
+        &mut self,
+        cx: u32,
+        cy: u32,
+        radius: u32,
+        mode: CompareMode,
+        size_align: CompareSizeAlign,
+        slot_a_pinned: bool,
+    ) -> Result<ComparePatchesOutput, GpuError> {
+        let (a_w, a_h) = if slot_a_pinned {
+            let p = self
+                .pinned_img
+                .as_ref()
+                .ok_or_else(|| GpuError::ExternalSurface("No pinned snapshot in VRAM".into()))?;
+            (p.width, p.height)
+        } else {
+            if self.slot_a_key.is_none() {
+                return Err(GpuError::ExternalSurface("Compare Slot A not rendered".into()));
+            }
+            (self.slot_a_img.width, self.slot_a_img.height)
+        };
+        if self.slot_b_key.is_none() {
+            return Err(GpuError::ExternalSurface("Compare Slot B not rendered".into()));
+        }
+        let (b_w, b_h) = (self.slot_b_img.width, self.slot_b_img.height);
+
+        let target_w = a_w.max(b_w).max(1);
+        let target_h = a_h.max(b_h).max(1);
+        let lx = if mode == CompareMode::SideBySide {
+            let local_x = if cx < target_w { cx } else { cx.saturating_sub(target_w) };
+            local_x.min(target_w - 1)
+        } else {
+            cx.min(target_w - 1)
+        };
+        let ly = cy.min(target_h - 1);
+        let r = radius.clamp(1, 32);
+        let side = r * 2 + 1;
+
+        let (rgba_a, center_a) = self.read_fp16_slot_patch(
+            if slot_a_pinned { 2 } else { 0 },
+            lx,
+            ly,
+            r,
+            target_w,
+            target_h,
+            size_align,
+        )?;
+        let (rgba_b, center_b) =
+            self.read_fp16_slot_patch(1, lx, ly, r, target_w, target_h, size_align)?;
+
+        Ok(ComparePatchesOutput {
+            width: side,
+            height: side,
+            rgba_a,
+            rgba_b,
+            center_a,
+            center_b,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn read_fp16_slot_patch(
+        &mut self,
+        which: u8, // 0=slot_a, 1=slot_b, 2=pinned
+        cx: u32,
+        cy: u32,
+        radius: u32,
+        target_w: u32,
+        target_h: u32,
+        size_align: CompareSizeAlign,
+    ) -> Result<(Vec<u8>, [u8; 3]), GpuError> {
+        let (src_img, src_w, src_h, old_layout) = match which {
+            0 => (self.slot_a_img.image, self.slot_a_img.width, self.slot_a_img.height, self.slot_a_img.layout),
+            1 => (self.slot_b_img.image, self.slot_b_img.width, self.slot_b_img.height, self.slot_b_img.layout),
+            _ => {
+                let p = self
+                    .pinned_img
+                    .as_ref()
+                    .ok_or_else(|| GpuError::ExternalSurface("Pinned snapshot missing".into()))?;
+                (p.image, p.width, p.height, p.layout)
+            }
+        };
+
+        let r = radius as i32;
+        let side = (r * 2 + 1) as u32;
+        let mut min_sx = i32::MAX;
+        let mut min_sy = i32::MAX;
+        let mut max_sx = i32::MIN;
+        let mut max_sy = i32::MIN;
+
+        let map_coord = |vx: i32, vy: i32| -> Option<(f32, f32)> {
+            if vx < 0 || vy < 0 || vx >= target_w as i32 || vy >= target_h as i32 {
+                return None;
+            }
+            if src_w == target_w && src_h == target_h {
+                return Some((vx as f32, vy as f32));
+            }
+            if size_align == CompareSizeAlign::Center1To1 {
+                let ox = (target_w as i32 - src_w as i32) / 2;
+                let oy = (target_h as i32 - src_h as i32) / 2;
+                let sx = vx - ox;
+                let sy = vy - oy;
+                if sx < 0 || sy < 0 || sx >= src_w as i32 || sy >= src_h as i32 {
+                    return None;
+                }
+                return Some((sx as f32, sy as f32));
+            }
+            let scale = (target_w as f32 / src_w as f32).min(target_h as f32 / src_h as f32);
+            let fit_w = src_w as f32 * scale;
+            let fit_h = src_h as f32 * scale;
+            let off_x = (target_w as f32 - fit_w) * 0.5;
+            let off_y = (target_h as f32 - fit_h) * 0.5;
+            let lx = (vx as f32 + 0.5) - off_x;
+            let ly = (vy as f32 + 0.5) - off_y;
+            if lx < 0.0 || ly < 0.0 || lx > fit_w || ly > fit_h {
+                return None;
+            }
+            let fx = (lx / fit_w) * src_w as f32 - 0.5;
+            let fy = (ly / fit_h) * src_h as f32 - 0.5;
+            Some((fx, fy))
+        };
+
+        for dy in 0..side as i32 {
+            let vy = cy as i32 - r + dy;
+            for dx in 0..side as i32 {
+                let vx = cx as i32 - r + dx;
+                if let Some((fx, fy)) = map_coord(vx, vy) {
+                    let x0 = (fx.floor() as i32).clamp(0, src_w as i32 - 1);
+                    let y0 = (fy.floor() as i32).clamp(0, src_h as i32 - 1);
+                    let x1 = (x0 + 1).min(src_w as i32 - 1);
+                    let y1 = (y0 + 1).min(src_h as i32 - 1);
+                    min_sx = min_sx.min(x0);
+                    min_sy = min_sy.min(y0);
+                    max_sx = max_sx.max(x1);
+                    max_sy = max_sy.max(y1);
+                }
+            }
+        }
+
+        let mut grid = vec![0u8; (side * side * 4) as usize];
+        for px in grid.as_chunks_mut::<4>().0 {
+            px[3] = 255;
+        }
+        if min_sx > max_sx || min_sy > max_sy {
+            return Ok((grid, [0, 0, 0]));
+        }
+
+        let x0 = min_sx as u32;
+        let y0 = min_sy as u32;
+        let copy_w = (max_sx - min_sx + 1) as u32;
+        let copy_h = (max_sy - min_sy + 1) as u32;
+        let rb_need = (copy_w as u64) * (copy_h as u64) * 8;
+        if rb_need > self.readback_buf.size {
+            let next = unsafe {
+                HostBuffer::create(
+                    &self.device,
+                    &self.mem_props,
+                    rb_need.next_power_of_two(),
+                    vk::BufferUsageFlags::TRANSFER_DST,
+                    true,
+                    false,
+                )?
+            };
+            unsafe { self.readback_buf.destroy(&self.device) };
+            self.readback_buf = next;
+        }
+
+        unsafe {
+            self.device.reset_fences(&[self.fence])?;
+            self.device
+                .reset_command_buffer(self.command_buffer, vk::CommandBufferResetFlags::empty())?;
+            self.device.begin_command_buffer(
+                self.command_buffer,
+                &vk::CommandBufferBeginInfo::default()
+                    .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+            )?;
+
+            let to_src = image_barrier(
+                src_img,
+                old_layout,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                vk::AccessFlags::SHADER_READ,
+                vk::AccessFlags::TRANSFER_READ,
+            );
+            self.device.cmd_pipeline_barrier(
+                self.command_buffer,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[to_src],
+            );
+
+            let copy = vk::BufferImageCopy::default()
+                .image_subresource(vk::ImageSubresourceLayers {
+                    aspect_mask: vk::ImageAspectFlags::COLOR,
+                    mip_level: 0,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                })
+                .image_offset(vk::Offset3D {
+                    x: x0 as i32,
+                    y: y0 as i32,
+                    z: 0,
+                })
+                .image_extent(vk::Extent3D {
+                    width: copy_w,
+                    height: copy_h,
+                    depth: 1,
+                });
+            self.device.cmd_copy_image_to_buffer(
+                self.command_buffer,
+                src_img,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                self.readback_buf.buffer,
+                &[copy],
+            );
+
+            let back = image_barrier(
+                src_img,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                vk::AccessFlags::TRANSFER_READ,
+                vk::AccessFlags::SHADER_READ,
+            );
+            self.device.cmd_pipeline_barrier(
+                self.command_buffer,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[back],
+            );
+            self.device.end_command_buffer(self.command_buffer)?;
+
+            let submit = vk::SubmitInfo::default()
+                .command_buffers(std::slice::from_ref(&self.command_buffer));
+            self.device.queue_submit(self.queue, &[submit], self.fence)?;
+            self.device.wait_for_fences(&[self.fence], true, u64::MAX)?;
+        }
+
+        let raw_bytes = unsafe {
+            std::slice::from_raw_parts(self.readback_buf.mapped, (copy_w * copy_h * 8) as usize)
+        };
+        let load_rgb = |sx: i32, sy: i32| -> [f32; 3] {
+            let rx = (sx as u32 - x0) as usize;
+            let ry = (sy as u32 - y0) as usize;
+            let base = (ry * copy_w as usize + rx) * 8;
+            let r_bits = u16::from_le_bytes([raw_bytes[base], raw_bytes[base + 1]]);
+            let g_bits = u16::from_le_bytes([raw_bytes[base + 2], raw_bytes[base + 3]]);
+            let b_bits = u16::from_le_bytes([raw_bytes[base + 4], raw_bytes[base + 5]]);
+            [f16_to_f32(r_bits), f16_to_f32(g_bits), f16_to_f32(b_bits)]
+        };
+
+        for dy in 0..side as i32 {
+            let vy = cy as i32 - r + dy;
+            for dx in 0..side as i32 {
+                let vx = cx as i32 - r + dx;
+                if let Some((fx, fy)) = map_coord(vx, vy) {
+                    let sx0 = (fx.floor() as i32).clamp(0, src_w as i32 - 1);
+                    let sy0 = (fy.floor() as i32).clamp(0, src_h as i32 - 1);
+                    let sx1 = (sx0 + 1).min(src_w as i32 - 1);
+                    let sy1 = (sy0 + 1).min(src_h as i32 - 1);
+                    let tx = (fx - sx0 as f32).clamp(0.0, 1.0);
+                    let ty = (fy - sy0 as f32).clamp(0.0, 1.0);
+                    let p00 = load_rgb(sx0, sy0);
+                    let p10 = load_rgb(sx1, sy0);
+                    let p01 = load_rgb(sx0, sy1);
+                    let p11 = load_rgb(sx1, sy1);
+                    let di = ((dy as u32 * side + dx as u32) * 4) as usize;
+                    for c_idx in 0..3 {
+                        let top = p00[c_idx] * (1.0 - tx) + p10[c_idx] * tx;
+                        let bot = p01[c_idx] * (1.0 - tx) + p11[c_idx] * tx;
+                        let v = (top * (1.0 - ty) + bot * ty).clamp(0.0, 1.0);
+                        grid[di + c_idx] = (v * 255.0).round() as u8;
+                    }
+                    grid[di + 3] = 255;
+                }
+            }
+        }
+
+        let ci = ((radius * side + radius) * 4) as usize;
+        let center = [grid[ci], grid[ci + 1], grid[ci + 2]];
+        Ok((grid, center))
+    }
+
     pub fn pin_snapshot(
         &mut self,
         frame: &VsFrameRef,
+        alpha_frame: Option<&VsFrameRef>,
         cache_key: Option<(u64, u32, u32)>,
         color: &FrameColorProps,
         view: &RenderViewParams,
     ) -> Result<(u32, u32), GpuError> {
         let w = frame.width(0);
         let h = frame.height(0);
-        let _ = self.render_frame_internal(frame, None, cache_key, color, view, false, false, true)?;
+        let _ = self.render_frame_internal(frame, alpha_frame, cache_key, color, view, false, false, true)?;
 
         let need_alloc = self
             .pinned_img
             .as_ref()
             .is_none_or(|img| !img.matches(w, h, vk::Format::R16G16B16A16_SFLOAT));
         if need_alloc {
-            let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
+            let usage = vk::ImageUsageFlags::SAMPLED
+                | vk::ImageUsageFlags::TRANSFER_SRC
+                | vk::ImageUsageFlags::TRANSFER_DST;
             let next = unsafe {
                 DeviceImage2D::create(
                     &self.device,
@@ -2083,6 +2542,7 @@ impl VulkanVideoPipeline {
                 generation: ga,
                 output_index: oa,
                 frame_number: fa,
+                has_alpha: s.alpha_frame.is_some(),
                 view: s.view.clone(),
             };
             let w = s.frame.width(0);
@@ -2092,7 +2552,7 @@ impl VulkanVideoPipeline {
             {
                 let t = self.render_frame_internal(
                     s.frame,
-                    None,
+                    s.alpha_frame,
                     Some((ga, oa as u32, fa)),
                     s.color,
                     s.view,
@@ -2122,6 +2582,7 @@ impl VulkanVideoPipeline {
             generation: gb,
             output_index: ob,
             frame_number: fb,
+            has_alpha: slot_b.alpha_frame.is_some(),
             view: slot_b.view.clone(),
         };
         let b_w = slot_b.frame.width(0);
@@ -2131,7 +2592,7 @@ impl VulkanVideoPipeline {
         {
             let t = self.render_frame_internal(
                 slot_b.frame,
-                None,
+                slot_b.alpha_frame,
                 Some((gb, ob as u32, fb)),
                 slot_b.color,
                 slot_b.view,
@@ -2227,7 +2688,10 @@ impl VulkanVideoPipeline {
                 DiffStyle::Heatmap => 2,
             },
             blink_show_b: u32::from(compare.blink_show_b),
-            _pad0: 0,
+            size_align: match compare.size_align {
+                CompareSizeAlign::UniformFit => 0,
+                CompareSizeAlign::Center1To1 => 1,
+            },
             split_ratio: compare.split_ratio,
             diff_gain: compare.diff_gain,
         };
@@ -2795,6 +3259,31 @@ fn find_memory_type_with_min_heap(
         mt.property_flags.contains(required)
             && mem_props.memory_heaps[mt.heap_index as usize].size >= min_heap_bytes
     })
+}
+
+fn f16_to_f32(h: u16) -> f32 {
+    let sign = ((h >> 15) as u32) << 31;
+    let exp = ((h >> 10) & 0x1F) as u32;
+    let mant = (h & 0x03FF) as u32;
+    let bits = if exp == 0 {
+        if mant == 0 {
+            sign
+        } else {
+            let mut m = mant;
+            let mut e = 127 - 14;
+            while (m & 0x0400) == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            m &= 0x03FF;
+            sign | (e << 23) | (m << 13)
+        }
+    } else if exp == 31 {
+        sign | (0xFF << 23) | (mant << 13)
+    } else {
+        sign | ((exp + 127 - 15) << 23) | (mant << 13)
+    };
+    f32::from_bits(bits)
 }
 
 fn compile_wgsl_to_spirv(source: &str) -> Result<Vec<u32>, GpuError> {

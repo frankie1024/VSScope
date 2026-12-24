@@ -54,8 +54,15 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     }
     public Rect CurrentDisplayRect => ComputeDisplayRect(Bounds.Size);
 
+    public bool InterceptLeftClickForTool { get; set; }
+    public bool InterceptWheelForLoupe { get; set; }
+
     public event Action<bool, double>? ZoomChanged;
     public event Action<uint?, uint?>? PixelHovered;
+    public event Action<uint, uint>? PixelClicked;
+    public event Action? ToolUnlockRequested;
+    public event Action<Point>? PointerPositionMoved;
+    public event Action<int>? LoupeZoomWheelDelta;
     public event Action<Rect>? DisplayRectChanged;
 
     public GpuPreviewHost()
@@ -77,6 +84,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         PointerExited += (_, _) => PixelHovered?.Invoke(null, null);
         DoubleTapped += (_, _) =>
         {
+            if (InterceptLeftClickForTool) return;
             if (_fitToViewport)
             {
                 SetZoom(fit: false, factor: 1.0);
@@ -291,6 +299,12 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
 
     private void OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
+        if (InterceptWheelForLoupe && Math.Abs(e.Delta.Y) > 0.001)
+        {
+            LoupeZoomWheelDelta?.Invoke(e.Delta.Y > 0 ? 1 : -1);
+            e.Handled = true;
+            return;
+        }
         if (_frameWidth <= 0 || _frameHeight <= 0) return;
 
         var pos = e.GetPosition(this);
@@ -324,6 +338,25 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         var props = e.GetCurrentPoint(this).Properties;
+        if (InterceptLeftClickForTool)
+        {
+            if (props.IsRightButtonPressed)
+            {
+                ToolUnlockRequested?.Invoke();
+                e.Handled = true;
+                return;
+            }
+            if (props.IsLeftButtonPressed && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                var pos = e.GetPosition(this);
+                if (TryMapPointToPixel(pos, out var px, out var py))
+                {
+                    PixelClicked?.Invoke(px, py);
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
         if (props.IsLeftButtonPressed || props.IsMiddleButtonPressed)
         {
             _isPanning = true;
@@ -337,6 +370,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     private void OnPointerMoved(object? sender, PointerEventArgs e)
     {
         var pos = e.GetPosition(this);
+        PointerPositionMoved?.Invoke(pos);
         if (_isPanning)
         {
             if (_fitToViewport && _frameWidth > 0)
@@ -352,18 +386,24 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
             UpdateLayoutAndRedraw();
         }
 
-        if (_frameWidth > 0 && _frameHeight > 0)
+        if (TryMapPointToPixel(pos, out var px, out var py))
         {
-            var rect = ComputeDisplayRect(Bounds.Size);
-            if (rect.Width > 0 && rect.Height > 0 && rect.Contains(pos))
-            {
-                var px = (uint)Math.Clamp((int)Math.Floor((pos.X - rect.X) / rect.Width * _frameWidth), 0, _frameWidth - 1);
-                var py = (uint)Math.Clamp((int)Math.Floor((pos.Y - rect.Y) / rect.Height * _frameHeight), 0, _frameHeight - 1);
-                PixelHovered?.Invoke(px, py);
-                return;
-            }
+            PixelHovered?.Invoke(px, py);
+            return;
         }
         PixelHovered?.Invoke(null, null);
+    }
+
+    private bool TryMapPointToPixel(Point pos, out uint px, out uint py)
+    {
+        px = 0;
+        py = 0;
+        if (_frameWidth <= 0 || _frameHeight <= 0) return false;
+        var rect = ComputeDisplayRect(Bounds.Size);
+        if (rect.Width <= 0 || rect.Height <= 0 || !rect.Contains(pos)) return false;
+        px = (uint)Math.Clamp((int)Math.Floor((pos.X - rect.X) / rect.Width * _frameWidth), 0, _frameWidth - 1);
+        py = (uint)Math.Clamp((int)Math.Floor((pos.Y - rect.Y) / rect.Height * _frameHeight), 0, _frameHeight - 1);
+        return true;
     }
 
     private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)

@@ -8,6 +8,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using FluentAvalonia.UI.Controls;
 using VSScope.Core;
 
@@ -36,8 +37,34 @@ public sealed partial class PreviewWindow : Window
         string LabelA,
         string LabelB);
 
-    private readonly record struct PipetteRequest(int OutputIndex, uint FrameNumber, uint X, uint Y);
-    private readonly record struct LoupeRequest(uint X, uint Y);
+    private readonly record struct PipetteRequest(
+        bool CompareDual,
+        int OutputA,
+        uint FrameA,
+        uint Ax,
+        uint Ay,
+        bool HasSlotA,
+        bool SlotAPinned,
+        int OutputB,
+        uint FrameB,
+        uint Bx,
+        uint By,
+        bool HasSlotB,
+        uint ViewportX,
+        uint ViewportY,
+        bool IsLocked,
+        string CompareMode,
+        string SizeAlign);
+
+    private readonly record struct LoupeRequest(
+        uint X,
+        uint Y,
+        int Zoom,
+        bool DualCompare,
+        string CompareMode,
+        string SizeAlign,
+        bool SlotAPinned,
+        bool IsPinned);
 
     private readonly WorkerClient _worker;
     private readonly SharedFrameBuffer _shm;
@@ -51,6 +78,7 @@ public sealed partial class PreviewWindow : Window
     private readonly ComparisonBasket _basket = new();
     private readonly List<SceneRange> _sceneRanges = [];
     private readonly List<ChapterEntry> _chapters = [];
+    private readonly PreviewStepSize _stepSize = new();
 
     private IReadOnlyList<OutputDescriptor> _outputs = [];
     private OutputDescriptor? _activeOutput;
@@ -73,6 +101,19 @@ public sealed partial class PreviewWindow : Window
     private string? _tabHoldPrevMode;
     private bool _tabHoldPrevBlinkB;
     private bool _zHoldTempLoupe;
+    private bool _zKeyHeld;
+    private bool _hdrSuggestDismissed;
+    private bool _cropIsAbsolute;
+    private CropRect _canonicalCrop = new(0, 0, 0, 0);
+    private bool _isQuickCompareActive;
+    private string? _quickCompareFileName;
+
+    private int _loupeZoom = 8;
+    private bool _loupeDualMode = true;
+    private (uint X, uint Y)? _pinnedLoupePixel;
+    private Point _lastViewportPointerPos;
+    private Point _pinnedLoupeAnchorPos;
+    private (uint X, uint Y)? _lockedPipettePixel;
 
     private string _compareMode = "single";
     private bool _hasPinnedSnapshot;
@@ -98,6 +139,7 @@ public sealed partial class PreviewWindow : Window
     public event Action? ReloadRequested;
     public event Action? FocusEditorRequested;
     public event Action? SettingsRequested;
+    public event Action? ReturnToBoundScriptRequested;
     public event Action<string>? SnippetInsertRequested;
     public event Action<uint>? InsertFrameNumberRequested;
     public event Action<int, CropRect, bool, uint, uint>? SmartCropRequested;
@@ -141,13 +183,19 @@ public sealed partial class PreviewWindow : Window
 
         PreviewHost.ZoomChanged += OnViewportZoomChanged;
         PreviewHost.PixelHovered += OnViewportPixelHovered;
+        PreviewHost.PixelClicked += OnViewportPixelClicked;
+        PreviewHost.ToolUnlockRequested += OnViewportToolUnlockRequested;
+        PreviewHost.PointerPositionMoved += OnViewportPointerMoved;
+        PreviewHost.LoupeZoomWheelDelta += OnLoupeZoomWheelDelta;
         PreviewHost.DisplayRectChanged += rect =>
         {
             UpdateWipeHandlePosition(rect);
             UpdateCropOverlayVisual(rect);
             UpdateGridOverlayVisual(rect);
+            UpdatePipetteReticleVisual(rect);
             UpdateZoomButtonText();
         };
+        TimelineTrackGrid.AddHandler(InputElement.PointerPressedEvent, OnTimelineTrackPointerPressed, RoutingStrategies.Tunnel);
         CropOverlay.CropDragged += crop =>
         {
             SetCropBoxes(crop);
@@ -287,6 +335,10 @@ public sealed partial class PreviewWindow : Window
         AlphaTintBtn.Content = L.T("蒙版着色", "Mask Tint");
         AlphaPlaneBtn.Content = L.T("Alpha 平面", "Alpha Plane");
         ResetWysiwygBannerBtn.Content = L.T("恢复严格 WYSIWYG", "Reset WYSIWYG");
+        HdrEnableBt2390Btn.Content = L.T("启用 BT.2390 色调映射", "Enable BT.2390 Tone Mapping");
+        PipetteInspectorHeader.Text = L.T("像素吸管", "Pipette");
+        PipetteUnlockBtn.Content = L.T("解锁", "Unlock");
+        PipetteCopyDetailBtn.Content = L.T("复制", "Copy");
         ExitPreviewLabel.Text = L.T("退出", "Exit");
         ToolTip.SetTip(ShortcutsBtn, L.T("快捷键速查 (F1)", "Keyboard shortcuts (F1)"));
         ToolTip.SetTip(ExitPreviewBtn, L.T("关闭预览并返回编辑器 (Esc)", "Close preview and return to editor (Esc)"));
@@ -328,6 +380,8 @@ public sealed partial class PreviewWindow : Window
         CropApplyRepairButton.Content = L.T("应用修复", "Apply Repair");
         CropAlignBtn.Content = L.T("对齐模数", "Align Mod");
         CropResetBtn.Content = L.T("重置", "Reset");
+        CropCopyBtn.Content = L.T("复制代码", "Copy Code");
+        UpdateCropModeLabels();
         UpdateCropInsertButtonLabel();
 
         CompareSlotAHdrInheritItem.Content = L.T("A: 跟随视图", "A: Same HDR");
@@ -335,6 +389,9 @@ public sealed partial class PreviewWindow : Window
         ToolTip.SetTip(CompareSlotAHdrComboBox, L.T("Slot A 独立 HDR 色调映射", "Independent Slot A HDR Tone Mapping"));
         SwapCompareBtn.Content = L.T("交换 A↔B", "Swap A↔B");
         ToolTip.SetTip(CompareDeltaBLabel, L.T("Slot B 帧偏移量", "Frame offset for Slot B"));
+        CompareAlignUniformItem.Content = L.T("等比适应", "Fit Aspect");
+        CompareAlignCenterItem.Content = L.T("1:1 居中", "1:1 Center");
+        ToolTip.SetTip(CompareSizeAlignComboBox, L.T("不同分辨率/宽高比对齐方式", "Resolution mismatch alignment mode"));
         CompareAlignButton.Content = L.T("自动对齐", "Align");
         ToolTip.SetTip(CompareAlignButton, L.T("自动检测时间偏移 ΔB 与亚像素位移", "Auto-detect temporal ΔB and subpixel spatial shift"));
         CompareApplyShiftButton.Content = L.T("写入脚本", "Apply to Script");
@@ -344,13 +401,18 @@ public sealed partial class PreviewWindow : Window
         DiffAbsItem.Content = L.T("绝对差值", "Absolute");
         DiffSignedItem.Content = L.T("有符号差", "Signed");
         DiffHeatItem.Content = L.T("热力图", "Heatmap");
+        DiffGainBoostItem.Content = L.T("增强 (γ0.35)", "Boost (γ0.35)");
         BlinkToggleSlotButton.Content = _blinkShowB ? L.T("显示: B", "Show: B") : L.T("显示: A", "Show: A");
         BlinkAutoToggle.Content = L.T("自动闪烁", "Auto Blink");
+        ToolTip.SetTip(BlinkIntervalComboBox, L.T("自动闪烁间隔", "Auto blink interval"));
+        ReturnBoundScriptBtn.Content = L.T("返回绑定脚本", "Return to Bound Script");
+        ToolTip.SetTip(ReturnBoundScriptBtn, L.T("退出单文件快速对比并恢复编辑器绑定脚本", "Exit Quick Compare and return to the bound editor script"));
 
         LblOut.Text = L.T("输出", "Out");
         LblFrame.Text = L.T("帧", "Frame");
         LblZoom.Text = L.T("缩放", "Zoom");
         LblStep.Text = L.T("步进", "Step");
+        UpdateStepUnitButtonText();
         ZoomFitMenuItem.Header = L.T("适应窗口 (Ctrl+0)", "Fit (Ctrl+0)");
         Zoom100MenuItem.Header = L.T("100% 物理 1:1 (Ctrl+1)", "100% 1:1 (Ctrl+1)");
         CancelOpButton.Content = L.T("取消", "Cancel");
@@ -359,6 +421,8 @@ public sealed partial class PreviewWindow : Window
         ToolTip.SetTip(ReloadScriptBtn, L.T("热重载脚本 (F5)", "Hot-reload script from editor (F5)"));
         ToolTip.SetTip(SaveExportSplitBtn, L.T("保存参考 PNG (S) / 导出菜单", "Save reference PNG (S) / Export menu"));
         MenuSavePngItem.Header = L.T("保存参考 PNG (zimg)", "Save Reference PNG (zimg)");
+        MenuSaveCompositePngItem.Header = L.T("保存合成视图 PNG (含滤镜/对比)", "Save Current View PNG (with Filters / Compare)");
+        MenuSaveAllOutputsPngItem.Header = L.T("保存当前帧全部输出 PNG...", "Save All Outputs PNG (Current Frame)...");
         MenuCopyImgItem.Header = L.T("复制当前帧图像 (PNG)", "Copy Frame Image (PNG)");
         MenuInsertFrameItem.Header = L.T("插入当前帧号到编辑器", "Insert Frame # into Editor");
         MenuBookmarkItem.Header = L.T("收藏当前帧到对比篮", "Bookmark Frame to Basket");
@@ -462,6 +526,25 @@ public sealed partial class PreviewWindow : Window
         _interopInitialized = true;
     }
 
+    public void SetQuickCompareState(bool active, string? fileName)
+    {
+        _isQuickCompareActive = active;
+        _quickCompareFileName = active ? fileName : null;
+        ReturnBoundScriptBtn.IsVisible = active;
+        if (active && !string.IsNullOrWhiteSpace(fileName))
+        {
+            StatusText.Text = L.T(
+                $"快速对比模式：当前脚本 ↔ {fileName}（点击“返回绑定脚本”恢复）",
+                $"Quick Compare: Bound script ↔ {fileName} (click 'Return to Bound Script' to exit)");
+        }
+    }
+
+    private void OnReturnBoundScriptClicked(object? sender, RoutedEventArgs e)
+    {
+        SetQuickCompareState(false, null);
+        ReturnToBoundScriptRequested?.Invoke();
+    }
+
     public void UpdateOutputs(
         IReadOnlyList<OutputDescriptor> outputs,
         int preferredOutputIndex,
@@ -473,6 +556,8 @@ public sealed partial class PreviewWindow : Window
     {
         StopPlayback();
         CancelHoldStates();
+        _hdrSuggestDismissed = false;
+        HdrSuggestBannerBorder.IsVisible = false;
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var sessionChanged = false;
         if (!preserveSessionBinding)
@@ -507,7 +592,16 @@ public sealed partial class PreviewWindow : Window
         _currentFrame = preferredFrame;
         if (sessionChanged && _sessionScriptPath is not null)
         {
+            _lockedPipettePixel = null;
+            _pinnedLoupePixel = null;
+            PipetteUnlockBtn.IsVisible = false;
+            UpdatePipetteReticleVisual(PreviewHost.CurrentDisplayRect);
             RestoreSessionForScript(_sessionScriptPath);
+        }
+        else
+        {
+            SetCropBoxes(_canonicalCrop);
+            ClampToolCoordinates(_activeOutput.Width, _activeOutput.Height);
         }
         _documentTitle = string.IsNullOrWhiteSpace(titleHint) ? _activeOutput.Name : titleHint;
         _lastDirtyEdgeReport = null;
@@ -580,10 +674,16 @@ public sealed partial class PreviewWindow : Window
         _loupeScheduler.ClearPending();
         LoupeHudBorder.IsVisible = false;
         PipetteHudBorder.IsVisible = false;
+        PipetteInspectorBorder.IsVisible = false;
+        _lockedPipettePixel = null;
+        _pinnedLoupePixel = null;
+        UpdatePipetteReticleVisual(PreviewHost.CurrentDisplayRect);
+        HdrSuggestBannerBorder.IsVisible = false;
         _activeOutput = null;
         _hasPinnedSnapshot = false;
         _compareShiftX = 0;
         _compareShiftY = 0;
+        SyncCompareShiftBoxes();
         CompareResetShiftButton.IsVisible = false;
         WorstFramesListPanel.Children.Clear();
         WorstFramesScroll.IsVisible = false;
@@ -711,12 +811,15 @@ public sealed partial class PreviewWindow : Window
         if (FrameNumberBox.IsKeyboardFocusWithin
             || StepSizeBox.IsKeyboardFocusWithin
             || CompareOffsetBBox.IsKeyboardFocusWithin
+            || CompareShiftXBox.IsKeyboardFocusWithin
+            || CompareShiftYBox.IsKeyboardFocusWithin
             || CropLeftBox.IsKeyboardFocusWithin
             || CropRightBox.IsKeyboardFocusWithin
             || CropTopBox.IsKeyboardFocusWithin
             || CropBottomBox.IsKeyboardFocusWithin
             || ChapterRenameBox.IsKeyboardFocusWithin
             || PropsSearchBox.IsKeyboardFocusWithin
+            || PipetteDetailBox.IsKeyboardFocusWithin
             || e.Source is TextBox)
         {
             return;
@@ -827,12 +930,22 @@ public sealed partial class PreviewWindow : Window
                 break;
             case Key.Z when noMods:
                 e.Handled = true;
+                _zKeyHeld = true;
+                SyncToolPointerInterception();
                 if (!_zHoldTempLoupe && LoupeToggleButton.IsChecked != true)
                 {
                     _zHoldTempLoupe = true;
                     LoupeToggleButton.IsChecked = true;
                     OnLoupeToggled(null, new RoutedEventArgs());
                 }
+                break;
+            case Key.M when noMods && LoupeToggleButton.IsChecked == true:
+                e.Handled = true;
+                _loupeDualMode = !_loupeDualMode;
+                StatusText.Text = _loupeDualMode
+                    ? L.T("放大镜：对比模式下显示双画面 A|B", "Loupe: Dual A|B mode in compare")
+                    : L.T("放大镜：单画面视图", "Loupe: Single view mode");
+                RefreshActiveLoupe();
                 break;
             case Key.OemOpenBrackets when noMods:
                 e.Handled = true;
@@ -863,24 +976,31 @@ public sealed partial class PreviewWindow : Window
             e.Handled = true;
             EndTabHoldFlip();
         }
-        else if (e.Key == Key.Z && _zHoldTempLoupe)
+        else if (e.Key == Key.Z)
         {
-            e.Handled = true;
-            _zHoldTempLoupe = false;
-            LoupeToggleButton.IsChecked = false;
-            OnLoupeToggled(null, new RoutedEventArgs());
+            _zKeyHeld = false;
+            if (_zHoldTempLoupe)
+            {
+                e.Handled = true;
+                _zHoldTempLoupe = false;
+                LoupeToggleButton.IsChecked = false;
+                OnLoupeToggled(null, new RoutedEventArgs());
+            }
+            SyncToolPointerInterception();
         }
     }
 
     private void CancelHoldStates()
     {
         if (_tabHoldActive) EndTabHoldFlip();
+        _zKeyHeld = false;
         if (_zHoldTempLoupe)
         {
             _zHoldTempLoupe = false;
             LoupeToggleButton.IsChecked = false;
             OnLoupeToggled(null, new RoutedEventArgs());
         }
+        SyncToolPointerInterception();
     }
 
     private void HandleEscapeKey()
@@ -899,19 +1019,32 @@ public sealed partial class PreviewWindow : Window
         if (FrameNumberBox.IsKeyboardFocusWithin
             || StepSizeBox.IsKeyboardFocusWithin
             || CompareOffsetBBox.IsKeyboardFocusWithin
+            || CompareShiftXBox.IsKeyboardFocusWithin
+            || CompareShiftYBox.IsKeyboardFocusWithin
             || CropLeftBox.IsKeyboardFocusWithin
             || CropRightBox.IsKeyboardFocusWithin
             || CropTopBox.IsKeyboardFocusWithin
             || CropBottomBox.IsKeyboardFocusWithin
-            || PropsSearchBox.IsKeyboardFocusWithin)
+            || PropsSearchBox.IsKeyboardFocusWithin
+            || PipetteDetailBox.IsKeyboardFocusWithin)
         {
             PreviewHost.Focus();
+            return;
+        }
+        if (_lockedPipettePixel.HasValue)
+        {
+            UnlockPipette();
             return;
         }
         if (PipetteToggleButton.IsChecked == true)
         {
             PipetteToggleButton.IsChecked = false;
             OnPipetteToggled(null, new RoutedEventArgs());
+            return;
+        }
+        if (_pinnedLoupePixel.HasValue)
+        {
+            UnpinLoupe();
             return;
         }
         if (LoupeToggleButton.IsChecked == true)
@@ -930,6 +1063,11 @@ public sealed partial class PreviewWindow : Window
         if (_compareMode != "single")
         {
             CancelHoldStates();
+            if (_isQuickCompareActive)
+            {
+                OnReturnBoundScriptClicked(null, new RoutedEventArgs());
+                return;
+            }
             SetCompareMode("single");
             _blinkTimer.Stop();
             BlinkAutoToggle.IsChecked = false;
@@ -1148,6 +1286,8 @@ public sealed partial class PreviewWindow : Window
         var found = _outputs.FirstOrDefault(o => o.Index == outputIndex);
         if (found is null) return false;
         _activeOutput = found;
+        _hdrSuggestDismissed = false;
+        HdrSuggestBannerBorder.IsVisible = false;
         ActiveOutputChanged?.Invoke(found.Index);
         AlphaBannerBorder.IsVisible = found.HasAlpha;
         if (!found.HasAlpha)
@@ -1160,8 +1300,11 @@ public sealed partial class PreviewWindow : Window
                 finally { _suppressUiEvents = false; }
             }
         }
+        SetCropBoxes(_canonicalCrop);
+        ClampToolCoordinates(found.Width, found.Height);
         PopulateOutputSelector();
         ConfigureTimelineBounds(found);
+        UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
         ScheduleActiveFrameRender();
         return true;
     }
@@ -1201,7 +1344,69 @@ public sealed partial class PreviewWindow : Window
         }
     }
 
-    private uint GetStepSize() => StepSizeBox.Value is { } v && v >= 1 ? (uint)v : 1u;
+    private uint GetStepSize()
+    {
+        var fps = _activeOutput is { FpsNum: > 0, FpsDen: > 0 }
+            ? (double)_activeOutput.FpsNum / _activeOutput.FpsDen
+            : 24.0;
+        return (uint)_stepSize.ResolveFrameStep(fps);
+    }
+
+    private void OnStepSizeChanged(object? sender, NumericUpDownValueChangedEventArgs e)
+    {
+        if (_suppressUiEvents || e.NewValue is null) return;
+        _stepSize.SetActiveValue((double)e.NewValue.Value);
+    }
+
+    private void OnStepUnitToggled(object? sender, RoutedEventArgs e)
+    {
+        _stepSize.IsTimeMode = !_stepSize.IsTimeMode;
+        _suppressUiEvents = true;
+        try
+        {
+            if (_stepSize.IsTimeMode)
+            {
+                StepSizeBox.Minimum = (decimal)PreviewStepSize.MinSeconds;
+                StepSizeBox.Maximum = (decimal)PreviewStepSize.MaxSeconds;
+                StepSizeBox.Increment = 0.5m;
+                StepSizeBox.FormatString = "0.##";
+                StepSizeBox.Value = (decimal)_stepSize.Seconds;
+            }
+            else
+            {
+                StepSizeBox.Minimum = PreviewStepSize.MinFrames;
+                StepSizeBox.Maximum = PreviewStepSize.MaxFrames;
+                StepSizeBox.Increment = 1m;
+                StepSizeBox.FormatString = "0";
+                StepSizeBox.Value = _stepSize.Frames;
+            }
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+        UpdateStepUnitButtonText();
+    }
+
+    private void UpdateStepUnitButtonText()
+    {
+        StepUnitToggleBtn.Content = _stepSize.IsTimeMode ? L.T("秒", "s") : L.T("帧", "f");
+        ToolTip.SetTip(StepUnitToggleBtn, _stepSize.IsTimeMode
+            ? L.T("当前步进单位：秒（点击切换为帧）", "Step unit: Seconds (click to switch to Frames)")
+            : L.T("当前步进单位：帧（点击切换为秒）", "Step unit: Frames (click to switch to Seconds)"));
+    }
+
+    private void OnTimelineTrackPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(TimelineTrackGrid).Properties.IsLeftButtonPressed) return;
+        if (e.Source is Visual v && v.FindAncestorOfType<Thumb>() is not null) return;
+        var pt = e.GetPosition(ChapterTrack);
+        if (ChapterTrack.TryHitTestChapter(pt.X, tolerancePx: 8.0, out var chapterFrame))
+        {
+            SeekToFrame(chapterFrame);
+            e.Handled = true;
+        }
+    }
 
     private void StepFrame(int delta)
     {
@@ -1483,13 +1688,13 @@ public sealed partial class PreviewWindow : Window
             _suppressUiEvents = false;
         }
 
-        ChapterTrack.UpdateState(_chapters, maxFrame, _currentFrame);
+        ChapterTrack.UpdateState(_chapters, _sceneRanges, maxFrame, _currentFrame);
     }
 
     private void UpdateChapterTrackOnly()
     {
         var maxFrame = _activeOutput is { NumFrames: > 0 } ? _activeOutput.NumFrames - 1 : 0u;
-        ChapterTrack.UpdateState(_chapters, maxFrame, _currentFrame);
+        ChapterTrack.UpdateState(_chapters, _sceneRanges, maxFrame, _currentFrame);
         if (_chapters.Count == 0) return;
 
         var activeIdx = -1;
@@ -1635,15 +1840,65 @@ public sealed partial class PreviewWindow : Window
         PreviewHost.SetSar(SarToggleButton.IsChecked == true, sar);
     }
 
+    private void SyncToolPointerInterception()
+    {
+        PreviewHost.InterceptLeftClickForTool = PipetteToggleButton.IsChecked == true || LoupeToggleButton.IsChecked == true;
+        PreviewHost.InterceptWheelForLoupe = _zKeyHeld || (LoupeToggleButton.IsChecked == true && _zHoldTempLoupe);
+    }
+
     private void OnPipetteToggled(object? sender, RoutedEventArgs e)
     {
-        if (PipetteToggleButton.IsChecked != true) PipetteHudBorder.IsVisible = false;
+        var active = PipetteToggleButton.IsChecked == true;
+        if (!active)
+        {
+            _lockedPipettePixel = null;
+            PipetteHudBorder.IsVisible = false;
+            PipetteInspectorBorder.IsVisible = false;
+            PipetteUnlockBtn.IsVisible = false;
+            UpdatePipetteReticleVisual(PreviewHost.CurrentDisplayRect);
+        }
+        else
+        {
+            PipetteInspectorBorder.IsVisible = true;
+        }
+        SyncToolPointerInterception();
     }
 
     private void OnLoupeToggled(object? sender, RoutedEventArgs e)
     {
-        if (LoupeToggleButton.IsChecked != true) LoupeHudBorder.IsVisible = false;
+        var active = LoupeToggleButton.IsChecked == true;
+        if (!active)
+        {
+            _pinnedLoupePixel = null;
+            LoupeHudBorder.IsVisible = false;
+        }
+        SyncToolPointerInterception();
     }
+
+    private void OnUnlockPipetteClicked(object? sender, RoutedEventArgs e) => UnlockPipette();
+
+    private void UnlockPipette()
+    {
+        _lockedPipettePixel = null;
+        PipetteUnlockBtn.IsVisible = false;
+        UpdatePipetteReticleVisual(PreviewHost.CurrentDisplayRect);
+        StatusText.Text = L.T("已解锁吸管坐标。", "Pipette unlocked.");
+    }
+
+    private void UnpinLoupe()
+    {
+        _pinnedLoupePixel = null;
+        StatusText.Text = L.T("已取消钉选放大镜。", "Loupe unpinned.");
+    }
+
+    private void OnCopyPipetteDetailClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
+    {
+        if (Clipboard is not null && !string.IsNullOrWhiteSpace(PipetteDetailBox.Text))
+        {
+            await Clipboard.SetTextAsync(PipetteDetailBox.Text);
+            StatusText.Text = L.T("已复制吸管采样数据。", "Copied pipette readout.");
+        }
+    }, L.T("复制吸管数据失败", "Failed to copy pipette readout"));
 
     private void OnCropToggled(object? sender, RoutedEventArgs e)
     {
@@ -1653,15 +1908,34 @@ public sealed partial class PreviewWindow : Window
         UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
     }
 
-    private CropRect CurrentCropRect() => new(
-        (uint)Math.Max(0, (long)(CropLeftBox.Value ?? 0)),
-        (uint)Math.Max(0, (long)(CropRightBox.Value ?? 0)),
-        (uint)Math.Max(0, (long)(CropTopBox.Value ?? 0)),
-        (uint)Math.Max(0, (long)(CropBottomBox.Value ?? 0)));
+    private CropRect CurrentCropRect() => _canonicalCrop;
+
+    private CropRect ReadCropFromBoxes()
+    {
+        if (!_cropIsAbsolute)
+        {
+            return new CropRect(
+                (uint)Math.Max(0, (long)(CropLeftBox.Value ?? 0)),
+                (uint)Math.Max(0, (long)(CropRightBox.Value ?? 0)),
+                (uint)Math.Max(0, (long)(CropTopBox.Value ?? 0)),
+                (uint)Math.Max(0, (long)(CropBottomBox.Value ?? 0)));
+        }
+
+        var (clipW, clipH) = EffectiveActiveDimensions();
+        if (clipW == 0 || clipH == 0) return _canonicalCrop;
+        var x = (uint)Math.Clamp((long)(CropLeftBox.Value ?? 0), 0, (long)clipW - 1);
+        var y = (uint)Math.Clamp((long)(CropRightBox.Value ?? 0), 0, (long)clipH - 1);
+        var w = (uint)Math.Clamp((long)(CropTopBox.Value ?? clipW), 1, (long)(clipW - x));
+        var h = (uint)Math.Clamp((long)(CropBottomBox.Value ?? clipH), 1, (long)(clipH - y));
+        var right = clipW - x - w;
+        var bottom = clipH - y - h;
+        return new CropRect(x, right, y, bottom);
+    }
 
     private void OnCropValueChanged(object? sender, NumericUpDownValueChangedEventArgs e)
     {
         if (_suppressUiEvents) return;
+        _canonicalCrop = ReadCropFromBoxes();
         UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
         PersistCurrentSession();
     }
@@ -1669,7 +1943,29 @@ public sealed partial class PreviewWindow : Window
     private void OnCropModeChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_suppressUiEvents) return;
+        _cropIsAbsolute = CropModeComboBox.SelectedIndex == 1;
+        UpdateCropModeLabels();
+        SetCropBoxes(_canonicalCrop);
         UpdateCropInsertButtonLabel();
+        UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+    }
+
+    private void UpdateCropModeLabels()
+    {
+        if (_cropIsAbsolute)
+        {
+            CropLbl0.Text = "X";
+            CropLbl1.Text = "Y";
+            CropLbl2.Text = "W";
+            CropLbl3.Text = "H";
+        }
+        else
+        {
+            CropLbl0.Text = "L";
+            CropLbl1.Text = "R";
+            CropLbl2.Text = "T";
+            CropLbl3.Text = "B";
+        }
     }
 
     private void UpdateCropInsertButtonLabel()
@@ -1799,19 +2095,51 @@ public sealed partial class PreviewWindow : Window
 
     private void SetCropBoxes(CropRect crop)
     {
+        _canonicalCrop = crop;
         _suppressUiEvents = true;
         try
         {
-            CropLeftBox.Value = crop.Left;
-            CropRightBox.Value = crop.Right;
-            CropTopBox.Value = crop.Top;
-            CropBottomBox.Value = crop.Bottom;
+            if (_cropIsAbsolute)
+            {
+                var (clipW, clipH) = EffectiveActiveDimensions();
+                var w = clipW > crop.Left + crop.Right ? clipW - crop.Left - crop.Right : 0u;
+                var h = clipH > crop.Top + crop.Bottom ? clipH - crop.Top - crop.Bottom : 0u;
+                CropLeftBox.Value = crop.Left;
+                CropRightBox.Value = crop.Top;
+                CropTopBox.Value = w;
+                CropBottomBox.Value = h;
+            }
+            else
+            {
+                CropLeftBox.Value = crop.Left;
+                CropRightBox.Value = crop.Right;
+                CropTopBox.Value = crop.Top;
+                CropBottomBox.Value = crop.Bottom;
+            }
         }
         finally
         {
             _suppressUiEvents = false;
         }
     }
+
+    private void OnCopyCropSnippetClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
+    {
+        if (_activeOutput is null || Clipboard is null) return;
+        var (w, h) = EffectiveActiveDimensions();
+        var crop = CurrentCropRect();
+        var check = CropHelper.Validate(crop, w, h, _activeOutput.SubsamplingW, _activeOutput.SubsamplingH);
+        if (!check.IsValid || crop.IsEmpty)
+        {
+            StatusText.Text = crop.IsEmpty ? L.T("四边裁切量均为 0。", "Crop is 0 on all sides.") : (check.Warning ?? L.T("裁切参数无效。", "Invalid crop."));
+            return;
+        }
+        var snippet = _cropIsAbsolute
+            ? $"clip = core.std.CropAbs(clip, width={check.ResultWidth}, height={check.ResultHeight}, left={crop.Left}, top={crop.Top})"
+            : CropHelper.BuildStdCropSnippet("clip", crop);
+        await Clipboard.SetTextAsync(snippet);
+        StatusText.Text = L.T($"已复制裁切代码：{snippet}", $"Copied crop code: {snippet}");
+    }, L.T("复制裁切代码失败", "Failed to copy crop code"));
 
     private void OnInsertCropClicked(object? sender, RoutedEventArgs e)
     {
@@ -2110,6 +2438,8 @@ public sealed partial class PreviewWindow : Window
     }
 
     private void OnSavePngClicked(object? sender, RoutedEventArgs e) => RunSafe(ExportCurrentFramePngAsync, L.T("导出 PNG 失败", "PNG export failed"));
+    private void OnSaveCompositePngClicked(object? sender, RoutedEventArgs e) => RunSafe(ExportCompositeViewPngAsync, L.T("导出合成视图 PNG 失败", "Composite PNG export failed"));
+    private void OnSaveAllOutputsPngClicked(object? sender, RoutedEventArgs e) => RunSafe(ExportAllOutputsCurrentFramePngAsync, L.T("导出全部输出 PNG 失败", "Export all outputs PNG failed"));
     private void OnCopyFrameImageClicked(object? sender, RoutedEventArgs e) => RunSafe(CopyCurrentFrameImageToClipboardAsync, L.T("复制帧图像失败", "Copy frame failed"));
 
     private void OnInsertFrameNumberClicked(object? sender, RoutedEventArgs e)
@@ -2176,6 +2506,81 @@ public sealed partial class PreviewWindow : Window
         catch (Exception ex)
         {
             ReportError(L.T("导出 PNG 失败", "PNG export failed"), ex.Message);
+        }
+    }
+
+    private async Task ExportCompositeViewPngAsync()
+    {
+        if (_activeOutput is null || !_worker.IsRunning) return;
+        var modeTag = _compareMode == "single" ? "view" : _compareMode;
+        var suggested = $"{SanitizeFileName(_activeOutput.Name)}_{modeTag}_f{_currentFrame:000000}.png";
+        var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = L.T("保存合成视图 PNG (含色调映射/滤镜/对比)", "Save Current View PNG (with ToneMap / Filters / Compare)"),
+            SuggestedFileName = suggested,
+            DefaultExtension = "png",
+            FileTypeChoices = [new FilePickerFileType(L.T("PNG 图像", "PNG Image")) { Patterns = ["*.png"] }]
+        });
+        var path = picked?.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        try
+        {
+            var res = await _worker.ExportCompositePngAsync(path);
+            StatusText.Text = L.T(
+                $"已导出合成视图 PNG ({res.Width}×{res.Height}，{res.ElapsedMs:F1} ms) -> {res.Path}",
+                $"Exported composite view PNG ({res.Width}×{res.Height}) in {res.ElapsedMs:F1} ms -> {res.Path}");
+        }
+        catch (Exception ex)
+        {
+            ReportError(L.T("导出合成视图 PNG 失败", "Composite PNG export failed"), ex.Message);
+        }
+    }
+
+    private async Task ExportAllOutputsCurrentFramePngAsync()
+    {
+        if (_outputs.Count == 0 || !_worker.IsRunning) return;
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = L.T($"选择导出目录（当前帧 #{_currentFrame} 全部 {_outputs.Count} 路输出）", $"Select Folder for All {_outputs.Count} Outputs at Frame #{_currentFrame}"),
+            AllowMultiple = false
+        });
+        var dir = folders.FirstOrDefault()?.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(dir)) return;
+
+        var cts = BeginOperation();
+        try
+        {
+            CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
+            var offsetB = _compareMode != "single" && CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
+            var outBIdx = _compareMode != "single" && (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : -1;
+            var exported = 0;
+            foreach (var o in _outputs)
+            {
+                cts.Token.ThrowIfCancellationRequested();
+                if (o.NumFrames == 0) continue;
+                var delta = o.Index == outBIdx ? offsetB : 0;
+                var frameNum = (uint)Math.Clamp((long)_currentFrame + delta, 0, o.NumFrames - 1);
+                var validCrop = crop is not null && crop.Left + crop.Right < o.Width && crop.Top + crop.Bottom < o.Height ? crop : null;
+                var fileName = $"{o.Index:00}_{SanitizeFileName(o.Name)}_f{frameNum:000000}.png";
+                await _worker.ExportPngAsync(o.Index, frameNum, Path.Combine(dir, fileName), validCrop, cts.Token);
+                exported++;
+            }
+            StatusText.Text = L.T(
+                $"已导出当前帧 #{_currentFrame} 全部 {exported} 路输出 PNG -> {dir}",
+                $"Exported {exported} output PNG(s) for frame #{_currentFrame} -> {dir}");
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText.Text = L.T("已取消导出全部输出 PNG。", "Cancelled exporting all outputs.");
+        }
+        catch (Exception ex)
+        {
+            ReportError(L.T("导出全部输出 PNG 失败", "Export all outputs failed"), ex.Message);
+        }
+        finally
+        {
+            EndOperation(cts);
         }
     }
 
@@ -2488,6 +2893,7 @@ public sealed partial class PreviewWindow : Window
             row.Children.Add(delBtn);
             SceneRangesListPanel.Children.Add(row);
         }
+        UpdateChapterTrackOnly();
     }
 
     private void OnInsertReplaceRangesClicked(object? sender, RoutedEventArgs e)
@@ -2721,12 +3127,25 @@ public sealed partial class PreviewWindow : Window
 
     private void SetCompareMode(string mode)
     {
+        var prevMode = _compareMode;
         if (_tabHoldActive)
         {
             _tabHoldActive = false;
             _tabHoldPrevMode = null;
         }
         _compareMode = mode;
+        if (prevMode == "side_by_side" && mode != "side_by_side" && _lastRenderedWidth >= 2)
+        {
+            var halfW = _lastRenderedWidth / 2;
+            if (_lockedPipettePixel is { } lp && lp.X >= halfW)
+            {
+                _lockedPipettePixel = (lp.X - halfW, lp.Y);
+            }
+            if (_pinnedLoupePixel is { } ll && ll.X >= halfW)
+            {
+                _pinnedLoupePixel = (ll.X - halfW, ll.Y);
+            }
+        }
         CompareModeDropDown.Content = mode switch
         {
             "wipe" => L.T("卷帘", "Wipe"),
@@ -2735,6 +3154,19 @@ public sealed partial class PreviewWindow : Window
             "blink" => L.T("闪烁", "Blink"),
             _ => L.T("单视图", "Single")
         };
+    }
+
+    private void ClampToolCoordinates(uint width, uint height)
+    {
+        if (width == 0 || height == 0) return;
+        if (_lockedPipettePixel is { } lp)
+        {
+            _lockedPipettePixel = (Math.Min(lp.X, width - 1), Math.Min(lp.Y, height - 1));
+        }
+        if (_pinnedLoupePixel is { } ll)
+        {
+            _pinnedLoupePixel = (Math.Min(ll.X, width - 1), Math.Min(ll.Y, height - 1));
+        }
     }
 
     private void OnCompareOptionChanged(object? sender, SelectionChangedEventArgs e)
@@ -2750,11 +3182,61 @@ public sealed partial class PreviewWindow : Window
         SwapCompareBtn.IsEnabled = !Equals(tagA, "pinned");
     }
 
+    private void OnEnableHdrBt2390Clicked(object? sender, RoutedEventArgs e)
+    {
+        SelectComboByTag(ToneMapComboBox, "bt2390", fallbackIndex: 1);
+        HdrSuggestBannerBorder.IsVisible = false;
+    }
+
+    private void OnDismissHdrSuggestClicked(object? sender, RoutedEventArgs e)
+    {
+        _hdrSuggestDismissed = true;
+        HdrSuggestBannerBorder.IsVisible = false;
+    }
+
     private void OnCompareOffsetChanged(object? sender, NumericUpDownValueChangedEventArgs e)
     {
         if (_suppressUiEvents) return;
         UpdateApplyShiftVisibility();
         ScheduleActiveFrameRender();
+    }
+
+    private void OnCompareShiftBoxChanged(object? sender, NumericUpDownValueChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        _compareShiftX = (float)(CompareShiftXBox.Value ?? 0m);
+        _compareShiftY = (float)(CompareShiftYBox.Value ?? 0m);
+        var hasShift = Math.Abs(_compareShiftX) > 0.01f || Math.Abs(_compareShiftY) > 0.01f;
+        CompareResetShiftButton.IsVisible = hasShift;
+        if (hasShift)
+        {
+            CompareResetShiftButton.Content = $"Shift ({_compareShiftX:+0.##;-0.##;0},{_compareShiftY:+0.##;-0.##;0}) ×";
+        }
+        UpdateApplyShiftVisibility();
+        ScheduleActiveFrameRender();
+    }
+
+    private void SyncCompareShiftBoxes()
+    {
+        _suppressUiEvents = true;
+        try
+        {
+            CompareShiftXBox.Value = (decimal)Math.Round(_compareShiftX, 2);
+            CompareShiftYBox.Value = (decimal)Math.Round(_compareShiftY, 2);
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+    }
+
+    private void OnBlinkIntervalChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        if ((BlinkIntervalComboBox.SelectedItem as ComboBoxItem)?.Tag is string s && int.TryParse(s, out var ms))
+        {
+            _blinkTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(ms, 100, 5000));
+        }
     }
 
     private void UpdateApplyShiftVisibility()
@@ -2777,6 +3259,7 @@ public sealed partial class PreviewWindow : Window
         finally { _suppressUiEvents = false; }
         _compareShiftX = 0;
         _compareShiftY = 0;
+        SyncCompareShiftBoxes();
         CompareResetShiftButton.IsVisible = false;
         CompareApplyShiftButton.IsVisible = false;
 
@@ -2814,6 +3297,7 @@ public sealed partial class PreviewWindow : Window
 
             _compareShiftX = res.ShiftX;
             _compareShiftY = res.ShiftY;
+            SyncCompareShiftBoxes();
             var hasShift = Math.Abs(_compareShiftX) > 0.01f || Math.Abs(_compareShiftY) > 0.01f;
             CompareResetShiftButton.IsVisible = hasShift;
             CompareResetShiftButton.Content = $"Shift ({_compareShiftX:+0.##;-0.##;0},{_compareShiftY:+0.##;-0.##;0}) ×";
@@ -2842,6 +3326,7 @@ public sealed partial class PreviewWindow : Window
     {
         _compareShiftX = 0;
         _compareShiftY = 0;
+        SyncCompareShiftBoxes();
         CompareResetShiftButton.IsVisible = false;
         UpdateApplyShiftVisibility();
         ScheduleActiveFrameRender();
@@ -2983,8 +3468,9 @@ public sealed partial class PreviewWindow : Window
 
         var diffStyle = (DiffStyleComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "absolute";
         var diffGain = float.TryParse((DiffGainComboBox.SelectedItem as ComboBoxItem)?.Tag as string, System.Globalization.CultureInfo.InvariantCulture, out var g) ? g : 4.0f;
+        var sizeAlign = (CompareSizeAlignComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "uniform_fit";
 
-        var cmpParams = new CompareParams(_compareMode, (float)_wipeSplitRatio, diffStyle, diffGain, _blinkShowB);
+        var cmpParams = new CompareParams(_compareMode, (float)_wipeSplitRatio, diffStyle, diffGain, _blinkShowB, sizeAlign);
 
         var aW = slotAPinned ? _pinnedWidth : outA.Width;
         var aH = slotAPinned ? _pinnedHeight : outA.Height;
@@ -3052,8 +3538,14 @@ public sealed partial class PreviewWindow : Window
             if (req.Compare is null && !ReferenceEquals(_activeOutput, output)) return;
             var w = (int)rendered.Width;
             var h = (int)rendered.Height;
+            var dimsChanged = _lastRenderedWidth != rendered.Width || _lastRenderedHeight != rendered.Height;
             _lastRenderedWidth = rendered.Width;
             _lastRenderedHeight = rendered.Height;
+            if (dimsChanged)
+            {
+                ClampToolCoordinates(rendered.Width, rendered.Height);
+                if (req.Compare is null && _cropIsAbsolute) SetCropBoxes(_canonicalCrop);
+            }
 
             if (rendered.ExternalSurface is { } ext)
             {
@@ -3084,7 +3576,10 @@ public sealed partial class PreviewWindow : Window
             }
             UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
             UpdateGridOverlayVisual(PreviewHost.CurrentDisplayRect);
+            UpdatePipetteReticleVisual(PreviewHost.CurrentDisplayRect);
             UpdatePreviewMetrics(output, rendered, req.View, req.Compare);
+            RefreshLockedPipette();
+            RefreshPinnedLoupe();
         });
     }
 
@@ -3155,6 +3650,33 @@ public sealed partial class PreviewWindow : Window
         DiagnosticBadgeText.Text = string.Join(" · ", badges);
         ResetWysiwygBannerBtn.IsVisible = hasResettable;
 
+        int? detectedHdrTransfer = null;
+        if (view.ToneMapMode == "passthrough" && rendered.Color.Transfer is 16 or 18)
+        {
+            detectedHdrTransfer = rendered.Color.Transfer;
+        }
+        else if (compare is { } hdrCmp && !hdrCmp.SlotAPinned && hdrCmp.ViewA.ToneMapMode == "passthrough")
+        {
+            var outA = _outputs.FirstOrDefault(o => o.Index == hdrCmp.OutputA);
+            if (outA?.InitialColor.Transfer is 16 or 18)
+            {
+                detectedHdrTransfer = outA.InitialColor.Transfer;
+            }
+        }
+
+        if (detectedHdrTransfer is { } hdrTr && !_hdrSuggestDismissed)
+        {
+            var hdrKind = hdrTr == 16 ? "HDR10 (PQ)" : "HDR (HLG)";
+            HdrSuggestText.Text = L.T(
+                $"检测到 {hdrKind} 信号（当前为直通模式）",
+                $"Detected {hdrKind} transfer (currently Raw passthrough)");
+            HdrSuggestBannerBorder.IsVisible = true;
+        }
+        else
+        {
+            HdrSuggestBannerBorder.IsVisible = false;
+        }
+
         if (PropsToggleButton.IsChecked == true)
         {
             InspectorColorSummary.Text = colorSummary;
@@ -3200,122 +3722,337 @@ public sealed partial class PreviewWindow : Window
         _ => filter
     };
 
+    private void OnViewportPointerMoved(Point pos)
+    {
+        _lastViewportPointerPos = pos;
+        if (LoupeToggleButton.IsChecked == true && !_pinnedLoupePixel.HasValue && LoupeHudBorder.IsVisible)
+        {
+            PositionFloatingLoupe(pos);
+        }
+    }
+
+    private void OnViewportPixelClicked(uint x, uint y)
+    {
+        if (PipetteToggleButton.IsChecked == true)
+        {
+            _lockedPipettePixel = (x, y);
+            PipetteUnlockBtn.IsVisible = true;
+            UpdatePipetteReticleVisual(PreviewHost.CurrentDisplayRect);
+            SchedulePipetteAt(x, y, isLocked: true);
+            StatusText.Text = L.T($"已锁定吸管坐标 ({x}, {y})（右键或 Esc 解锁）", $"Pipette locked at ({x}, {y}) (Right-click or Esc to unlock)");
+        }
+        if (LoupeToggleButton.IsChecked == true)
+        {
+            _pinnedLoupePixel = (x, y);
+            _pinnedLoupeAnchorPos = _lastViewportPointerPos;
+            ScheduleLoupeAt(x, y, isPinned: true);
+            PositionFloatingLoupe(_pinnedLoupeAnchorPos);
+            StatusText.Text = L.T($"已钉选放大镜 ({x}, {y})（右键或 Esc 取消）", $"Loupe pinned at ({x}, {y}) (Right-click or Esc to unpin)");
+        }
+    }
+
+    private void OnViewportToolUnlockRequested()
+    {
+        if (_lockedPipettePixel.HasValue)
+        {
+            UnlockPipette();
+        }
+        if (_pinnedLoupePixel.HasValue)
+        {
+            UnpinLoupe();
+        }
+    }
+
+    private void OnLoupeZoomWheelDelta(int delta)
+    {
+        var next = Controls.LoupeOverlay.StepZoom(_loupeZoom, delta);
+        if (next == _loupeZoom) return;
+        _loupeZoom = next;
+        StatusText.Text = L.T($"放大镜倍率：{_loupeZoom}×", $"Loupe magnification: {_loupeZoom}×");
+        RefreshActiveLoupe();
+    }
+
+    private void RefreshActiveLoupe()
+    {
+        if (LoupeToggleButton.IsChecked != true) return;
+        if (_pinnedLoupePixel is { } p)
+        {
+            ScheduleLoupeAt(p.X, p.Y, isPinned: true);
+            PositionFloatingLoupe(_pinnedLoupeAnchorPos);
+        }
+        else if (_lastHoveredPixel is { } h)
+        {
+            ScheduleLoupeAt(h.X, h.Y, isPinned: false);
+            PositionFloatingLoupe(_lastViewportPointerPos);
+        }
+    }
+
+    private (uint X, uint Y)? _lastHoveredPixel;
+
+    private void UpdatePipetteReticleVisual(Rect displayRect)
+    {
+        var w = _lastRenderedWidth > 0 ? _lastRenderedWidth : (_activeOutput?.Width ?? 0);
+        var h = _lastRenderedHeight > 0 ? _lastRenderedHeight : (_activeOutput?.Height ?? 0);
+        if (_lockedPipettePixel is { } lp && PipetteToggleButton.IsChecked == true)
+        {
+            PipetteReticle.UpdateState(displayRect, w, h, lp.X, lp.Y, _compareMode == "side_by_side");
+        }
+        else
+        {
+            PipetteReticle.UpdateState(displayRect, 0, 0, null, null, false);
+        }
+    }
+
+    private void PositionFloatingLoupe(Point anchor)
+    {
+        var canvasW = FloatingLoupeCanvas.Bounds.Width;
+        var canvasH = FloatingLoupeCanvas.Bounds.Height;
+        if (canvasW <= 0 || canvasH <= 0) return;
+
+        var estW = Math.Max(LoupeHudBorder.Bounds.Width, Math.Max(LoupeView.Width + 14.0, 182.0));
+        var estH = Math.Max(LoupeHudBorder.Bounds.Height, Math.Max(LoupeView.Height + 48.0, 212.0));
+        var left = anchor.X + 18.0;
+        var top = anchor.Y + 18.0;
+
+        if (left + estW > canvasW - 8.0) left = anchor.X - estW - 18.0;
+        if (top + estH > canvasH - 8.0) top = anchor.Y - estH - 18.0;
+
+        left = Math.Clamp(left, 8.0, Math.Max(8.0, canvasW - estW - 8.0));
+        top = Math.Clamp(top, 8.0, Math.Max(8.0, canvasH - estH - 8.0));
+        Canvas.SetLeft(LoupeHudBorder, left);
+        Canvas.SetTop(LoupeHudBorder, top);
+    }
+
+    private void RefreshLockedPipette()
+    {
+        if (_lockedPipettePixel is { } lp && PipetteToggleButton.IsChecked == true)
+        {
+            SchedulePipetteAt(lp.X, lp.Y, isLocked: true);
+        }
+    }
+
+    private void RefreshPinnedLoupe()
+    {
+        if (_pinnedLoupePixel is { } ll && LoupeToggleButton.IsChecked == true)
+        {
+            ScheduleLoupeAt(ll.X, ll.Y, isPinned: true);
+            PositionFloatingLoupe(_pinnedLoupeAnchorPos);
+        }
+    }
+
+    private string CurrentCompareSizeAlign() =>
+        (CompareSizeAlignComboBox?.SelectedItem as ComboBoxItem)?.Tag as string ?? "uniform_fit";
+
+    private static bool TryMapCompareViewportToSlot(
+        uint localX,
+        uint localY,
+        uint targetW,
+        uint targetH,
+        uint srcW,
+        uint srcH,
+        string sizeAlign,
+        out uint sx,
+        out uint sy)
+    {
+        sx = 0;
+        sy = 0;
+        if (srcW == 0 || srcH == 0 || targetW == 0 || targetH == 0) return false;
+        if (srcW == targetW && srcH == targetH)
+        {
+            sx = Math.Min(localX, srcW - 1);
+            sy = Math.Min(localY, srcH - 1);
+            return true;
+        }
+        if (sizeAlign == "center_1to1")
+        {
+            var ox = ((int)targetW - (int)srcW) / 2;
+            var oy = ((int)targetH - (int)srcH) / 2;
+            var rx = (int)localX - ox;
+            var ry = (int)localY - oy;
+            if (rx < 0 || ry < 0 || rx >= (int)srcW || ry >= (int)srcH) return false;
+            sx = (uint)rx;
+            sy = (uint)ry;
+            return true;
+        }
+        var scale = Math.Min((double)targetW / srcW, (double)targetH / srcH);
+        var fitW = srcW * scale;
+        var fitH = srcH * scale;
+        var offX = (targetW - fitW) * 0.5;
+        var offY = (targetH - fitH) * 0.5;
+        var lx = (localX + 0.5) - offX;
+        var ly = (localY + 0.5) - offY;
+        if (lx < 0.0 || ly < 0.0 || lx > fitW || ly > fitH) return false;
+        sx = (uint)Math.Clamp((int)Math.Floor((lx / fitW) * srcW), 0, (int)srcW - 1);
+        sy = (uint)Math.Clamp((int)Math.Floor((ly / fitH) * srcH), 0, (int)srcH - 1);
+        return true;
+    }
+
     private void OnViewportPixelHovered(uint? x, uint? y)
     {
         var wantPipette = PipetteToggleButton.IsChecked == true;
         var wantLoupe = LoupeToggleButton.IsChecked == true;
         if (_activeOutput is null || x is null || y is null)
         {
-            PipetteHudBorder.IsVisible = false;
-            LoupeHudBorder.IsVisible = false;
+            _lastHoveredPixel = null;
+            if (!_lockedPipettePixel.HasValue) PipetteHudBorder.IsVisible = false;
+            if (!_pinnedLoupePixel.HasValue) LoupeHudBorder.IsVisible = false;
             return;
         }
+        _lastHoveredPixel = (x.Value, y.Value);
 
-        if (wantLoupe) _loupeScheduler.Schedule(new LoupeRequest(x.Value, y.Value));
-        else LoupeHudBorder.IsVisible = false;
+        if (wantLoupe && !_pinnedLoupePixel.HasValue)
+        {
+            ScheduleLoupeAt(x.Value, y.Value, isPinned: false);
+            PositionFloatingLoupe(_lastViewportPointerPos);
+        }
+        else if (!wantLoupe)
+        {
+            LoupeHudBorder.IsVisible = false;
+        }
 
-        if (!wantPipette)
+        if (wantPipette && !_lockedPipettePixel.HasValue)
+        {
+            SchedulePipetteAt(x.Value, y.Value, isLocked: false);
+        }
+        else if (!wantPipette)
         {
             PipetteHudBorder.IsVisible = false;
-            return;
         }
+    }
 
+    private void ScheduleLoupeAt(uint x, uint y, bool isPinned)
+    {
+        var comparing = _compareMode != "single";
+        var tagA = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag;
+        var slotAPinned = Equals(tagA, "pinned") && _hasPinnedSnapshot;
+        var dual = comparing && _loupeDualMode;
+        _loupeScheduler.Schedule(new LoupeRequest(
+            x, y, _loupeZoom, dual, _compareMode, CurrentCompareSizeAlign(), slotAPinned, isPinned));
+    }
+
+    private void SchedulePipetteAt(uint x, uint y, bool isLocked)
+    {
+        if (_activeOutput is null) return;
         if (_compareMode == "single")
         {
-            _pipetteScheduler.Schedule(new PipetteRequest(_activeOutput.Index, _currentFrame, x.Value, y.Value));
+            var px = Math.Min(x, Math.Max(1u, _activeOutput.Width) - 1);
+            var py = Math.Min(y, Math.Max(1u, _activeOutput.Height) - 1);
+            _pipetteScheduler.Schedule(new PipetteRequest(
+                CompareDual: false,
+                OutputA: _activeOutput.Index, FrameA: _currentFrame, Ax: px, Ay: py, HasSlotA: true, SlotAPinned: false,
+                OutputB: _activeOutput.Index, FrameB: _currentFrame, Bx: px, By: py, HasSlotB: false,
+                ViewportX: px, ViewportY: py, IsLocked: isLocked,
+                CompareMode: "single", SizeAlign: "uniform_fit"));
             return;
         }
 
         var tagA = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag;
         var tagB = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag;
         var slotAPinned = Equals(tagA, "pinned") && _hasPinnedSnapshot;
-        var outA = tagA is int ia ? _outputs.FirstOrDefault(o => o.Index == ia) : null;
+        var outA = tagA is int ia ? _outputs.FirstOrDefault(o => o.Index == ia) ?? _activeOutput : _activeOutput;
         var outB = tagB is int ib ? _outputs.FirstOrDefault(o => o.Index == ib) ?? _activeOutput : _activeOutput;
 
-        var aW = slotAPinned ? _pinnedWidth : (outA?.Width ?? _activeOutput.Width);
-        var aH = slotAPinned ? _pinnedHeight : (outA?.Height ?? _activeOutput.Height);
+        var aW = slotAPinned ? _pinnedWidth : outA.Width;
+        var aH = slotAPinned ? _pinnedHeight : outA.Height;
         var bW = outB.Width;
         var bH = outB.Height;
         var maxW = Math.Max(1u, Math.Max(aW, bW));
         var maxH = Math.Max(1u, Math.Max(aH, bH));
 
-        var localX = x.Value;
-        var localY = y.Value;
-        var isSlotA = false;
+        var localX = _compareMode == "side_by_side" && x >= maxW ? x - maxW : x;
+        localX = Math.Min(localX, maxW - 1);
+        var localY = Math.Min(y, maxH - 1);
 
-        if (_compareMode == "side_by_side")
-        {
-            if (localX < maxW)
-            {
-                isSlotA = true;
-            }
-            else
-            {
-                isSlotA = false;
-                localX -= maxW;
-            }
-        }
-        else if (_compareMode == "wipe")
-        {
-            isSlotA = localX < (uint)Math.Round(_wipeSplitRatio * maxW);
-        }
-        else if (_compareMode == "blink")
-        {
-            isSlotA = !_blinkShowB;
-        }
+        var sizeAlign = CurrentCompareSizeAlign();
+        uint ax = localX;
+        uint ay = localY;
+        var hasA = !slotAPinned && TryMapCompareViewportToSlot(localX, localY, maxW, maxH, outA.Width, outA.Height, sizeAlign, out ax, out ay);
+        var hasB = TryMapCompareViewportToSlot(localX, localY, maxW, maxH, outB.Width, outB.Height, sizeAlign, out var bx, out var by);
 
-        if (isSlotA && slotAPinned)
-        {
-            _pipetteScheduler.ClearPending();
-            PipetteHudText.Text = L.T(
-                $"({localX}, {localY}) 已钉选快照（不支持原始像素采样）",
-                $"({localX}, {localY}) Pinned snapshot (raw sampling unavailable)");
-            PipetteHudBorder.IsVisible = true;
-            return;
-        }
+        var frameA = outA.NumFrames > 0 ? Math.Min(_currentFrame, outA.NumFrames - 1) : 0u;
+        var offsetB = CompareOffsetBBox.Value is { } ob ? (long)ob : 0L;
+        var frameB = (uint)Math.Clamp((long)_currentFrame + offsetB, 0, Math.Max(0, (long)outB.NumFrames - 1));
 
-        var target = isSlotA ? (outA ?? _activeOutput) : outB;
-        var tW = Math.Max(1u, target.Width);
-        var tH = Math.Max(1u, target.Height);
-        var px = tW == maxW
-            ? Math.Min(localX, tW - 1)
-            : Math.Min((uint)((ulong)localX * tW / maxW), tW - 1);
-        var py = tH == maxH
-            ? Math.Min(localY, tH - 1)
-            : Math.Min((uint)((ulong)localY * tH / maxH), tH - 1);
+        _pipetteScheduler.Schedule(new PipetteRequest(
+            CompareDual: true,
+            OutputA: outA.Index, FrameA: frameA, Ax: ax, Ay: ay, HasSlotA: hasA, SlotAPinned: slotAPinned,
+            OutputB: outB.Index, FrameB: frameB, Bx: bx, By: by, HasSlotB: hasB,
+            ViewportX: localX, ViewportY: localY, IsLocked: isLocked,
+            CompareMode: _compareMode, SizeAlign: sizeAlign));
+    }
 
-        uint frame;
-        if (isSlotA)
-        {
-            frame = target.NumFrames > 0 ? Math.Min(_currentFrame, target.NumFrames - 1) : 0u;
-        }
-        else
-        {
-            var offsetB = CompareOffsetBBox.Value is { } ob ? (long)ob : 0L;
-            frame = (uint)Math.Clamp((long)_currentFrame + offsetB, 0, Math.Max(0, (long)target.NumFrames - 1));
-        }
-
-        _pipetteScheduler.Schedule(new PipetteRequest(target.Index, frame, px, py));
+    private static string FormatPlaneValues(PixelSample sample, bool compact)
+    {
+        var parts = sample.Planes.Select(p => sample.IsFloat
+            ? $"{p.Name}:{p.Raw:F4}"
+            : (compact ? $"{p.Name}:{p.Raw:0}" : $"{p.Name}:{p.Raw:0} ({p.Normalized:F4})"));
+        var s = string.Join(" ", parts);
+        if (sample.Alpha is { } a) s += $" A:{a.Raw:0}";
+        return s;
     }
 
     private async Task ExecutePipetteRequestAsync(PipetteRequest req, CancellationToken ct)
     {
         if (!_worker.IsRunning) return;
-        var sample = await _worker.SamplePixelAsync(req.OutputIndex, req.FrameNumber, req.X, req.Y, ct).ConfigureAwait(false);
-        if (_isClosing) return;
 
-        var parts = sample.Planes.Select(p => sample.IsFloat
-            ? $"{p.Name}:{p.Raw:F4}"
-            : $"{p.Name}:{p.Raw:0} ({p.Normalized:F4})");
-        var text = $"({sample.X}, {sample.Y}) {sample.ColorFamily} {sample.BitsPerSample}b · {string.Join("  ", parts)}";
-        if (sample.Alpha is { } a) text += $"  A:{a.Raw:0}";
+        string hudText;
+        string detailText;
+        var lockBadge = req.IsLocked ? "📌 " : string.Empty;
+
+        if (!req.CompareDual)
+        {
+            var sample = await _worker.SamplePixelAsync(req.OutputA, req.FrameA, req.Ax, req.Ay, ct).ConfigureAwait(false);
+            if (_isClosing) return;
+            hudText = $"{lockBadge}({sample.X}, {sample.Y}) {sample.ColorFamily} {sample.BitsPerSample}b · {FormatPlaneValues(sample, compact: false)}";
+            detailText = $"{hudText}\nFrame #{req.FrameA} · Output [{req.OutputA}]";
+        }
+        else
+        {
+            PixelSample? sampleA = null;
+            if (req.HasSlotA && !req.SlotAPinned)
+            {
+                sampleA = await _worker.SamplePixelAsync(req.OutputA, req.FrameA, req.Ax, req.Ay, ct).ConfigureAwait(false);
+            }
+            PixelSample? sampleB = null;
+            if (req.HasSlotB)
+            {
+                sampleB = await _worker.SamplePixelAsync(req.OutputB, req.FrameB, req.Bx, req.By, ct).ConfigureAwait(false);
+            }
+            if (_isClosing) return;
+
+            var aStr = req.SlotAPinned
+                ? L.T("钉选快照", "Pinned")
+                : (sampleA is not null ? FormatPlaneValues(sampleA, compact: true) : L.T("黑边", "pad"));
+            var bStr = sampleB is not null ? FormatPlaneValues(sampleB, compact: true) : L.T("黑边", "pad");
+
+            string deltaStr = string.Empty;
+            if (sampleA is not null && sampleB is not null
+                && sampleA.Planes.Count == sampleB.Planes.Count
+                && sampleA.ColorFamily == sampleB.ColorFamily
+                && sampleA.BitsPerSample == sampleB.BitsPerSample)
+            {
+                var deltas = new List<string>(sampleA.Planes.Count);
+                for (var i = 0; i < sampleA.Planes.Count; i++)
+                {
+                    var d = sampleB.Planes[i].Raw - sampleA.Planes[i].Raw;
+                    deltas.Add(sampleA.IsFloat ? $"{d:+0.0000;-0.0000;0}" : $"{d:+0;-0;0}");
+                }
+                deltaStr = $"  |  Δ({string.Join(", ", deltas)})";
+            }
+
+            hudText = $"{lockBadge}({req.ViewportX}, {req.ViewportY})  A[{aStr}]  B[{bStr}]{deltaStr}";
+            detailText = $"{lockBadge}({req.ViewportX}, {req.ViewportY})\nA: {(sampleA is not null ? $"{sampleA.ColorFamily} {sampleA.BitsPerSample}b {FormatPlaneValues(sampleA, compact: false)}" : aStr)}\nB: {(sampleB is not null ? $"{sampleB.ColorFamily} {sampleB.BitsPerSample}b {FormatPlaneValues(sampleB, compact: false)}" : bStr)}"
+                + (string.IsNullOrEmpty(deltaStr) ? string.Empty : $"\n{deltaStr.Trim()}");
+        }
 
         Dispatcher.UIThread.Post(() =>
         {
             if (PipetteToggleButton.IsChecked == true)
             {
-                PipetteHudText.Text = text;
+                PipetteHudText.Text = hudText;
                 PipetteHudBorder.IsVisible = true;
+                PipetteDetailBox.Text = detailText;
+                PipetteInspectorBorder.IsVisible = true;
             }
         });
     }
@@ -3323,16 +4060,56 @@ public sealed partial class PreviewWindow : Window
     private async Task ExecuteLoupeRequestAsync(LoupeRequest req, CancellationToken ct)
     {
         if (!_worker.IsRunning) return;
-        var patch = await _worker.SamplePatchAsync(req.X, req.Y, radius: 7, ct).ConfigureAwait(false);
+        var radius = Controls.LoupeOverlay.RadiusForZoom(req.Zoom);
+        var isYuv420 = _activeOutput is { SubsamplingW: 1, SubsamplingH: 1 };
+        var pinTag = req.IsPinned ? "📌 " : string.Empty;
+
+        var halfW = _lastRenderedWidth >= 2 ? _lastRenderedWidth / 2 : 0u;
+        var displayX = req.CompareMode == "side_by_side" && halfW > 0 && req.X >= halfW ? req.X - halfW : req.X;
+
+        if (req.DualCompare)
+        {
+            var dual = await _worker.SampleComparePatchesAsync(
+                req.X, req.Y, radius, req.CompareMode, req.SizeAlign, req.SlotAPinned, ct).ConfigureAwait(false);
+            if (_isClosing) return;
+
+            var ca = dual.CenterA;
+            var cb = dual.CenterB;
+            var dr = cb[0] - ca[0];
+            var dg = cb[1] - ca[1];
+            var db = cb[2] - ca[2];
+            var footer = $"{pinTag}({displayX}, {req.Y}) · {req.Zoom}×\nA({ca[0]},{ca[1]},{ca[2]})  B({cb[0]},{cb[1]},{cb[2]})  Δ({dr:+0;-0;0},{dg:+0;-0;0},{db:+0;-0;0})";
+
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (LoupeToggleButton.IsChecked == true)
+                {
+                    LoupeView.UpdateDualPatches((int)dual.Width, (int)dual.Height, dual.RgbaA, dual.RgbaB, req.Zoom, (int)displayX, (int)req.Y, isYuv420);
+                    LoupeCoordText.Text = footer;
+                    LoupeHudBorder.IsVisible = true;
+                    PositionFloatingLoupe(req.IsPinned ? _pinnedLoupeAnchorPos : _lastViewportPointerPos);
+                }
+            });
+            return;
+        }
+
+        var patch = await _worker.SamplePatchAsync(req.X, req.Y, radius, ct).ConfigureAwait(false);
         if (_isClosing) return;
+
+        var centerIdx = (int)((patch.Height / 2) * patch.Width + (patch.Width / 2)) * 4;
+        var rgbStr = centerIdx + 2 < patch.Rgba.Length
+            ? $"\nRGB({patch.Rgba[centerIdx]}, {patch.Rgba[centerIdx + 1]}, {patch.Rgba[centerIdx + 2]})"
+            : string.Empty;
+        var singleFooter = $"{pinTag}({displayX}, {req.Y}) · {req.Zoom}×{rgbStr}";
 
         Dispatcher.UIThread.Post(() =>
         {
             if (LoupeToggleButton.IsChecked == true)
             {
-                LoupeView.UpdatePatch((int)patch.Width, (int)patch.Height, patch.Rgba);
-                LoupeCoordText.Text = $"Loupe ({req.X}, {req.Y})";
+                LoupeView.UpdateSinglePatch((int)patch.Width, (int)patch.Height, patch.Rgba, req.Zoom, (int)displayX, (int)req.Y, isYuv420);
+                LoupeCoordText.Text = singleFooter;
                 LoupeHudBorder.IsVisible = true;
+                PositionFloatingLoupe(req.IsPinned ? _pinnedLoupeAnchorPos : _lastViewportPointerPos);
             }
         });
     }

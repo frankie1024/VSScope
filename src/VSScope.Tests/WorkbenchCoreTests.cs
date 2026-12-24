@@ -988,4 +988,49 @@ public sealed class WorkbenchCoreTests
             if (File.Exists(wsPath)) File.Delete(wsPath);
         }
     }
+
+    [Fact]
+    public void Phase2_PreviewStepSize_And_QuickCompareWrapper()
+    {
+        // 1. PreviewStepSize preserves independent Frame vs Seconds values & converts with FPS
+        var step = new PreviewStepSize();
+        Assert.False(step.IsTimeMode);
+        Assert.Equal(1, step.ResolveFrameStep(23.976));
+
+        step.SetActiveValue(24);
+        Assert.Equal(24, step.Frames);
+        Assert.Equal(24, step.ResolveFrameStep(60.0));
+
+        step.IsTimeMode = true;
+        Assert.Equal(5.0, step.ActiveValue);
+        Assert.Equal(120, step.ResolveFrameStep(24.0));
+
+        step.SetActiveValue(2.5);
+        Assert.Equal(2.5, step.Seconds);
+        Assert.Equal(60, step.ResolveFrameStep(23.976));
+        // Switching back to frames restores original frame step untouched
+        step.IsTimeMode = false;
+        Assert.Equal(24, step.ActiveValue);
+        Assert.Equal(24, step.ResolveFrameStep(23.976));
+
+        // Clamping and non-finite guards
+        step.SetFrames(-5);
+        Assert.Equal(PreviewStepSize.MinFrames, step.Frames);
+        step.SetSeconds(double.NaN);
+        Assert.Equal(5.0, step.Seconds);
+
+        // 2. BuildScriptVsFileCompareScript wraps active output non-destructively
+        const string srcScript = "import vapoursynth as vs\nclip = vs.core.std.BlankClip()\nclip.set_output(0)\n";
+        var wrappedVideo = ScriptPipeline.BuildScriptVsFileCompareScript(srcScript, outputIndex: 0, mediaPath: @"D:\Media\encode ""test"".mkv");
+        Assert.Contains("clip.set_output(0)", wrappedVideo);
+        Assert.Contains("__vsscope_qc_outs.get(0)", wrappedVideo);
+        Assert.Contains("is_img=False", wrappedVideo);
+        Assert.Contains("D:\\\\Media\\\\encode \\\"test\\\".mkv", wrappedVideo);
+        Assert.Contains("index=0, alpha=__vsscope_qc_alpha_a", wrappedVideo);
+        Assert.Contains("index=1", wrappedVideo);
+
+        var wrappedImg = ScriptPipeline.BuildScriptVsFileCompareScript(srcScript, outputIndex: 2, mediaPath: @"C:\ref\frame.png");
+        Assert.Contains("__vsscope_qc_outs.get(2)", wrappedImg);
+        Assert.Contains("is_img=True", wrappedImg);
+    }
 }

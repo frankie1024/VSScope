@@ -244,6 +244,15 @@ pub enum DiffStyle {
     Heatmap,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompareSizeAlign {
+    #[default]
+    UniformFit,
+    #[serde(rename = "center_1to1")]
+    Center1To1,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompareParams {
     pub mode: CompareMode,
@@ -251,6 +260,8 @@ pub struct CompareParams {
     pub diff_style: DiffStyle,
     pub diff_gain: f32,
     pub blink_show_b: bool,
+    #[serde(default)]
+    pub size_align: CompareSizeAlign,
 }
 
 impl Default for CompareParams {
@@ -261,6 +272,7 @@ impl Default for CompareParams {
             diff_style: DiffStyle::Absolute,
             diff_gain: 4.0,
             blink_show_b: false,
+            size_align: CompareSizeAlign::UniformFit,
         }
     }
 }
@@ -406,12 +418,26 @@ pub enum WorkerRequest {
         cy: u32,
         radius: u32,
     },
+    SampleComparePatches {
+        request_id: u64,
+        cx: u32,
+        cy: u32,
+        radius: u32,
+        mode: CompareMode,
+        #[serde(default)]
+        size_align: CompareSizeAlign,
+        slot_a_pinned: bool,
+    },
     ExportPng {
         request_id: u64,
         output_index: i32,
         frame_number: u32,
         path: String,
         crop: Option<CropRect>,
+    },
+    ExportCompositePng {
+        request_id: u64,
+        path: String,
     },
     AutoCrop {
         request_id: u64,
@@ -519,6 +545,15 @@ pub enum WorkerResponse {
         width: u32,
         height: u32,
         rgba_base64: String,
+    },
+    ComparePatchesSampled {
+        request_id: u64,
+        width: u32,
+        height: u32,
+        rgba_a_base64: String,
+        rgba_b_base64: String,
+        center_a: [u8; 3],
+        center_b: [u8; 3],
     },
     PngExported {
         request_id: u64,

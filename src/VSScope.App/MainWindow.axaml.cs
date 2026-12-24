@@ -93,6 +93,7 @@ public sealed partial class MainWindow : Window
     private bool _checkingUnsavedClose;
     private string? _fePipeName;
     private ScriptDocument? _previewBoundDoc;
+    private (ScriptDocument Doc, string MediaPath)? _quickCompareState;
     private StickyPreviewTarget? _stickyPreviewTarget;
 
     private AvaloniaEdit.TextEditor ActiveEditor => _isSplitMode && _isRightPaneActive ? SecondaryEditor : ScriptEditor;
@@ -688,7 +689,15 @@ public sealed partial class MainWindow : Window
                     ComparisonNameParams = opts.Parameters
                 }, persist: true);
             };
-            win.FilesDropRequested += paths => RunSafe(() => OpenLocalPathsAsync(paths, autoEvaluateScripts: true), L.T("打开拖放文件失败", "Failed to open dropped files"));
+            win.FilesDropRequested += paths => RunSafe(() => HandlePreviewFilesDroppedAsync(paths), L.T("打开拖放文件失败", "Failed to open dropped files"));
+            win.ReturnToBoundScriptRequested += () => RunSafe(async () =>
+            {
+                _quickCompareState = null;
+                var doc = GetPreviewTargetDoc();
+                await EvaluateAndRenderAsync(enableCompareWipe: false, targetDoc: doc);
+                _previewWindow?.SetQuickCompareState(false, null);
+                StatusText.Text = L.T($"已返回绑定脚本：{doc.DisplayTitle}", $"Returned to bound script: {doc.DisplayTitle}");
+            }, L.T("返回绑定脚本失败", "Failed to return to bound script"));
             win.ErrorReported += ReportError;
             win.CurrentFrameChanged += frame => GetPreviewTargetDoc().CurrentFrame = frame;
             win.ActiveOutputChanged += idx => GetPreviewTargetDoc().ActiveOutputIndex = idx;
@@ -710,6 +719,7 @@ public sealed partial class MainWindow : Window
                     _previewWindow = null;
                     _previewBoundDoc = null;
                     _stickyPreviewTarget = null;
+                    _quickCompareState = null;
                     UpdatePreviewStateText();
                     if (!_isClosing)
                     {
@@ -2106,6 +2116,21 @@ public sealed partial class MainWindow : Window
     private async Task ReloadActivePreviewAsync()
     {
         var targetDoc = GetPreviewTargetDoc();
+        if (_quickCompareState is { } qc && ReferenceEquals(qc.Doc, targetDoc) && File.Exists(qc.MediaPath))
+        {
+            var quickScript = ScriptPipeline.BuildScriptVsFileCompareScript(
+                targetDoc.Content,
+                targetDoc.ActiveOutputIndex,
+                qc.MediaPath);
+            var name = Path.GetFileName(qc.MediaPath);
+            await EvaluateScriptContentAsync(
+                quickScript,
+                L.T($"快速对比: {targetDoc.DisplayTitle} ↔ {name}", $"Quick Compare: {targetDoc.DisplayTitle} ↔ {name}"),
+                enableCompareWipe: true,
+                targetDoc: targetDoc);
+            _previewWindow?.SetQuickCompareState(true, name);
+            return;
+        }
         if (_stickyPreviewTarget is { } sticky && ReferenceEquals(sticky.Document, targetDoc))
         {
             var resolved = ResolveStickyNode(targetDoc.Content, sticky);
@@ -2598,10 +2623,50 @@ public sealed partial class MainWindow : Window
         FindStatusText.Text = L.T($"已替换 {matches.Count} 处", $"Replaced {matches.Count}");
     }
 
+    private async Task HandlePreviewFilesDroppedAsync(IReadOnlyList<string> paths)
+    {
+        var existing = paths.Where(File.Exists).ToList();
+        if (existing.Count == 0) return;
+
+        // Dropping a single video/image onto an active PreviewWindow launches non-destructive Quick Compare
+        // against the bound editor script (without modifying or creating any editor tab).
+        if (existing.Count == 1
+            && _outputs.Count > 0
+            && _previewBoundDoc is { } boundDoc)
+        {
+            var single = existing[0];
+            var ext = Path.GetExtension(single);
+            if (MediaExtensions.Contains(ext) || ImageExtensions.Contains(ext))
+            {
+                PersistRecentFile(single);
+                var quickScript = ScriptPipeline.BuildScriptVsFileCompareScript(
+                    boundDoc.Content,
+                    boundDoc.ActiveOutputIndex,
+                    single);
+                _stickyPreviewTarget = null;
+                _quickCompareState = (boundDoc, single);
+                var name = Path.GetFileName(single);
+                await EvaluateScriptContentAsync(
+                    quickScript,
+                    L.T($"快速对比: {boundDoc.DisplayTitle} ↔ {name}", $"Quick Compare: {boundDoc.DisplayTitle} ↔ {name}"),
+                    enableCompareWipe: true,
+                    targetDoc: boundDoc);
+                _previewWindow?.SetQuickCompareState(true, name);
+                return;
+            }
+        }
+
+        _quickCompareState = null;
+        _previewWindow?.SetQuickCompareState(false, null);
+        await OpenLocalPathsAsync(existing, autoEvaluateScripts: true);
+    }
+
     private Task EvaluateAndRenderAsync(bool enableCompareWipe = false, ScriptDocument? targetDoc = null)
     {
         var doc = targetDoc ?? _activeDoc;
         _stickyPreviewTarget = null;
+        _quickCompareState = null;
+        _previewWindow?.SetQuickCompareState(false, null);
         var autoWipe = enableCompareWipe || SmartScriptEditor.IsBeforeAfterCompareEnabled(doc.Content);
         return EvaluateScriptContentAsync(doc.Content, null, autoWipe, doc);
     }
