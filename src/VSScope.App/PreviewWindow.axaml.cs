@@ -248,9 +248,9 @@ public sealed partial class PreviewWindow : Window
             ScheduleActiveFrameRender();
         };
 
-        AddHandler(DragDrop.DragEnterEvent, OnFileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
-        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
-        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DragEnterEvent, OnFileDragOver, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Tunnel, handledEventsToo: true);
         KeyDown += OnWindowKeyDown;
         KeyUp += OnWindowKeyUp;
         AddHandler(InputElement.KeyDownEvent, OnPreviewInputEnterKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);
@@ -2211,6 +2211,23 @@ public sealed partial class PreviewWindow : Window
         _renamingChapterFrame = null;
         ChapterRenamePanel.IsVisible = false;
         RequestPreviewFocus();
+    }
+
+    public async Task<bool> TryImportOgmChaptersFileAsync(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+        var text = await File.ReadAllTextAsync(path);
+        var fpsNum = _activeOutput?.FpsNum ?? 24000;
+        var fpsDen = _activeOutput?.FpsDen ?? 1001;
+        var maxFrame = _activeOutput is { NumFrames: > 0 } ? _activeOutput.NumFrames - 1 : uint.MaxValue;
+        var parsed = ChapterHelper.ParseOgmChapters(text, fpsNum, fpsDen, maxFrame);
+        if (parsed.Count == 0) return false;
+        _chapters.Clear();
+        _chapters.AddRange(parsed);
+        UpdateChapterUi();
+        PersistCurrentSession();
+        StatusText.Text = L.T($"已从 {Path.GetFileName(path)} 导入 {_chapters.Count} 个章节。", $"Imported {_chapters.Count} chapter(s) from {Path.GetFileName(path)}.");
+        return true;
     }
 
     private void OnImportChaptersClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>

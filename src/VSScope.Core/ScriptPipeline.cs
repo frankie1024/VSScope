@@ -30,11 +30,17 @@ public static partial class ScriptPipeline
     [GeneratedRegex(@"(?:[rRuUfFbB]{0,2})(?:""(?<dq>[^""\r\n]+)""|'(?<sq>[^'\r\n]+)')")]
     private static partial Regex PythonStringLiteralRegex();
 
+    private static readonly HashSet<string> AnySourceMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mkv", ".mp4", ".m4v", ".m2ts", ".ts", ".mov", ".avi", ".webm", ".y4m", ".flv", ".wmv", ".mpg", ".mpeg", ".vob",
+        ".hevc", ".h265", ".265", ".avc", ".h264", ".264", ".ivf", ".vc1", ".dgi", ".d2v"
+    };
+
     /// <summary>
-    /// Extracts the first existing container media path referenced in a VapourSynth script
-    /// (for automatic embedded-chapter discovery via ffprobe).
+    /// Extracts the first existing media path referenced in a VapourSynth script.
+    /// Set <paramref name="containerOnly"/> to true when probing container metadata (e.g. ffprobe embedded chapters).
     /// </summary>
-    public static string? ExtractPrimarySourceMediaPath(string? script, string? scriptPath = null)
+    public static string? ExtractPrimarySourceMediaPath(string? script, string? scriptPath = null, bool containerOnly = true)
     {
         if (string.IsNullOrWhiteSpace(script)) return null;
         var baseDir = !string.IsNullOrWhiteSpace(scriptPath) ? Path.GetDirectoryName(scriptPath) : null;
@@ -46,7 +52,11 @@ public static partial class ScriptPipeline
             foreach (Match m in PythonStringLiteralRegex().Matches(code))
             {
                 var rawVal = m.Groups["dq"].Success ? m.Groups["dq"].Value : m.Groups["sq"].Value;
-                if (string.IsNullOrWhiteSpace(rawVal) || !ChapterHelper.IsChapterMediaContainer(rawVal)) continue;
+                if (string.IsNullOrWhiteSpace(rawVal)) continue;
+                var matchesExt = containerOnly
+                    ? ChapterHelper.IsChapterMediaContainer(rawVal)
+                    : AnySourceMediaExtensions.Contains(Path.GetExtension(rawVal));
+                if (!matchesExt) continue;
 
                 var candidate = rawVal.Replace("\\\\", "\\");
                 try

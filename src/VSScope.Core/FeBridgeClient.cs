@@ -126,12 +126,33 @@ public static partial class FeBridgeClient
             var shortHash = Convert.ToHexString(hashBytes.AsSpan(0, 4)).ToLowerInvariant();
             var stagedPath = Path.Combine(dir, $"{safeStem}_{shortHash}.vpy");
             AppSettingsStore.WriteAllTextAtomic(stagedPath, contentToWrite);
+            PruneStagedHandoffFiles(dir, keepNewest: 16, maxAgeDays: 7);
             return stagedPath;
         }
         catch
         {
             return null;
         }
+    }
+
+    private static void PruneStagedHandoffFiles(string dir, int keepNewest, int maxAgeDays)
+    {
+        try
+        {
+            var cutoff = DateTime.UtcNow.AddDays(-maxAgeDays);
+            var files = new DirectoryInfo(dir)
+                .EnumerateFiles("*.vpy")
+                .OrderByDescending(static f => f.LastWriteTimeUtc)
+                .ToList();
+            for (var i = 0; i < files.Count; i++)
+            {
+                if (i >= keepNewest || files[i].LastWriteTimeUtc < cutoff)
+                {
+                    try { files[i].Delete(); } catch { }
+                }
+            }
+        }
+        catch { }
     }
 
     /// <summary>

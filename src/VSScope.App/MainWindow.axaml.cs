@@ -965,7 +965,7 @@ public sealed partial class MainWindow : AppWindow
         {
             return doc.FilePath;
         }
-        var mediaPath = ScriptPipeline.ExtractPrimarySourceMediaPath(doc.Content, null);
+        var mediaPath = ScriptPipeline.ExtractPrimarySourceMediaPath(doc.Content, null, containerOnly: false);
         if (!string.IsNullOrWhiteSpace(mediaPath))
         {
             return $"media:{mediaPath}";
@@ -1933,6 +1933,7 @@ public sealed partial class MainWindow : AppWindow
         if (ReferenceEquals(_stickyPreviewTarget?.Document, doc)) _stickyPreviewTarget = null;
         if (ReferenceEquals(_quickCompareState?.Doc, doc)) _quickCompareState = null;
         if (ReferenceEquals(_previewBoundDoc, doc)) _previewBoundDoc = null;
+        if (doc.FilePath is null) ScriptSessionStore.RemoveKey($"tab:{doc.Id}");
         _tabDocuments.Remove(doc);
         _documents.RemoveAt(idx);
 
@@ -3318,6 +3319,47 @@ public sealed partial class MainWindow : AppWindow
         var existing = paths.Where(File.Exists).ToList();
         if (existing.Count == 0) return;
 
+        // Dropping a single .txt OGM chapter file onto PreviewWindow imports chapters directly.
+        if (existing.Count == 1
+            && _previewWindow is not null
+            && string.Equals(Path.GetExtension(existing[0]), ".txt", StringComparison.OrdinalIgnoreCase))
+        {
+            if (await _previewWindow.TryImportOgmChaptersFileAsync(existing[0]))
+            {
+                return;
+            }
+        }
+
+        // Dropping 1 script (.vpy/.py) + 1 video/image onto PreviewWindow opens the script and starts Quick Compare (FE parity).
+        if (existing.Count == 2)
+        {
+            static bool IsScriptFile(string p) => Path.GetExtension(p).ToLowerInvariant() is ".vpy" or ".py";
+            static bool IsDirectMediaOrImg(string p) =>
+                !string.Equals(Path.GetExtension(p), ".mpls", StringComparison.OrdinalIgnoreCase)
+                && (MediaExtensions.Contains(Path.GetExtension(p)) || ImageExtensions.Contains(Path.GetExtension(p)));
+            string? scriptFile = null;
+            string? mediaFile = null;
+            if (IsScriptFile(existing[0]) && IsDirectMediaOrImg(existing[1])) { scriptFile = existing[0]; mediaFile = existing[1]; }
+            else if (IsScriptFile(existing[1]) && IsDirectMediaOrImg(existing[0])) { scriptFile = existing[1]; mediaFile = existing[0]; }
+            if (scriptFile is not null && mediaFile is not null)
+            {
+                await OpenLocalPathAsync(scriptFile, autoEvaluateScript: false, autoEvaluateMedia: false);
+                PersistRecentFile(mediaFile);
+                var doc = _activeDoc;
+                var quickScript = ScriptPipeline.BuildScriptVsFileCompareScript(doc.Content, doc.ActiveOutputIndex, mediaFile);
+                _stickyPreviewTarget = null;
+                _quickCompareState = (doc, mediaFile);
+                var name = Path.GetFileName(mediaFile);
+                await EvaluateScriptContentAsync(
+                    quickScript,
+                    L.T($"快速对比: {doc.DisplayTitle} ↔ {name}", $"Quick Compare: {doc.DisplayTitle} ↔ {name}"),
+                    enableCompareWipe: true,
+                    targetDoc: doc);
+                _previewWindow?.SetQuickCompareState(true, name);
+                return;
+            }
+        }
+
         // Dropping a single video/image onto an active PreviewWindow launches non-destructive Quick Compare
         // against the bound editor script (without modifying or creating any editor tab).
         if (existing.Count == 1
@@ -3326,7 +3368,8 @@ public sealed partial class MainWindow : AppWindow
         {
             var single = existing[0];
             var ext = Path.GetExtension(single);
-            if (MediaExtensions.Contains(ext) || ImageExtensions.Contains(ext))
+            if (!string.Equals(ext, ".mpls", StringComparison.OrdinalIgnoreCase)
+                && (MediaExtensions.Contains(ext) || ImageExtensions.Contains(ext)))
             {
                 PersistRecentFile(single);
                 var quickScript = ScriptPipeline.BuildScriptVsFileCompareScript(

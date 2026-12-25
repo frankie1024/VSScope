@@ -127,6 +127,24 @@ public static class ScriptSessionStore
         return entries.FirstOrDefault(e => string.Equals(e.ScriptPath, key, cmp));
     }
 
+    public static void RemoveKey(string scriptPath, string? storePath = null)
+    {
+        if (string.IsNullOrWhiteSpace(scriptPath)) return;
+        var key = NormalizeKey(scriptPath);
+        var path = storePath ?? GetDefaultPath();
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        lock (SaveSync)
+        {
+            var entries = ReadAll(path);
+            var removed = entries.RemoveAll(e => string.Equals(e.ScriptPath, key, cmp));
+            if (removed > 0)
+            {
+                var json = JsonSerializer.Serialize(new ScriptSessionsDocument(entries), ScriptSessionsJsonContext.Default.ScriptSessionsDocument);
+                AppSettingsStore.WriteAllTextAtomic(path, json);
+            }
+        }
+    }
+
     public static void Save(ScriptSessionState state, string? storePath = null)
     {
         if (string.IsNullOrWhiteSpace(state.ScriptPath)) return;
