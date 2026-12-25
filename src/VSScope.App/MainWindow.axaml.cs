@@ -97,6 +97,10 @@ public sealed partial class MainWindow : AppWindow
     private bool _lastCompactInactiveTabs;
     private int _untitledCounter = 1;
     private bool _isClosing;
+    private bool _hasOpened;
+    private double _initialRequestedHeight;
+    private double _chromeHeightInflation;
+    private (double Width, double Height, int X, int Y)? _lastNormalGeometry;
     private bool _allowForceClose;
     private bool _checkingUnsavedClose;
     private string? _fePipeName;
@@ -261,10 +265,23 @@ public sealed partial class MainWindow : AppWindow
         AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Bubble, handledEventsToo: true);
         KeyDown += OnWindowKeyDown;
         Closing += OnWindowClosing;
+        PositionChanged += (_, _) => CaptureNormalGeometry();
+        Resized += (_, _) => CaptureNormalGeometry();
         Activated += (_, _) => CheckExternalDiskChanges();
         _instanceBridge.RequestReceived += req => Dispatcher.UIThread.Post(() => RunSafe(() => ApplyCliRequestAsync(req), L.T("桥接指令失败", "Bridge command failed")));
         Opened += (_, _) => RunSafe(async () =>
         {
+            _hasOpened = true;
+            if (WindowState == WindowState.Normal && _initialRequestedHeight > 0 && double.IsFinite(Height))
+            {
+                // FluentAvalonia AppWindow (ExtendsContentIntoTitleBar) inflates Height by the Win32 caption bar (~29 DIP) on Show().
+                var delta = Height - _initialRequestedHeight;
+                if (delta is > 0 and <= 64)
+                {
+                    _chromeHeightInflation = delta;
+                }
+            }
+            CaptureNormalGeometry();
             ApplyEditorThemeHighlighting();
             _instanceBridge.Start();
             await EnsureWorkerStartedAsync();
@@ -510,6 +527,7 @@ public sealed partial class MainWindow : AppWindow
             Width = s.EditorWidth.Value;
             Height = s.EditorHeight.Value;
         }
+        _initialRequestedHeight = double.IsFinite(Height) ? Height : 760;
         if (s.EditorX is >= -1920 and <= 7680 && s.EditorY is >= -1080 and <= 4320)
         {
             var pt = new PixelPoint(s.EditorX.Value, s.EditorY.Value);
@@ -527,17 +545,27 @@ public sealed partial class MainWindow : AppWindow
         }
     }
 
+    private void CaptureNormalGeometry()
+    {
+        if (!_hasOpened || _isClosing || WindowState != WindowState.Normal) return;
+        var w = double.IsFinite(Width) && Width >= MinWidth ? Width : ClientSize.Width;
+        var h = double.IsFinite(Height) && Height >= MinHeight ? Height : ClientSize.Height;
+        if (w < MinWidth || h < MinHeight) return;
+        _lastNormalGeometry = (w, h, Position.X, Position.Y);
+    }
+
     private void SaveWindowGeometry()
     {
-        if (WindowState != WindowState.Normal) return;
+        if (_lastNormalGeometry is not { } g) return;
         try
         {
+            var savedH = Math.Max(MinHeight, Math.Round(g.Height - _chromeHeightInflation));
             _settings = AppSettingsStore.Normalize(_settings with
             {
-                EditorWidth = Width,
-                EditorHeight = Height,
-                EditorX = Position.X,
-                EditorY = Position.Y
+                EditorWidth = Math.Round(g.Width),
+                EditorHeight = savedH,
+                EditorX = g.X,
+                EditorY = g.Y
             });
             AppSettingsStore.Save(_settings);
         }
@@ -546,6 +574,8 @@ public sealed partial class MainWindow : AppWindow
 
     private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
+        // Capture live HWND position/size BEFORE the native window is destroyed (Closed resets Position to 0,0 on Win32).
+        CaptureNormalGeometry();
         if (_allowForceClose) return;
         var dirtyDocs = _documents.Where(static d => d.IsDirty).ToList();
         if (dirtyDocs.Count == 0) return;

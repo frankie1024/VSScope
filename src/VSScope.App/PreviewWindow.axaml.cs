@@ -96,6 +96,8 @@ public sealed partial class PreviewWindow : Window
     private bool _isPlaying;
     private int _playbackFramePending;
     private bool _isClosing;
+    private bool _hasOpened;
+    private (double Width, double Height, int X, int Y)? _lastNormalGeometry;
     private bool _isFullscreen = true;
     private int _deckState; // 0 = Full console, 1 = Compact timeline, 2 = Pure direct frame
     private WindowState _restoreWindowState = WindowState.Maximized;
@@ -248,9 +250,14 @@ public sealed partial class PreviewWindow : Window
                 _isFullscreen = WindowState == WindowState.FullScreen;
             }
         };
+        PositionChanged += (_, _) => CaptureNormalGeometry();
+        Resized += (_, _) => CaptureNormalGeometry();
+        Closing += (_, _) => CaptureNormalGeometry();
         Opened += (_, _) => RunSafe(async () =>
         {
+            _hasOpened = true;
             ApplyFullscreenPresentation(true, recordRestoreState: false);
+            CaptureNormalGeometry();
             UpdateResponsiveDeckLayout();
             PreviewHost.Focus();
             var hadZeroCopy = PreviewHost.SupportsZeroCopy;
@@ -267,9 +274,9 @@ public sealed partial class PreviewWindow : Window
             _sessionSaveTimer.Stop();
             PersistCurrentSession();
             L.LanguageChanged -= OnLanguageChanged;
-            if (!_isFullscreen && WindowState == WindowState.Normal)
+            if (_lastNormalGeometry is { } g)
             {
-                GeometryChanged?.Invoke(Width, Height, Position.X, Position.Y);
+                GeometryChanged?.Invoke(g.Width, g.Height, g.X, g.Y);
             }
             if (_opCts is { } cts)
             {
@@ -297,6 +304,15 @@ public sealed partial class PreviewWindow : Window
         {
             if (!_isClosing) ReportError(errorTitle, ex.Message);
         }
+    }
+
+    private void CaptureNormalGeometry()
+    {
+        if (!_hasOpened || _isClosing || _isFullscreen || WindowState != WindowState.Normal) return;
+        var w = double.IsFinite(Width) && Width >= MinWidth ? Width : ClientSize.Width;
+        var h = double.IsFinite(Height) && Height >= MinHeight ? Height : ClientSize.Height;
+        if (w < MinWidth || h < MinHeight) return;
+        _lastNormalGeometry = (w, h, Position.X, Position.Y);
     }
 
     private void RestorePreviewGeometry(AppSettings s)
