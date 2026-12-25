@@ -76,6 +76,7 @@
     <!-- Row 1: Single Cohesive FlowEncode-Style Fluent 2 Workspace Card -->
     <Border Grid.Row="1"
             Margin="8,0,8,8"
+            DragDrop.AllowDrop="True"
             Background="{DynamicResource CardBrush}"
             BorderBrush="{DynamicResource CardBorderBrush}"
             BorderThickness="{StaticResource AppCardBorderThickness}"

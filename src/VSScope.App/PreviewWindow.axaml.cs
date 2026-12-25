@@ -220,8 +220,9 @@ public sealed partial class PreviewWindow : Window
             ScheduleActiveFrameRender();
         };
 
-        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Tunnel);
-        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Tunnel);
+        AddHandler(DragDrop.DragEnterEvent, OnFileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Bubble, handledEventsToo: true);
         KeyDown += OnWindowKeyDown;
         KeyUp += OnWindowKeyUp;
         Deactivated += (_, _) => CancelHoldStates();

@@ -228,9 +228,10 @@ public sealed partial class MainWindow : AppWindow
         // so listen to PointerPressed with handledEventsToo: true after TextBox updates SelectionStart.
         LogTextBox.AddHandler(InputElement.PointerPressedEvent, OnLogPointerPressed, RoutingStrategies.Bubble, handledEventsToo: true);
 
-        // Tunnel DragOver/Drop so file drops work anywhere on the window, including over AvaloniaEdit's TextArea.
-        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Tunnel);
-        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Tunnel);
+        // Avalonia DragDrop events only route via Bubble; use handledEventsToo so file drops work even over AvaloniaEdit's TextArea.
+        AddHandler(DragDrop.DragEnterEvent, OnFileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Bubble, handledEventsToo: true);
         KeyDown += OnWindowKeyDown;
         Closing += OnWindowClosing;
         Activated += (_, _) => CheckExternalDiskChanges();

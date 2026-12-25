@@ -13,7 +13,7 @@
         TransparencyLevelHint="Mica,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
         Background="Transparent">
-  <Grid x:Name="RootGrid" RowDefinitions="*,Auto,Auto,Auto" Margin="0" RowSpacing="0">
+  <Grid x:Name="RootGrid" RowDefinitions="*,Auto,Auto,Auto" Margin="0" RowSpacing="0" Background="Transparent" DragDrop.AllowDrop="True">
     <!-- Row 0: Pure Edge-to-Edge Zero-Copy Viewport + Resizable Right Inspector -->
     <Grid Grid.Row="0" x:Name="PreviewContentGrid" ColumnDefinitions="*,0,0">
       <!-- Direct-Output Video Canvas: ZERO corner-radius clipping, ZERO extra rendering, pure neutral matte -->
