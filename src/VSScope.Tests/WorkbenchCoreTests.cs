@@ -1534,6 +1534,15 @@ public sealed class WorkbenchCoreTests
                 Assert.NotNull(pyHover);
                 Assert.Contains("sqrt", pyHover!.Signature ?? pyHover.Title);
             }
+
+            // 5. FeBridgeClient FlowEncode path normalization (DisplayIcon ",0" suffix + directory resolution)
+            var fakeFeDir = Path.Combine(tmpDir, "FlowEncodeApp");
+            Directory.CreateDirectory(fakeFeDir);
+            var fakeFeExe = Path.Combine(fakeFeDir, "FlowEncode.exe");
+            await File.WriteAllBytesAsync(fakeFeExe, [0]);
+            Assert.Equal(fakeFeExe, FeBridgeClient.NormalizeFlowEncodeExe($"\"{fakeFeExe}\",0"));
+            Assert.Equal(fakeFeExe, FeBridgeClient.NormalizeFlowEncodeExe(fakeFeDir));
+            Assert.Null(FeBridgeClient.NormalizeFlowEncodeExe(Path.Combine(tmpDir, "Missing.exe")));
         }
         finally
         {

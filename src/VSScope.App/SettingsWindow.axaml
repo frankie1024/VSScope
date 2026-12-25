@@ -161,8 +161,9 @@
           </StackPanel>
         </Border>
 
-        <!-- External Encoder Integration -->
-        <Border Background="{DynamicResource CardBrush}"
+        <!-- External Encoder Integration (Windows-only: FlowEncode) -->
+        <Border x:Name="FeIntegrationCard"
+                Background="{DynamicResource CardBrush}"
                 BorderBrush="{DynamicResource CardBorderBrush}"
                 BorderThickness="{StaticResource AppCardBorderThickness}"
                 CornerRadius="{StaticResource AppCardCornerRadius}"

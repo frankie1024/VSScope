@@ -133,7 +133,9 @@ public sealed partial class SettingsWindow : Window
 
     private void UpdateFePipeRowVisibility()
     {
-        FePipeRow.IsVisible = _feConnected || ShowSendToFeCheck.IsChecked == true;
+        var win = OperatingSystem.IsWindows();
+        FeIntegrationCard.IsVisible = win;
+        FePipeRow.IsVisible = win && (_feConnected || ShowSendToFeCheck.IsChecked == true);
     }
 
     private void OnResetDefaultsClicked(object? sender, RoutedEventArgs e)

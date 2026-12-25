@@ -110,6 +110,7 @@ public sealed partial class MainWindow : AppWindow
     private bool _allowForceClose;
     private bool _checkingUnsavedClose;
     private string? _fePipeName;
+    private bool _feInstalledDetected;
     private ScriptDocument? _previewBoundDoc;
     private (ScriptDocument Doc, string MediaPath)? _quickCompareState;
     private StickyPreviewTarget? _stickyPreviewTarget;
@@ -318,6 +319,20 @@ public sealed partial class MainWindow : AppWindow
             CaptureNormalGeometry();
             ApplyEditorThemeHighlighting();
             _instanceBridge.Start();
+            if (OperatingSystem.IsWindows())
+            {
+                _ = Task.Run(() =>
+                {
+                    var found = FeBridgeClient.TryDetectFlowEncodeExecutable() is not null;
+                    if (!found) return;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (_isClosing) return;
+                        _feInstalledDetected = true;
+                        SendToFeButton.IsVisible = true;
+                    });
+                });
+            }
             await EnsureWorkerStartedAsync();
             if (_initialRequest is not null)
             {
@@ -2301,7 +2316,8 @@ public sealed partial class MainWindow : AppWindow
         ScriptEditor.ShowLineNumbers = _settings.ShowLineNumbers;
         SecondaryEditor.ShowLineNumbers = _settings.ShowLineNumbers;
         DiagnosticsBadgeButton.IsVisible = _settings.AutoDiagnostics;
-        SendToFeButton.IsVisible = _settings.ShowSendToFe || !string.IsNullOrWhiteSpace(_fePipeName);
+        SendToFeButton.IsVisible = OperatingSystem.IsWindows() && (_settings.ShowSendToFe || !string.IsNullOrWhiteSpace(_fePipeName) || _feInstalledDetected);
+        PreflightMenuItem.IsVisible = OperatingSystem.IsWindows();
         ApplyEditorThemeHighlighting();
         _previewWindow?.ApplySettings(_settings);
         if (_settings.AutoDiagnostics) ScheduleDiagnostics();
@@ -2374,7 +2390,7 @@ public sealed partial class MainWindow : AppWindow
             RunSafe(OpenOrFocusPreviewWindowAsync, L.T("打开预览窗失败", "Failed to open preview window"));
             return;
         }
-        if (e.Key == Key.F9)
+        if (e.Key == Key.F9 && OperatingSystem.IsWindows())
         {
             e.Handled = true;
             RunSafe(SendOrExportCleanScriptAsync, L.T("发送压制脚本失败", "Send to encode failed"));
@@ -3694,6 +3710,7 @@ public sealed partial class MainWindow : AppWindow
 
     private async Task SendOrExportCleanScriptAsync()
     {
+        if (!OperatingSystem.IsWindows()) return;
         if (string.IsNullOrWhiteSpace(_activeDoc.Content))
         {
             StatusText.Text = L.T("脚本为空。", "Script is empty.");
@@ -3728,13 +3745,50 @@ public sealed partial class MainWindow : AppWindow
 
         var pipe = !string.IsNullOrWhiteSpace(_fePipeName) ? _fePipeName : _settings.FePipeName;
         var msg = new FeBridgeMessage("encode_script", _activeDoc.FilePath, scriptToSend, "ready");
+        // Grant FlowEncode OS foreground activation permission BEFORE sending so it can restore & focus its window.
+        PlatformWindowHelper.AllowAnyForegroundActivation();
         var (sent, reply) = await FeBridgeClient.TrySendAsync(msg, pipe);
         if (sent)
         {
+            PlatformWindowHelper.TryRestoreAndFocusExternalProcess("FlowEncode");
             StatusText.Text = string.IsNullOrWhiteSpace(reply)
                 ? L.T($"已将脚本发送至 FlowEncode ({pipe})。", $"Sent script to FlowEncode ({pipe}).")
                 : $"FlowEncode: {reply}";
             return;
+        }
+
+        // FlowEncode is not running yet — auto-detect & launch it, wait until ready, then send directly into Encoding page.
+        var feExe = FeBridgeClient.TryDetectFlowEncodeExecutable();
+        if (!string.IsNullOrWhiteSpace(feExe))
+        {
+            _feInstalledDetected = true;
+            SendToFeButton.IsVisible = true;
+            SendToFeButton.IsEnabled = false;
+            StatusText.Text = L.T("正在唤起 FlowEncode 并发送压制脚本...", "Launching FlowEncode and sending encode script...");
+            try
+            {
+                var (launchedSent, launchedReply, launched) = await FeBridgeClient.TryLaunchAndSendAsync(
+                    msg,
+                    feExe,
+                    pipe,
+                    onBeforeSend: PlatformWindowHelper.AllowAnyForegroundActivation);
+                if (launchedSent)
+                {
+                    PlatformWindowHelper.TryRestoreAndFocusExternalProcess("FlowEncode");
+                    StatusText.Text = string.IsNullOrWhiteSpace(launchedReply)
+                        ? L.T("已唤起 FlowEncode 并进入压制页面。", "Launched FlowEncode and opened encoding page.")
+                        : $"FlowEncode: {launchedReply}";
+                    return;
+                }
+                if (launched)
+                {
+                    PlatformWindowHelper.TryRestoreAndFocusExternalProcess("FlowEncode");
+                }
+            }
+            finally
+            {
+                if (!_isClosing) SendToFeButton.IsEnabled = true;
+            }
         }
 
         if (Clipboard is not null)
@@ -3755,7 +3809,7 @@ public sealed partial class MainWindow : AppWindow
         if (_isClosing) return;
         try
         {
-            if (!string.IsNullOrWhiteSpace(req.FePipeName))
+            if (!string.IsNullOrWhiteSpace(req.FePipeName) && OperatingSystem.IsWindows())
             {
                 _fePipeName = req.FePipeName;
                 SendToFeButton.IsVisible = true;
