@@ -239,6 +239,7 @@ public sealed partial class MainWindow : AppWindow
         _instanceBridge.RequestReceived += req => Dispatcher.UIThread.Post(() => RunSafe(() => ApplyCliRequestAsync(req), L.T("桥接指令失败", "Bridge command failed")));
         Opened += (_, _) => RunSafe(async () =>
         {
+            ApplyEditorThemeHighlighting();
             _instanceBridge.Start();
             await EnsureWorkerStartedAsync();
             if (_initialRequest is not null)
@@ -957,9 +958,10 @@ public sealed partial class MainWindow : AppWindow
     private void UpdatePaneHeaders()
     {
         if (!_isSplitMode) return;
-        var accent = this.FindResource("AppAccentBrush") as IBrush ?? Brushes.DodgerBlue;
-        LeftPaneActiveBar.Background = !_isRightPaneActive ? accent : Brushes.Transparent;
-        RightPaneActiveBar.Background = _isRightPaneActive ? accent : Brushes.Transparent;
+        LeftPaneActiveBar.IsVisible = !_isRightPaneActive;
+        RightPaneActiveBar.IsVisible = _isRightPaneActive;
+        LeftPaneActiveBar.Bind(Border.BackgroundProperty, LeftPaneActiveBar.GetResourceObservable("AppAccentBrush"));
+        RightPaneActiveBar.Bind(Border.BackgroundProperty, RightPaneActiveBar.GetResourceObservable("AppAccentBrush"));
         LeftPaneTitleText.Text = _leftDoc is null ? string.Empty : (_leftDoc.IsDirty ? $"*{_leftDoc.DisplayTitle}" : _leftDoc.DisplayTitle);
         RightPaneTitleText.Text = _rightDoc is null ? string.Empty : (_rightDoc.IsDirty ? $"*{_rightDoc.DisplayTitle}" : _rightDoc.DisplayTitle);
 
@@ -1154,13 +1156,6 @@ public sealed partial class MainWindow : AppWindow
     private void RebuildTabStrip()
     {
         TabStripPanel.Children.Clear();
-        var accentBrush = this.FindResource("AppAccentBrush") as IBrush ?? Brushes.DodgerBlue;
-        var cardBrush = this.FindResource("CardBrush") as IBrush;
-        var cardBorder = this.FindResource("CardBorderBrush") as IBrush;
-        var cardAlt = this.FindResource("CardAltBrush") as IBrush;
-        var subtleBrush = this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray;
-        var warningBrush = this.FindResource("AppWarningBrush") as IBrush ?? Brushes.Orange;
-
         var (pinnedWidth, regularWidth) = ComputeChromeTabWidths();
         _lastCompactInactiveTabs = regularWidth < 104.0;
         Button? activeTabBtn = null;
@@ -1176,16 +1171,17 @@ public sealed partial class MainWindow : AppWindow
             if (i > 0)
             {
                 var prevSelected = ReferenceEquals(_documents[i - 1], _activeDoc);
-                TabStripPanel.Children.Add(new Border
+                var divider = new Border
                 {
                     Width = 1,
                     Height = 14,
                     Margin = new Thickness(1, 0),
-                    Background = cardBorder,
                     Opacity = isSelected || prevSelected ? 0.0 : 0.65,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                     IsHitTestVisible = false
-                });
+                };
+                divider.Bind(Border.BackgroundProperty, this.GetResourceObservable("CardBorderBrush"));
+                TabStripPanel.Children.Add(divider);
             }
 
             var tabWidth = doc.IsPinned ? pinnedWidth : regularWidth;
@@ -1199,35 +1195,38 @@ public sealed partial class MainWindow : AppWindow
             };
             if (isLeft || isRight)
             {
-                prefixPanel.Children.Add(new TextBlock
+                var splitTag = new TextBlock
                 {
                     Text = isLeft ? "L" : "R",
                     FontSize = 10,
                     FontWeight = FontWeight.Bold,
-                    Foreground = isSelected ? accentBrush : subtleBrush,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-                });
+                };
+                splitTag.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable(isSelected ? "AppAccentBrush" : "SubtleTextBrush"));
+                prefixPanel.Children.Add(splitTag);
             }
             if (doc.IsPinned)
             {
-                prefixPanel.Children.Add(new FluentAvalonia.UI.Controls.SymbolIcon
+                var pinIcon = new FluentAvalonia.UI.Controls.SymbolIcon
                 {
                     Symbol = FluentAvalonia.UI.Controls.Symbol.Pin,
                     FontSize = 11,
-                    Foreground = subtleBrush,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-                });
+                };
+                pinIcon.Bind(Avalonia.Controls.Primitives.TemplatedControl.ForegroundProperty, this.GetResourceObservable("SubtleTextBrush"));
+                prefixPanel.Children.Add(pinIcon);
             }
             if (doc.IsDirty)
             {
-                prefixPanel.Children.Add(new Border
+                var dirtyDot = new Border
                 {
                     Width = 6,
                     Height = 6,
                     CornerRadius = new CornerRadius(3),
-                    Background = warningBrush,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-                });
+                };
+                dirtyDot.Bind(Border.BackgroundProperty, this.GetResourceObservable("AppWarningBrush"));
+                prefixPanel.Children.Add(dirtyDot);
             }
 
             var headerGrid = new Grid
@@ -1247,11 +1246,11 @@ public sealed partial class MainWindow : AppWindow
                 Text = doc.DisplayTitle,
                 FontSize = 12,
                 FontWeight = isSelected ? FontWeight.SemiBold : FontWeight.Normal,
-                Foreground = isSelected ? (this.FindResource("TextFillColorPrimaryBrush") as IBrush ?? Brushes.White) : subtleBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 TextWrapping = TextWrapping.NoWrap,
                 VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
             };
+            titleBlock.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable(isSelected ? "TextFillColorPrimaryBrush" : "SubtleTextBrush"));
             Grid.SetColumn(titleBlock, 1);
             headerGrid.Children.Add(titleBlock);
 
@@ -1291,9 +1290,9 @@ public sealed partial class MainWindow : AppWindow
                 {
                     Height = 2,
                     CornerRadius = new CornerRadius(1),
-                    Background = accentBrush,
                     Margin = new Thickness(6, 0, 6, 0)
                 };
+                indicator.Bind(Border.BackgroundProperty, this.GetResourceObservable("AppAccentBrush"));
                 Grid.SetRow(indicator, 1);
                 tabContent.Children.Add(indicator);
             }
@@ -1310,9 +1309,14 @@ public sealed partial class MainWindow : AppWindow
                 VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Stretch,
                 CornerRadius = new CornerRadius(6),
                 BorderThickness = isSelected || isCompanion ? new Thickness(1) : new Thickness(0),
-                BorderBrush = isSelected || isCompanion ? cardBorder : Brushes.Transparent,
-                Background = isSelected ? cardBrush : (isCompanion ? cardAlt : Brushes.Transparent)
+                BorderBrush = Brushes.Transparent,
+                Background = Brushes.Transparent
             };
+            if (isSelected || isCompanion)
+            {
+                tabBtn.Bind(Button.BorderBrushProperty, this.GetResourceObservable("CardBorderBrush"));
+                tabBtn.Bind(Button.BackgroundProperty, this.GetResourceObservable(isSelected ? "CardBrush" : "CardAltBrush"));
+            }
             tabBtn.Click += (_, _) => SwitchDocument(capturedDoc);
             tabBtn.DoubleTapped += (_, ev) =>
             {
@@ -1453,8 +1457,6 @@ public sealed partial class MainWindow : AppWindow
         PipelineNodesPanel.Children.Clear();
         PipelineStripBorder.IsVisible = nodes.Count > 0;
 
-        var subtleBrush = this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray;
-        var accentBrush = this.FindResource("AppAccentBrush") as IBrush ?? Brushes.DodgerBlue;
         var monoFont = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default;
 
         var activeNodes = nodes.Where(static n => !n.IsBypassed).ToList();
@@ -1464,14 +1466,15 @@ public sealed partial class MainWindow : AppWindow
         {
             if (i > 0)
             {
-                PipelineNodesPanel.Children.Add(new TextBlock
+                var sep = new TextBlock
                 {
                     Text = "›",
                     FontSize = 12,
-                    Foreground = subtleBrush,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                     Margin = new Thickness(1, 0)
-                });
+                };
+                sep.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("SubtleTextBrush"));
+                PipelineNodesPanel.Children.Add(sep);
             }
 
             var captured = nodes[i];
@@ -1485,7 +1488,10 @@ public sealed partial class MainWindow : AppWindow
                 Opacity = captured.IsBypassed ? 0.45 : 1.0,
                 TextDecorations = captured.IsBypassed ? TextDecorations.Strikethrough : null
             };
-            if (captured.IsOutputTarget && !captured.IsBypassed) labelBlock.Foreground = accentBrush;
+            if (captured.IsOutputTarget && !captured.IsBypassed)
+            {
+                labelBlock.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("AppAccentBrush"));
+            }
 
             var chip = new Button { Content = labelBlock };
             chip.Classes.Add("chip");
@@ -2120,12 +2126,17 @@ public sealed partial class MainWindow : AppWindow
 
     private void ApplyEditorThemeHighlighting()
     {
-        var isDark = ActualThemeVariant == ThemeVariant.Dark;
+        var variant = ActualThemeVariant;
+        var isDark = variant == ThemeVariant.Dark;
         var def = PythonHighlighting.GetDefinition(isDark);
-        var fg = this.FindResource("EditorForegroundBrush") as IBrush;
-        var lineNumFg = this.FindResource("EditorLineNumberBrush") as IBrush;
-        var curLineBg = this.FindResource("EditorCurrentLineBrush") as IBrush;
-        var selBg = this.FindResource("EditorSelectionBrush") as IBrush;
+        IBrush? Resolve(string key) =>
+            this.TryFindResource(key, variant, out var r) && r is IBrush b ? b :
+            (Application.Current is not null && Application.Current.TryFindResource(key, variant, out var r2) && r2 is IBrush b2 ? b2 : null);
+
+        var fg = Resolve("EditorForegroundBrush");
+        var lineNumFg = Resolve("EditorLineNumberBrush");
+        var curLineBg = Resolve("EditorCurrentLineBrush");
+        var selBg = Resolve("EditorSelectionBrush");
 
         foreach (var ed in new[] { ScriptEditor, SecondaryEditor })
         {
@@ -3125,7 +3136,7 @@ public sealed partial class MainWindow : AppWindow
         _latestDiagnosticsSnapshot = null;
         DiagnosticsBadgeButton.ContextFlyout = null;
         DiagnosticsBadgeButton.Content = L.T("✓ 就绪", "✓ Ready");
-        DiagnosticsBadgeButton.Foreground = this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray;
+        DiagnosticsBadgeButton.Bind(Button.ForegroundProperty, DiagnosticsBadgeButton.GetResourceObservable("SubtleTextBrush"));
         ToolTip.SetTip(DiagnosticsBadgeButton, null);
     }
 
@@ -3157,19 +3168,19 @@ public sealed partial class MainWindow : AppWindow
             if (errs > 0)
             {
                 DiagnosticsBadgeButton.Content = L.T($"✕ {errs} 错误 ({res.ElapsedMs:F1} ms)", $"✕ {errs} err ({res.ElapsedMs:F1} ms)");
-                DiagnosticsBadgeButton.Foreground = this.FindResource("AppErrorBrush") as IBrush ?? Brushes.Red;
+                DiagnosticsBadgeButton.Bind(Button.ForegroundProperty, DiagnosticsBadgeButton.GetResourceObservable("AppErrorBrush"));
                 ToolTip.SetTip(DiagnosticsBadgeButton, $"L{res.Diagnostics[0].Line}: {res.Diagnostics[0].Message}");
             }
             else if (warns > 0)
             {
                 DiagnosticsBadgeButton.Content = L.T($"⚠ {warns} 警告 ({res.ElapsedMs:F1} ms)", $"⚠ {warns} warn ({res.ElapsedMs:F1} ms)");
-                DiagnosticsBadgeButton.Foreground = this.FindResource("AppWarningBrush") as IBrush ?? Brushes.Orange;
+                DiagnosticsBadgeButton.Bind(Button.ForegroundProperty, DiagnosticsBadgeButton.GetResourceObservable("AppWarningBrush"));
                 ToolTip.SetTip(DiagnosticsBadgeButton, $"L{res.Diagnostics[0].Line}: {res.Diagnostics[0].Message}");
             }
             else
             {
                 DiagnosticsBadgeButton.Content = L.T($"✓ 正常 ({res.ElapsedMs:F1} ms)", $"✓ OK ({res.ElapsedMs:F1} ms)");
-                DiagnosticsBadgeButton.Foreground = this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray;
+                DiagnosticsBadgeButton.Bind(Button.ForegroundProperty, DiagnosticsBadgeButton.GetResourceObservable("SubtleTextBrush"));
                 ToolTip.SetTip(DiagnosticsBadgeButton, L.T("无语法或 VapourSynth 插件警告", "No syntax or VapourSynth plugin warnings"));
             }
             RebuildDiagnosticsQuickFixMenu();

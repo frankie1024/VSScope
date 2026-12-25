@@ -72,48 +72,48 @@ public sealed partial class ShortcutsWindow : Window
     {
         var card = new Border
         {
-            Background = this.FindResource("CardBrush") as IBrush,
-            BorderBrush = this.FindResource("CardBorderBrush") as IBrush,
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(12, 8)
+            Padding = new Thickness(14, 10)
         };
-        var panel = new StackPanel { Spacing = 6 };
+        card.Bind(Border.BackgroundProperty, this.GetResourceObservable("CardBrush"));
+        card.Bind(Border.BorderBrushProperty, this.GetResourceObservable("CardBorderBrush"));
+
+        var panel = new StackPanel { Spacing = 7 };
         panel.Children.Add(new TextBlock
         {
             Text = title,
             FontWeight = FontWeight.SemiBold,
             FontSize = 13,
-            Margin = new Thickness(0, 0, 0, 2)
+            Margin = new Thickness(0, 0, 0, 3)
         });
 
         var monoFont = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default;
-        var keyBg = this.FindResource("CardAltBrush") as IBrush;
-        var borderBrush = this.FindResource("CardBorderBrush") as IBrush;
-        var subtle = this.FindResource("SubtleTextBrush") as IBrush;
 
         foreach (var (key, desc) in items)
         {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("168,*"), ColumnSpacing = 10 };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("188,*"), ColumnSpacing = 12 };
             var badge = new Border
             {
-                Background = keyBg,
-                BorderBrush = borderBrush,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(7, 2),
+                Padding = new Thickness(8, 2),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock { Text = key, FontFamily = monoFont, FontSize = 11.5 }
             };
+            badge.Bind(Border.BackgroundProperty, this.GetResourceObservable("CardAltBrush"));
+            badge.Bind(Border.BorderBrushProperty, this.GetResourceObservable("CardBorderBrush"));
+
             var descBlock = new TextBlock
             {
                 Text = desc,
                 FontSize = 12,
-                Foreground = subtle,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.Wrap
             };
+            descBlock.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("SubtleTextBrush"));
+
             Grid.SetColumn(descBlock, 1);
             row.Children.Add(badge);
             row.Children.Add(descBlock);

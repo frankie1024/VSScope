@@ -28,18 +28,16 @@ public sealed partial class PreflightDialog : Window
             "建议选择“自动修复并继续”，将在编辑器中安全清理预览辅助代码（支持 Ctrl+Z 撤销）后再发送/复制。",
             "Choose 'Auto-Fix & Continue' to safely clean preview helpers in the editor (undoable via Ctrl+Z) before sending/copying.");
 
-        var warnBrush = this.FindResource("AppWarningBrush") as IBrush ?? Brushes.Orange;
-        var errBrush = this.FindResource("AppErrorBrush") as IBrush ?? Brushes.Red;
-
         void AddIssue(string text, bool isWarningOnly = false)
         {
-            IssuesPanel.Children.Add(new TextBlock
+            var tb = new TextBlock
             {
                 Text = (isWarningOnly ? "⚠ " : "• ") + text,
                 FontSize = 12.5,
-                Foreground = isWarningOnly ? warnBrush : errBrush,
                 TextWrapping = TextWrapping.Wrap
-            });
+            };
+            tb.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable(isWarningOnly ? "AppWarningBrush" : "AppErrorBrush"));
+            IssuesPanel.Children.Add(tb);
         }
 
         if (report.HasActiveSampling)
