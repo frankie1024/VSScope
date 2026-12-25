@@ -1162,4 +1162,162 @@ public sealed class WorkbenchCoreTests
             if (Directory.Exists(bdRoot)) Directory.Delete(bdRoot, recursive: true);
         }
     }
+
+    [Fact]
+    public void HolisticRedTeam_Regressions_CoreAndEditors()
+    {
+        // 1. ScriptCleanupHelper: FrameInfo functional unwrap, multi-line vsview import, comment in if is_preview,
+        //    existing method set_output(0), and parenthesization of binary expressions.
+        const string messy = """
+            import vapoursynth as vs
+            from vsview import (
+                is_preview,
+                set_output,
+            )
+            core = vs.core
+            src = core.std.BlankClip()
+            dbg = FrameInfo(src, "SRC")
+            if is_preview():
+            # top-level comment inside skip block
+                set_output(dbg, "Preview", index=1)
+            set_output(src + dbg)
+            """;
+        var clean = ScriptCleanupHelper.CleanForEncode(messy);
+        Assert.DoesNotContain("vsview", clean);
+        Assert.DoesNotContain("is_preview", clean);
+        Assert.DoesNotContain("FrameInfo", clean);
+        Assert.Contains("dbg = src", clean);
+        Assert.Contains("(src + dbg).set_output(0)", clean);
+
+        const string existingPrimary = """
+            import vapoursynth as vs
+            from vsview import set_output
+            core = vs.core
+            a = core.std.BlankClip()
+            b = a.std.BoxBlur()
+            a.set_output(0)
+            set_output(b, "Alt")
+            """;
+        var cleanPrimary = ScriptCleanupHelper.CleanForEncode(existingPrimary);
+        Assert.Contains("a.set_output(0)", cleanPrimary);
+        Assert.DoesNotContain("b.set_output(0)", cleanPrimary);
+
+        // 2. SmartScriptEditor: conditional rebinding continues downstream rewrite + ApplyReplaceRanges when target is `flt`
+        const string condScript = """
+            import vapoursynth as vs
+            core = vs.core
+            src = core.std.BlankClip()
+            if False:
+                src = src.std.BoxBlur()
+            out = src.std.FlipVertical()
+            out.set_output(0)
+            """;
+        var condMid = SmartScriptEditor.ApplyFilterTemplate(
+            condScript,
+            outputIndex: 0,
+            templateCode: "{target} = core.std.CropRel({var}, left=2)",
+            derivedVar: "cropped",
+            insertAtLineNumber: 3);
+        Assert.Contains("src = cropped.std.BoxBlur()", condMid.UpdatedScript);
+        Assert.Contains("out = cropped.std.FlipVertical()", condMid.UpdatedScript);
+
+        const string fltScript = "import vapoursynth as vs\ncore = vs.core\nflt = core.std.BlankClip()\nflt.set_output(0)\n";
+        var ranged = SmartScriptEditor.ApplyReplaceRanges(fltScript, 0, [new SceneRange(10, 20)], filteredVar: "flt");
+        Assert.DoesNotContain("replace_ranges(flt, flt,", ranged.UpdatedScript);
+        Assert.Contains("replace_ranges(flt, flt2,", ranged.UpdatedScript);
+
+        // 3. ApplyCrop does NOT mutate an earlier CropRel across a downstream resize on the same variable
+        const string cropResizeScript = """
+            import vapoursynth as vs
+            core = vs.core
+            clip = core.std.BlankClip(width=1920, height=1080)
+            clip = core.std.CropRel(clip, left=2, right=2)
+            clip = core.resize.Spline36(clip, width=1280, height=720)
+            clip.set_output(0)
+            """;
+        var cropAfterResize = SmartScriptEditor.ApplyCrop(cropResizeScript, 0, new CropRect(4, 4, 0, 0), isAbsolute: true, 1280, 720);
+        Assert.False(cropAfterResize.UpdatedInPlace);
+        Assert.Contains("clip = core.std.CropRel(clip, left=2, right=2)", cropAfterResize.UpdatedScript);
+        Assert.Contains("cropped = core.std.CropAbs(clip, width=1272, height=720, left=4, top=0)", cropAfterResize.UpdatedScript);
+
+        // 4. RepairScriptBuilder respects existing `import havsfunc as hf` alias
+        const string hfScript = "import vapoursynth as vs\nimport havsfunc as hf\ncore = vs.core\nsrc = core.std.BlankClip()\nsrc.set_output(0)\n";
+        var qtgmcRes = RepairScriptBuilder.ApplyWizard(
+            hfScript, 0, new RepairWizardOptions(null, DirtyEdgeRepairMode.CropOnly, Deinterlace: RepairDeinterlacePreset.Qtgmc));
+        Assert.Contains("hf.QTGMC(", qtgmcRes.UpdatedScript);
+        Assert.DoesNotContain("haf.QTGMC(", qtgmcRes.UpdatedScript);
+
+        // 5. Bypass/unbypass managed FrameInfo guard + BuildNodeCompareScript line shift after A/B compare
+        const string baseTwo = "import vapoursynth as vs\ncore = vs.core\nsrc = core.std.BlankClip()\nflt = src.std.BoxBlur()\nflt.set_output(0)\n";
+        var withFi = SmartScriptEditor.ToggleFrameInfo(baseTwo).UpdatedScript;
+        var fiNodes = ScriptPipeline.ExtractNodes(withFi);
+        var fiNode = fiNodes[^1];
+        var fiBypassed = SmartScriptEditor.ToggleBypassNode(withFi, fiNode).UpdatedScript;
+        Assert.Contains("# [vsscope:bypass] if ", fiBypassed);
+        var fiRestored = SmartScriptEditor.ToggleBypassNode(fiBypassed, ScriptPipeline.ExtractNodes(fiBypassed)[^1]).UpdatedScript;
+        Assert.DoesNotContain("# [vsscope:bypass]", fiRestored);
+
+        var withAb = SmartScriptEditor.ToggleBeforeAfterCompare(baseTwo, 4).UpdatedScript;
+        var abNodes = ScriptPipeline.ExtractNodes(withAb).Where(static n => !n.IsBypassed).ToList();
+        var fltAbNode = abNodes.First(static n => n.Name == "flt");
+        var nodeCmp = SmartScriptEditor.BuildNodeCompareScript(withAb, fltAbNode);
+        Assert.NotNull(nodeCmp);
+        Assert.Contains("__vsscope_before = src", nodeCmp!.Script);
+        Assert.Contains("__vsscope_after = flt", nodeCmp.Script);
+
+        // 6. CompletionHelper: `vs.core.` returns plugins & QuerySignatureHelp ignores `#` comments
+        PluginDescriptor[] plugins =
+        [
+            new("std", "com.vapoursynth.std", "Standard",
+            [
+                new("CropRel", "clip:vnode;left:int:opt;right:int:opt;any:int:opt;", "clip:vnode;")
+            ])
+        ];
+        var vsCoreComp = CompletionHelper.Query("import vapoursynth as vs\nclip = vs.core.st", "import vapoursynth as vs\nclip = vs.core.st".Length, plugins);
+        Assert.Contains(vsCoreComp.Items, static i => i.Label == "std");
+
+        const string sigWithComment = "clip = core.std.CropRel(\n    src,  # note: (fake, comment)\n    right=";
+        var sig = CompletionHelper.QuerySignatureHelp(sigWithComment, sigWithComment.Length, plugins);
+        Assert.NotNull(sig);
+        Assert.Equal("std.CropRel", sig!.FullName);
+        Assert.Equal(2, sig.ActiveParameterIndex);
+
+        // 7. VapourSynthStubGenerator: typed `any:int:opt` must NOT be dropped into `**kwargs`
+        var stub = VapourSynthStubGenerator.Generate(plugins);
+        Assert.Contains("any: int | None = ...", stub);
+        Assert.DoesNotContain("**kwargs: Any", stub);
+
+        // 8. ComparisonNamingRule: post-truncation Windows reserved device name guard
+        var namingOpts = new ComparisonNamingOptions("{file}");
+        var longCon = "CON" + new string(' ', 220) + "tail";
+        var rule = new ComparisonNamingRule(namingOpts, "doc.vpy", longCon, "enc");
+        var fileName = rule.BuildFileName(1, 0, 1, "Source", longCon);
+        Assert.False(string.Equals(Path.GetFileNameWithoutExtension(fileName), "CON", StringComparison.OrdinalIgnoreCase));
+
+        // 9. PreviewStepSize & ChapterHelper safety
+        var step = new PreviewStepSize { IsTimeMode = false };
+        step.SetActiveValue(double.PositiveInfinity);
+        Assert.Equal(PreviewStepSize.MinFrames, step.Frames);
+        step.IsTimeMode = true;
+        step.SetSeconds(3600.0);
+        Assert.True(step.ResolveFrameStep(1e9) > 0);
+
+        var chapters = new List<ChapterEntry> { new(0, "Intro") };
+        ChapterHelper.Upsert(chapters, 0, "Opening\r\nInjected");
+        Assert.Equal("Opening  Injected", chapters[0].Name);
+
+        // 10. SharedFrameBuffer.CopyToStrided rejects negative dimensions
+        using var shm = new SharedFrameBuffer();
+        shm.EnsureCapacity(64);
+        var buf = new byte[64];
+        unsafe
+        {
+            fixed (byte* p = buf)
+            {
+                var ptr = (IntPtr)p;
+                Assert.Throws<ArgumentOutOfRangeException>(() => shm.CopyToStrided(ptr, -1, 2, 16));
+                Assert.Throws<ArgumentOutOfRangeException>(() => shm.CopyToStrided(ptr, 2, -1, 16));
+            }
+        }
+    }
 }

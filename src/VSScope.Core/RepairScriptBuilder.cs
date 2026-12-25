@@ -115,7 +115,7 @@ public static class RepairScriptBuilder
                 break;
             case RepairDeinterlacePreset.Qtgmc:
                 imports.Add("import havsfunc as haf");
-                lines.Add($"{{target}} = haf.QTGMC({cur}, Preset=\"Slow\", TFF=True, FPSDivisor=2)");
+                lines.Add($"{{target}} = {{alias}}.QTGMC({cur}, Preset=\"Slow\", TFF=True, FPSDivisor=2)");
                 cur = "{target}";
                 break;
         }
@@ -199,7 +199,7 @@ public static class RepairScriptBuilder
             return ScriptPipeline.BuildDraftForMediaFile(m2tsPaths[0]);
         }
 
-        static string Esc(string p) => p.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        static string Esc(string p) => p.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("import vapoursynth as vs");
         sb.AppendLine("from vsview import set_output");
@@ -259,10 +259,11 @@ public static class RepairScriptBuilder
             static ushort ReadBe16(byte[] b, int o) =>
                 (ushort)((b[o] << 8) | b[o + 1]);
 
-            var playListStart = (int)ReadBe32(bytes, 8);
-            if (playListStart <= 0 || playListStart + 10 > bytes.Length) return [];
-            var numPlayItems = ReadBe16(bytes, playListStart + 6);
-            var pos = playListStart + 10;
+            var playListStart = ReadBe32(bytes, 8);
+            if (playListStart == 0 || (ulong)playListStart + 10 > (ulong)bytes.Length) return [];
+            var plOff = (int)playListStart;
+            var numPlayItems = ReadBe16(bytes, plOff + 6);
+            var pos = plOff + 10;
 
             var playlistDir = Path.GetDirectoryName(mplsPath);
             var bdmvDir = playlistDir is not null ? Path.GetDirectoryName(playlistDir) : null;

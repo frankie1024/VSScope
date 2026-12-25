@@ -1433,7 +1433,8 @@ impl VulkanVideoPipeline {
             target_peak_nits: view.target_peak_nits,
             source_peak_nits: color
                 .max_cll
-                .or(color.mastering_max_luminance)
+                .filter(|&v| v.is_finite() && v > 1.0)
+                .or_else(|| color.mastering_max_luminance.filter(|&v| v.is_finite() && v > 1.0))
                 .unwrap_or(1000.0),
             subpixel_x: view.subpixel_offset_x,
             subpixel_y: view.subpixel_offset_y,
@@ -1547,7 +1548,7 @@ impl VulkanVideoPipeline {
                 }
 
                 let mut to_read = Vec::with_capacity(4);
-                for (p, img) in self.plane_imgs.iter_mut().enumerate() {
+                for (p, img) in self.plane_imgs.iter().enumerate() {
                     let old = if p < num_planes {
                         vk::ImageLayout::TRANSFER_DST_OPTIMAL
                     } else if img.layout == vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL {
@@ -1566,7 +1567,6 @@ impl VulkanVideoPipeline {
                         },
                         vk::AccessFlags::SHADER_READ,
                     ));
-                    img.layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
                 }
                 if has_alpha_upload || self.alpha_img.layout != vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL {
                     to_read.push(image_barrier(
@@ -1584,7 +1584,6 @@ impl VulkanVideoPipeline {
                         },
                         vk::AccessFlags::SHADER_READ,
                     ));
-                    self.alpha_img.layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
                 }
                 if !to_read.is_empty() {
                     self.device.cmd_pipeline_barrier(
@@ -1614,18 +1613,16 @@ impl VulkanVideoPipeline {
                     &[],
                     &[b],
                 );
-                self.alpha_img.layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
             }
 
             // Transition output image into GENERAL for storage write.
             let (out_vk_img, out_old_layout) = if using_external {
                 #[cfg(windows)]
                 {
-                    let surf = self.ext_surface.as_mut().expect("external surface");
+                    let surf = self.ext_surface.as_ref().expect("external surface");
                     let old = if surf.initialized {
                         vk::ImageLayout::GENERAL
                     } else {
-                        surf.initialized = true;
                         vk::ImageLayout::UNDEFINED
                     };
                     (surf.image, old)
@@ -1635,13 +1632,9 @@ impl VulkanVideoPipeline {
                     unreachable!()
                 }
             } else if use_fp16_out {
-                let old = self.out_img_fp16.layout;
-                self.out_img_fp16.layout = vk::ImageLayout::GENERAL;
-                (self.out_img_fp16.image, old)
+                (self.out_img_fp16.image, self.out_img_fp16.layout)
             } else {
-                let old = self.out_img.layout;
-                self.out_img.layout = vk::ImageLayout::GENERAL;
-                (self.out_img.image, old)
+                (self.out_img.image, self.out_img.layout)
             };
 
             let out_to_general = image_barrier(
@@ -1733,13 +1726,7 @@ impl VulkanVideoPipeline {
                     self.readback_buf.buffer,
                     &[copy],
                 );
-                if !using_external {
-                    if use_fp16_out {
-                        self.out_img_fp16.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
-                    } else {
-                        self.out_img.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
-                    }
-                } else {
+                if using_external {
                     let back = image_barrier(
                         out_vk_img,
                         vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
@@ -1780,40 +1767,71 @@ impl VulkanVideoPipeline {
 
             self.device.end_command_buffer(self.command_buffer)?;
 
-            #[cfg(windows)]
-            if using_external {
-                let surf = self.ext_surface.as_ref().expect("external surface");
-                let syncs = [surf.memory];
-                let keys = [0u64];
-                // Finite 5 s timeout avoids permanent deadlock / GPU TDR if UI fails to release key 0.
-                let timeouts = [5_000u32];
-                let mut km = vk::Win32KeyedMutexAcquireReleaseInfoKHR::default()
-                    .acquire_syncs(&syncs)
-                    .acquire_keys(&keys)
-                    .acquire_timeouts(&timeouts)
-                    .release_syncs(&syncs)
-                    .release_keys(&keys);
-                let submit = vk::SubmitInfo::default()
-                    .push_next(&mut km)
-                    .command_buffers(std::slice::from_ref(&self.command_buffer));
-                self.device.queue_submit(self.queue, &[submit], self.fence)?;
-            } else {
-                let submit = vk::SubmitInfo::default()
-                    .command_buffers(std::slice::from_ref(&self.command_buffer));
-                self.device.queue_submit(self.queue, &[submit], self.fence)?;
-            }
+            let submit_res = (|| -> Result<(), vk::Result> {
+                #[cfg(windows)]
+                if using_external {
+                    let surf = self.ext_surface.as_ref().expect("external surface");
+                    let syncs = [surf.memory];
+                    let keys = [0u64];
+                    // Finite 5 s timeout avoids permanent deadlock / GPU TDR if UI fails to release key 0.
+                    let timeouts = [5_000u32];
+                    let mut km = vk::Win32KeyedMutexAcquireReleaseInfoKHR::default()
+                        .acquire_syncs(&syncs)
+                        .acquire_keys(&keys)
+                        .acquire_timeouts(&timeouts)
+                        .release_syncs(&syncs)
+                        .release_keys(&keys);
+                    let submit = vk::SubmitInfo::default()
+                        .push_next(&mut km)
+                        .command_buffers(std::slice::from_ref(&self.command_buffer));
+                    self.device.queue_submit(self.queue, &[submit], self.fence)?;
+                } else {
+                    let submit = vk::SubmitInfo::default()
+                        .command_buffers(std::slice::from_ref(&self.command_buffer));
+                    self.device.queue_submit(self.queue, &[submit], self.fence)?;
+                }
 
-            #[cfg(not(windows))]
-            {
-                let submit = vk::SubmitInfo::default()
-                    .command_buffers(std::slice::from_ref(&self.command_buffer));
-                self.device.queue_submit(self.queue, &[submit], self.fence)?;
-            }
+                #[cfg(not(windows))]
+                {
+                    let submit = vk::SubmitInfo::default()
+                        .command_buffers(std::slice::from_ref(&self.command_buffer));
+                    self.device.queue_submit(self.queue, &[submit], self.fence)?;
+                }
 
-            self.device.wait_for_fences(&[self.fence], true, u64::MAX)?;
+                self.device.wait_for_fences(&[self.fence], true, u64::MAX)
+            })();
+
+            if let Err(err) = submit_res {
+                if need_upload {
+                    self.last_uploaded_key = None;
+                }
+                return Err(err.into());
+            }
         }
+        // Commit tracked Vulkan image layouts only after fence completion.
         if need_upload {
+            for img in &mut self.plane_imgs {
+                img.layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+            }
             self.last_uploaded_key = full_key;
+        }
+        self.alpha_img.layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+        if using_external {
+            #[cfg(windows)]
+            if let Some(surf) = self.ext_surface.as_mut() {
+                surf.initialized = true;
+            }
+        } else {
+            let final_layout = if need_readback {
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL
+            } else {
+                vk::ImageLayout::GENERAL
+            };
+            if use_fp16_out {
+                self.out_img_fp16.layout = final_layout;
+            } else {
+                self.out_img.layout = final_layout;
+            }
         }
         let dispatch_ms = t_disp0.elapsed().as_secs_f64() * 1000.0;
 
@@ -2013,8 +2031,6 @@ impl VulkanVideoPipeline {
                     &[],
                     &[back],
                 );
-            } else {
-                self.out_img.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
             }
             self.device.end_command_buffer(self.command_buffer)?;
 
@@ -2047,6 +2063,9 @@ impl VulkanVideoPipeline {
                 self.device.queue_submit(self.queue, &[submit], self.fence)?;
             }
             self.device.wait_for_fences(&[self.fence], true, u64::MAX)?;
+        }
+        if !using_ext {
+            self.out_img.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
         }
 
         let raw = self.output_rgba_slice(copy_w, copy_h);
@@ -2171,8 +2190,6 @@ impl VulkanVideoPipeline {
                     &[],
                     &[back],
                 );
-            } else {
-                self.out_img.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
             }
             self.device.end_command_buffer(self.command_buffer)?;
 
@@ -2205,6 +2222,9 @@ impl VulkanVideoPipeline {
                 self.device.queue_submit(self.queue, &[submit], self.fence)?;
             }
             self.device.wait_for_fences(&[self.fence], true, u64::MAX)?;
+        }
+        if !using_ext {
+            self.out_img.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
         }
 
         let rgba = self.output_rgba_slice(out_w, out_h).to_vec();
@@ -2596,6 +2616,7 @@ impl VulkanVideoPipeline {
                     true,
                 )?;
                 total_upload_ms += t.upload_ms;
+                self.slot_a_key = None;
                 ensure_slot_image(&self.device, &self.mem_props, &mut self.slot_a_img, w, h)?;
                 copy_image_to_sampled(
                     &self.device,
@@ -2636,6 +2657,7 @@ impl VulkanVideoPipeline {
                 true,
             )?;
             total_upload_ms += t.upload_ms;
+            self.slot_b_key = None;
             ensure_slot_image(&self.device, &self.mem_props, &mut self.slot_b_img, b_w, b_h)?;
             copy_image_to_sampled(
                 &self.device,
@@ -2839,9 +2861,7 @@ impl VulkanVideoPipeline {
                     self.readback_buf.buffer,
                     &[copy],
                 );
-                if !using_external {
-                    self.out_img.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
-                } else {
+                if using_external {
                     let back = image_barrier(
                         out_vk_img,
                         vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
@@ -2909,6 +2929,18 @@ impl VulkanVideoPipeline {
                 self.device.queue_submit(self.queue, &[submit], self.fence)?;
             }
             self.device.wait_for_fences(&[self.fence], true, u64::MAX)?;
+        }
+        if using_external {
+            #[cfg(windows)]
+            if let Some(surf) = self.ext_surface.as_mut() {
+                surf.initialized = true;
+            }
+        } else {
+            self.out_img.layout = if need_readback {
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL
+            } else {
+                vk::ImageLayout::GENERAL
+            };
         }
         let dispatch_ms = t_disp0.elapsed().as_secs_f64() * 1000.0;
 
@@ -3018,6 +3050,7 @@ impl VulkanVideoPipeline {
                     unsafe { old.destroy(&self.device) };
                 }
                 self.bound_out_view = vk::ImageView::null();
+                self.last_out_dims = (0, 0);
             }
             return Ok(true);
         }
@@ -3038,19 +3071,19 @@ impl VulkanVideoPipeline {
             unsafe { self.out_img.destroy(&self.device) };
             self.out_img = next;
             self.bound_out_view = vk::ImageView::null();
+            self.last_out_dims = (0, 0);
         }
         Ok(false)
     }
 
-    fn acquire_output_view_and_layout(&mut self, using_external: bool) -> (vk::Image, vk::ImageView, vk::ImageLayout) {
+    fn acquire_output_view_and_layout(&self, using_external: bool) -> (vk::Image, vk::ImageView, vk::ImageLayout) {
         if using_external {
             #[cfg(windows)]
             {
-                let surf = self.ext_surface.as_mut().expect("external surface");
+                let surf = self.ext_surface.as_ref().expect("external surface");
                 let old = if surf.initialized {
                     vk::ImageLayout::GENERAL
                 } else {
-                    surf.initialized = true;
                     vk::ImageLayout::UNDEFINED
                 };
                 (surf.image, surf.view, old)
@@ -3060,9 +3093,7 @@ impl VulkanVideoPipeline {
                 unreachable!()
             }
         } else {
-            let old = self.out_img.layout;
-            self.out_img.layout = vk::ImageLayout::GENERAL;
-            (self.out_img.image, self.out_img.view, old)
+            (self.out_img.image, self.out_img.view, self.out_img.layout)
         }
     }
 }
@@ -3176,13 +3207,12 @@ fn copy_image_to_sampled(
             &[],
             &[post],
         );
-        src.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
-        dst.layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
-
         device.end_command_buffer(cmd)?;
         let submit = vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&cmd));
         device.queue_submit(queue, &[submit], fence)?;
         device.wait_for_fences(&[fence], true, u64::MAX)?;
+        src.layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+        dst.layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
     }
     Ok(())
 }

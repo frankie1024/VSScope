@@ -10,6 +10,7 @@ public sealed class LatestWinsScheduler<T> : IDisposable
     private bool _hasPending;
     private bool _running;
     private bool _disposed;
+    private bool _ctsDisposed;
 
     public LatestWinsScheduler(Func<T, CancellationToken, Task> handler, Action<Exception>? onError = null)
     {
@@ -81,15 +82,23 @@ public sealed class LatestWinsScheduler<T> : IDisposable
         }
         finally
         {
+            bool disposeCts;
             lock (_lock)
             {
                 _running = false;
+                disposeCts = _disposed && !_ctsDisposed;
+                if (disposeCts) _ctsDisposed = true;
+            }
+            if (disposeCts)
+            {
+                _cts.Dispose();
             }
         }
     }
 
     public void Dispose()
     {
+        bool disposeNow;
         lock (_lock)
         {
             if (_disposed) return;
@@ -97,7 +106,12 @@ public sealed class LatestWinsScheduler<T> : IDisposable
             _hasPending = false;
             _pending = default;
             _cts.Cancel();
+            disposeNow = !_running && !_ctsDisposed;
+            if (disposeNow) _ctsDisposed = true;
         }
-        _cts.Dispose();
+        if (disposeNow)
+        {
+            _cts.Dispose();
+        }
     }
 }

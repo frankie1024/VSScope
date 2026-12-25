@@ -42,8 +42,9 @@ public static partial class CompletionHelper
         var beforeCaret = scriptText[lineStart..clamped];
 
         // Case 1: core.<ns>.<prefix> or <clipVar>.<ns>.<prefix> -> functions in namespace <ns>
+        // Note: `vs.core.<prefix>` matches TwoDotRegex with ns == "core" and must fall through to Case 2.
         var m2 = TwoDotRegex().Match(beforeCaret);
-        if (m2.Success)
+        if (m2.Success && !m2.Groups[2].Value.Equals("core", StringComparison.Ordinal))
         {
             var ns = m2.Groups[2].Value;
             var prefix = m2.Groups[3].Value;
@@ -125,6 +126,9 @@ public static partial class CompletionHelper
 
         var clamped = Math.Clamp(caretOffset, 0, scriptText.Length);
         var scanStart = Math.Max(0, clamped - 512);
+        // Strip `#` comments forward line-by-line (replacing with spaces to keep offsets identical)
+        // so parentheses, commas, or quotes inside comments cannot corrupt backward paren scanning.
+        var sanitized = MaskCommentsPreservingLength(scriptText, scanStart, clamped);
 
         // Walk backward to find the enclosing unmatched '(' of a function call.
         var depth = 0;
@@ -134,11 +138,11 @@ public static partial class CompletionHelper
         var inSingle = false;
         var inDouble = false;
 
-        for (var i = clamped - 1; i >= scanStart; i--)
+        for (var i = sanitized.Length - 1; i >= 0; i--)
         {
-            var ch = scriptText[i];
-            if (ch == '\'' && !inDouble && !IsEscaped(scriptText, i)) { inSingle = !inSingle; continue; }
-            if (ch == '"' && !inSingle && !IsEscaped(scriptText, i)) { inDouble = !inDouble; continue; }
+            var ch = sanitized[i];
+            if (ch == '\'' && !inDouble && !IsEscaped(sanitized, i)) { inSingle = !inSingle; continue; }
+            if (ch == '"' && !inSingle && !IsEscaped(sanitized, i)) { inDouble = !inDouble; continue; }
             if (inSingle || inDouble) continue;
 
             if (ch is ')' or ']' or '}')
@@ -151,7 +155,7 @@ public static partial class CompletionHelper
                 {
                     if (ch == '(')
                     {
-                        openParen = i;
+                        openParen = scanStart + i;
                         break;
                     }
                     return null;
@@ -161,7 +165,7 @@ public static partial class CompletionHelper
             else if (ch == ',' && depth == 0)
             {
                 commasAtTop++;
-                if (lastTopComma < 0) lastTopComma = i;
+                if (lastTopComma < 0) lastTopComma = scanStart + i;
             }
         }
 
@@ -188,7 +192,9 @@ public static partial class CompletionHelper
         var implicitClipOffset = (!isCore && rawParams.Length > 0 && rawParams[0].Contains(":vnode", StringComparison.OrdinalIgnoreCase)) ? 1 : 0;
 
         var argSliceStart = lastTopComma >= 0 ? lastTopComma + 1 : openParen + 1;
-        var currentArgText = scriptText[argSliceStart..clamped];
+        var currentArgText = argSliceStart >= scanStart && argSliceStart <= clamped
+            ? sanitized[(argSliceStart - scanStart)..]
+            : scriptText[argSliceStart..clamped];
         var kwMatch = KeywordArgRegex().Match(currentArgText);
 
         var activeIdx = commasAtTop + implicitClipOffset;
@@ -203,6 +209,38 @@ public static partial class CompletionHelper
         else activeIdx = Math.Clamp(activeIdx, 0, rawParams.Length - 1);
 
         return new SignatureHelpInfo($"{plugin.Namespace}.{func.Name}", rawParams, activeIdx, func.ReturnType);
+    }
+
+    private static string MaskCommentsPreservingLength(string text, int start, int end)
+    {
+        var lineStart = start > 0 ? text.LastIndexOf('\n', start - 1) + 1 : 0;
+        var buf = new char[end - start];
+        var inSingle = false;
+        var inDouble = false;
+        var inComment = false;
+
+        for (var i = lineStart; i < end; i++)
+        {
+            var ch = text[i];
+            if (ch == '\n')
+            {
+                inSingle = false;
+                inDouble = false;
+                inComment = false;
+            }
+            else if (!inComment)
+            {
+                if (ch == '\'' && !inDouble && !IsEscaped(text, i)) inSingle = !inSingle;
+                else if (ch == '"' && !inSingle && !IsEscaped(text, i)) inDouble = !inDouble;
+                else if (ch == '#' && !inSingle && !inDouble) inComment = true;
+            }
+
+            if (i >= start)
+            {
+                buf[i - start] = inComment ? ' ' : ch;
+            }
+        }
+        return new string(buf);
     }
 
     private static bool IsEscaped(string text, int index)

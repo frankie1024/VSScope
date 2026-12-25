@@ -107,6 +107,27 @@ mod platform {
                 ));
             }
             use std::os::unix::fs::OpenOptionsExt;
+            #[cfg(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "freebsd",
+                target_os = "openbsd",
+                target_os = "netbsd"
+            ))]
+            const O_NOFOLLOW: i32 = 0x0100;
+            #[cfg(all(
+                target_os = "linux",
+                any(target_arch = "aarch64", target_arch = "arm")
+            ))]
+            const O_NOFOLLOW: i32 = 0x10000;
+            #[cfg(not(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "freebsd",
+                target_os = "openbsd",
+                target_os = "netbsd",
+                all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm"))
+            )))]
             const O_NOFOLLOW: i32 = 0x20000;
             let file = OpenOptions::new()
                 .read(true)

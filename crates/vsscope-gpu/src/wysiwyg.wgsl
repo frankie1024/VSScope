@@ -410,13 +410,13 @@ fn main(
 
     var src_y_int = i32(gid.y);
     if (u.separate_fields != 0u) {
-        let top_h = i32((u.height + 1u) >> 1u);
         let is_bff = u.field_based == 1;
-        let in_first = src_y_int < top_h;
+        let first_h = select(i32((u.height + 1u) >> 1u), i32(u.height >> 1u), is_bff);
+        let in_first = src_y_int < first_h;
         let first_parity = select(0, 1, is_bff);
         let second_parity = 1 - first_parity;
         src_y_int = select(
-            (src_y_int - top_h) * 2 + second_parity,
+            (src_y_int - first_h) * 2 + second_parity,
             src_y_int * 2 + first_parity,
             in_first
         );
@@ -489,8 +489,10 @@ fn main(
             var chroma_low = false;
             var chroma_high = false;
             if (u.color_family == 3u) {
-                let cc = chroma_coord(px, py);
-                let uv = sample_chroma_pair(cc, false);
+                let cc = chroma_coord(f32(gid.x), f32(src_y_int));
+                let cx = i32(round(cc.x));
+                let cy = i32(round(cc.y));
+                let uv = vec2<f32>(read_elem_p1(cx, cy), read_elem_p2(cx, cy));
                 if (u.sample_type == 1u) {
                     chroma_low = uv.x < -0.5001 || uv.y < -0.5001;
                     chroma_high = uv.x > 0.5001 || uv.y > 0.5001;
@@ -517,7 +519,13 @@ fn main(
         }
     } else if (u.color_family == 2u) {
         let raw_rgb = sample_rgb(px, py, i32(gid.x), src_y_int, has_shift);
-        rgb = select(raw_rgb / max_int, raw_rgb, u.sample_type == 1u);
+        if (u.sample_type == 1u) {
+            rgb = raw_rgb;
+        } else if (u.full_range != 0u) {
+            rgb = raw_rgb / max_int;
+        } else {
+            rgb = (raw_rgb - vec3<f32>(16.0 * scale_bits)) / (219.0 * scale_bits);
+        }
     } else if (u.color_family == 1u) {
         let raw_y = sample_p0(px, py, i32(gid.x), src_y_int, has_shift);
         let y_norm = select(
@@ -641,29 +649,30 @@ fn main(
         rgb = sol;
     } else if (u.display_filter == 3u) {
         let ix = i32(gid.x);
+        let y_step = select(1, 2, u.separate_fields != 0u);
         let inv = select(1.0 / max_int, 1.0, u.sample_type == 1u);
         var tl: f32; var tc: f32; var tr: f32;
         var ml: f32; var mr: f32;
         var bl: f32; var bc: f32; var br: f32;
         if (u.color_family == 2u) {
             let w709 = vec3<f32>(0.2126, 0.7152, 0.0722);
-            tl = dot(vec3<f32>(read_elem_p0(ix - 1, src_y_int - 1), read_elem_p1(ix - 1, src_y_int - 1), read_elem_p2(ix - 1, src_y_int - 1)), w709) * inv;
-            tc = dot(vec3<f32>(read_elem_p0(ix,     src_y_int - 1), read_elem_p1(ix,     src_y_int - 1), read_elem_p2(ix,     src_y_int - 1)), w709) * inv;
-            tr = dot(vec3<f32>(read_elem_p0(ix + 1, src_y_int - 1), read_elem_p1(ix + 1, src_y_int - 1), read_elem_p2(ix + 1, src_y_int - 1)), w709) * inv;
-            ml = dot(vec3<f32>(read_elem_p0(ix - 1, src_y_int),     read_elem_p1(ix - 1, src_y_int),     read_elem_p2(ix - 1, src_y_int)),     w709) * inv;
-            mr = dot(vec3<f32>(read_elem_p0(ix + 1, src_y_int),     read_elem_p1(ix + 1, src_y_int),     read_elem_p2(ix + 1, src_y_int)),     w709) * inv;
-            bl = dot(vec3<f32>(read_elem_p0(ix - 1, src_y_int + 1), read_elem_p1(ix - 1, src_y_int + 1), read_elem_p2(ix - 1, src_y_int + 1)), w709) * inv;
-            bc = dot(vec3<f32>(read_elem_p0(ix,     src_y_int + 1), read_elem_p1(ix,     src_y_int + 1), read_elem_p2(ix,     src_y_int + 1)), w709) * inv;
-            br = dot(vec3<f32>(read_elem_p0(ix + 1, src_y_int + 1), read_elem_p1(ix + 1, src_y_int + 1), read_elem_p2(ix + 1, src_y_int + 1)), w709) * inv;
+            tl = dot(vec3<f32>(read_elem_p0(ix - 1, src_y_int - y_step), read_elem_p1(ix - 1, src_y_int - y_step), read_elem_p2(ix - 1, src_y_int - y_step)), w709) * inv;
+            tc = dot(vec3<f32>(read_elem_p0(ix,     src_y_int - y_step), read_elem_p1(ix,     src_y_int - y_step), read_elem_p2(ix,     src_y_int - y_step)), w709) * inv;
+            tr = dot(vec3<f32>(read_elem_p0(ix + 1, src_y_int - y_step), read_elem_p1(ix + 1, src_y_int - y_step), read_elem_p2(ix + 1, src_y_int - y_step)), w709) * inv;
+            ml = dot(vec3<f32>(read_elem_p0(ix - 1, src_y_int),          read_elem_p1(ix - 1, src_y_int),          read_elem_p2(ix - 1, src_y_int)),          w709) * inv;
+            mr = dot(vec3<f32>(read_elem_p0(ix + 1, src_y_int),          read_elem_p1(ix + 1, src_y_int),          read_elem_p2(ix + 1, src_y_int)),          w709) * inv;
+            bl = dot(vec3<f32>(read_elem_p0(ix - 1, src_y_int + y_step), read_elem_p1(ix - 1, src_y_int + y_step), read_elem_p2(ix - 1, src_y_int + y_step)), w709) * inv;
+            bc = dot(vec3<f32>(read_elem_p0(ix,     src_y_int + y_step), read_elem_p1(ix,     src_y_int + y_step), read_elem_p2(ix,     src_y_int + y_step)), w709) * inv;
+            br = dot(vec3<f32>(read_elem_p0(ix + 1, src_y_int + y_step), read_elem_p1(ix + 1, src_y_int + y_step), read_elem_p2(ix + 1, src_y_int + y_step)), w709) * inv;
         } else {
-            tl = read_elem_p0(ix - 1, src_y_int - 1) * inv;
-            tc = read_elem_p0(ix,     src_y_int - 1) * inv;
-            tr = read_elem_p0(ix + 1, src_y_int - 1) * inv;
-            ml = read_elem_p0(ix - 1, src_y_int)     * inv;
-            mr = read_elem_p0(ix + 1, src_y_int)     * inv;
-            bl = read_elem_p0(ix - 1, src_y_int + 1) * inv;
-            bc = read_elem_p0(ix,     src_y_int + 1) * inv;
-            br = read_elem_p0(ix + 1, src_y_int + 1) * inv;
+            tl = read_elem_p0(ix - 1, src_y_int - y_step) * inv;
+            tc = read_elem_p0(ix,     src_y_int - y_step) * inv;
+            tr = read_elem_p0(ix + 1, src_y_int - y_step) * inv;
+            ml = read_elem_p0(ix - 1, src_y_int)          * inv;
+            mr = read_elem_p0(ix + 1, src_y_int)          * inv;
+            bl = read_elem_p0(ix - 1, src_y_int + y_step) * inv;
+            bc = read_elem_p0(ix,     src_y_int + y_step) * inv;
+            br = read_elem_p0(ix + 1, src_y_int + y_step) * inv;
         }
         let gx = -tl - 2.0 * ml - bl + tr + 2.0 * mr + br;
         let gy = -tl - 2.0 * tc - tr + bl + 2.0 * bc + br;
@@ -691,6 +700,7 @@ fn main(
     let is_exact_rgb8_passthrough = u.color_family == 2u
         && u.sample_type == 0u
         && u.bits_per_sample == 8u
+        && u.full_range != 0u
         && !has_shift
         && u.tone_map_mode == 0u
         && u.display_filter == 0u

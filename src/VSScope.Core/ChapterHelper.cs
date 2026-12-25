@@ -51,8 +51,10 @@ public static partial class ChapterHelper
         var results = new List<ChapterEntry>(times.Count);
         foreach (var (id, seconds) in times)
         {
-            var frameLong = (long)Math.Round(Math.Max(0.0, seconds) * fps, MidpointRounding.AwayFromZero);
-            var frame = (uint)Math.Clamp(frameLong, 0L, maxFrame);
+            var rawFrame = Math.Round(Math.Max(0.0, seconds) * fps, MidpointRounding.AwayFromZero);
+            var frame = double.IsFinite(rawFrame)
+                ? (uint)Math.Clamp(rawFrame, 0.0, (double)maxFrame)
+                : maxFrame;
             var name = names.TryGetValue(id, out var n) && !string.IsNullOrWhiteSpace(n)
                 ? n
                 : $"Chapter {id}";
@@ -87,7 +89,11 @@ public static partial class ChapterHelper
         {
             if (!string.IsNullOrWhiteSpace(name))
             {
-                chapters[idx] = new ChapterEntry(frameNumber, name.Trim());
+                var cleanName = name.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (!string.IsNullOrWhiteSpace(cleanName))
+                {
+                    chapters[idx] = new ChapterEntry(frameNumber, cleanName);
+                }
             }
             return;
         }

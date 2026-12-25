@@ -1994,4 +1994,82 @@ shifted.set_output(1)
         assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n");
         let _ = std::fs::remove_file(&tmp);
     }
+
+    #[test]
+    fn redteam_regressions_props_autocrop_float_chroma_hdr_and_diagnostics() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let runtime = VsRuntime::load(None).expect("load VS");
+
+        // 1. DT_UTF8 vs DT_BINARY frame properties, MaxCLL=0 fallback to MasteringDisplayMaxLuminance,
+        //    all-black frame skipped by detect_auto_crop, and float YUV negative chroma dirty edge detection.
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+# Output 0: UTF-8 string + binary blob + MaxCLL=0 with MasteringDisplayMaxLuminance=4000
+p = core.std.BlankClip(width=64, height=64, format=vs.YUV420P8, length=2, color=[128, 128, 128])
+p = p.std.SetFrameProps(
+    _PictType="I",
+    CustomText="hello",
+    CustomBin=b"\x00\x01\x02\x03",
+    ContentLightLevelMax=0,
+    MasteringDisplayMaxLuminance=4000,
+)
+p.set_output(0)
+
+# Output 1: First frame all-black, remaining frames have 16px top/bottom letterbox
+black = core.std.BlankClip(width=128, height=96, format=vs.YUV420P8, length=4, color=[16, 128, 128])
+content = core.std.BlankClip(width=128, height=64, format=vs.YUV420P8, length=20, color=[180, 128, 128]).std.AddBorders(top=16, bottom=16, color=[16, 128, 128])
+letterboxed = black + content
+letterboxed.set_output(1)
+
+# Output 2: Float YUV444PS with negative chroma (-0.30) and dirty right edge (-0.10) on U plane
+y_f = core.std.BlankClip(width=64, height=48, format=vs.GRAYS, length=6, color=[0.5])
+u_f = core.std.BlankClip(width=63, height=48, format=vs.GRAYS, length=6, color=[-0.30]).std.AddBorders(right=1, color=[-0.10])
+v_f = core.std.BlankClip(width=64, height=48, format=vs.GRAYS, length=6, color=[0.0])
+yuv_f = core.std.ShufflePlanes([y_f, u_f, v_f], [0, 0, 0], vs.YUV)
+yuv_f.set_output(2)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "rt_regressions.vpy", None, false)
+            .expect("eval rt");
+
+        // Verify DT_UTF8 displays strings and DT_BINARY displays <binary N bytes>
+        let f0 = sess.get_frame(0, 0).expect("f0");
+        let props = f0.all_props();
+        let pict = props.iter().find(|e| e.key == "_PictType").expect("_PictType prop");
+        assert_eq!(pict.value, "I", "DT_UTF8 string must NOT render as binary");
+        let txt = props.iter().find(|e| e.key == "CustomText").expect("CustomText prop");
+        assert_eq!(txt.value, "hello");
+        let bin = props.iter().find(|e| e.key == "CustomBin").expect("CustomBin prop");
+        assert_eq!(bin.value, "<binary 4 bytes>");
+
+        // Verify MasteringDisplayMaxLuminance integer fallback
+        let c0 = f0.color_props();
+        assert_eq!(c0.max_cll, Some(0.0));
+        assert_eq!(c0.mastering_max_luminance, Some(4000.0));
+
+        // Verify all-black frames do not collapse detect_auto_crop to 0,0,0,0
+        let (crop, sampled) = autocrop::detect_auto_crop(&sess, 1, 12).expect("autocrop");
+        assert!(sampled > 0);
+        assert_eq!(crop.top, 16);
+        assert_eq!(crop.bottom, 16);
+
+        // Verify negative float chroma dirty edge detection
+        let rep_f = repair::scan_dirty_edges(&sess, 2, 6, 4).expect("float chroma dirty scan");
+        assert_eq!(rep_f.dirty_right, 1, "negative float chroma dirty edge must be detected");
+
+        // Verify diagnostics recognizes (a, b) = ... tuple unpacking & multi-module imports
+        let plugins = sess.introspect_plugins();
+        let diag_script = r#"
+import vapoursynth as vs, os
+core = vs.core
+(clip_a, clip_b) = (core.std.BlankClip(), core.std.BlankClip())
+[clip_c, clip_d] = [clip_a, clip_b]
+clip_d.set_output(0)
+"#;
+        let diags = diagnostics::diagnose_script(diag_script, "unpack.vpy", &plugins);
+        assert!(
+            diags.is_empty(),
+            "tuple/list unpacking and multi-module import must produce 0 diagnostics, got: {diags:?}"
+        );
+    }
 }

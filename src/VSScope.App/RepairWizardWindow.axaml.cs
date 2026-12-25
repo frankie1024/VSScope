@@ -10,7 +10,8 @@ public sealed partial class RepairWizardWindow : Window
     private string? _scanError;
     private readonly uint _subW;
     private readonly uint _subH;
-    private readonly Func<Task<DirtyEdgeReport?>>? _deepScanCallback;
+    private readonly Func<CancellationToken, Task<DirtyEdgeReport?>>? _deepScanCallback;
+    private CancellationTokenSource? _deepScanCts;
 
     public RepairWizardOptions? Result { get; private set; }
 
@@ -20,7 +21,7 @@ public sealed partial class RepairWizardWindow : Window
         DirtyEdgeReport? initialReport,
         uint subsamplingW,
         uint subsamplingH,
-        Func<Task<DirtyEdgeReport?>>? deepScanCallback,
+        Func<CancellationToken, Task<DirtyEdgeReport?>>? deepScanCallback,
         IReadOnlySet<string>? loadedPlugins = null)
     {
         _report = initialReport;
@@ -29,20 +30,36 @@ public sealed partial class RepairWizardWindow : Window
         _deepScanCallback = deepScanCallback;
         InitializeComponent();
 
+        Closed += (_, _) =>
+        {
+            var cts = Interlocked.Exchange(ref _deepScanCts, null);
+            try { cts?.Cancel(); } catch { }
+            cts?.Dispose();
+        };
+
+        string Badge(string label, string? requiredNs)
+        {
+            if (requiredNs is null || loadedPlugins is not { Count: > 0 } || loadedPlugins.Contains(requiredNs))
+            {
+                return label;
+            }
+            return $"{label}  ⚠ ({L.T("缺少", "missing")}: {requiredNs})";
+        }
+
         Title = L.T("画面诊断与修复向导 — VSScope", "Video Repair & Diagnostic Wizard — VSScope");
         TitleText.Text = L.T("组合脏边修复、反交错/IVTC、反锯齿与去色带", "Combine Dirty-Edge Fix, IVTC/Deinterlace, AA & Deband");
         DeepScanBtn.Content = L.T("深度扫描脏边 (24 帧)", "Deep Edge Scan (24f)");
         DeepScanBtn.IsVisible = deepScanCallback is not null;
 
         LblEdgeMode.Text = L.T("黑边/脏边处理", "Border / Edge Fix");
-        EdgeFixerItem.Content = L.T("edgefixer.Continuity（推荐，保持分辨率）", "edgefixer.Continuity (Recommended)");
-        FillBordersItem.Content = L.T("fb.FillBorders（fixborders 填充）", "fb.FillBorders (fixborders)");
+        EdgeFixerItem.Content = Badge(L.T("edgefixer.Continuity（推荐，保持分辨率）", "edgefixer.Continuity (Recommended)"), "edgefixer");
+        FillBordersItem.Content = Badge(L.T("fb.FillBorders（fixborders 填充）", "fb.FillBorders (fixborders)"), "fb");
         CropOnlyItem.Content = L.T("仅 std.CropRel（按模数额外裁掉脏边）", "Crop Only (std.CropRel mod-aligned)");
 
         LblDeinterlace.Text = L.T("反交错 / IVTC", "Deinterlace / IVTC");
         DeintNoneItem.Content = L.T("不处理", "None");
-        DeintVivtcItem.Content = L.T("vivtc IVTC（VFM + VDecimate 29.97→23.976）", "vivtc IVTC (VFM + VDecimate)");
-        DeintBwdifItem.Content = L.T("bwdif.Bwdif（快速高质量反交错）", "bwdif.Bwdif (Fast Deinterlace)");
+        DeintVivtcItem.Content = Badge(L.T("vivtc IVTC（VFM + VDecimate 29.97→23.976）", "vivtc IVTC (VFM + VDecimate)"), "vivtc");
+        DeintBwdifItem.Content = Badge(L.T("bwdif.Bwdif（快速高质量反交错）", "bwdif.Bwdif (Fast Deinterlace)"), "bwdif");
         DeintQtgmcItem.Content = L.T("havsfunc QTGMC（Slow，高质量）", "havsfunc QTGMC (Slow)");
 
         LblAa.Text = L.T("反锯齿 (AA)", "Anti-Aliasing (AA)");
@@ -52,8 +69,8 @@ public sealed partial class RepairWizardWindow : Window
 
         LblDeband.Text = L.T("去色带 (Deband)", "Deband");
         DebandNoneItem.Content = L.T("不处理", "None");
-        DebandF3kdbItem.Content = L.T("neo_f3kdb.Deband（经典动画去色带）", "neo_f3kdb.Deband");
-        DebandPlaceboItem.Content = L.T("placebo.Deband（GPU Vulkan 去色带）", "placebo.Deband");
+        DebandF3kdbItem.Content = Badge(L.T("neo_f3kdb.Deband（经典动画去色带）", "neo_f3kdb.Deband"), "neo_f3kdb");
+        DebandPlaceboItem.Content = Badge(L.T("placebo.Deband（GPU Vulkan 去色带）", "placebo.Deband"), "placebo");
 
         LblPreview.Text = L.T("将写入脚本的滤镜代码预览", "Preview of script snippet to insert");
         CancelBtn.Content = L.T("取消", "Cancel");
@@ -137,12 +154,18 @@ public sealed partial class RepairWizardWindow : Window
     private async void OnDeepScanClicked(object? sender, RoutedEventArgs e)
     {
         if (_deepScanCallback is null) return;
+        var cts = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _deepScanCts, cts);
+        try { prev?.Cancel(); } catch { }
+        prev?.Dispose();
+
         DeepScanBtn.IsEnabled = false;
         _scanError = null;
         EdgeSummaryText.Text = L.T("正在深度扫描 24 帧黑边与 Y/U/V 脏边...", "Running 24-frame deep border & dirty-edge scan...");
         try
         {
-            var scanned = await _deepScanCallback();
+            var scanned = await _deepScanCallback(cts.Token);
+            if (cts.IsCancellationRequested) return;
             if (scanned is not null)
             {
                 _report = scanned;
@@ -158,8 +181,15 @@ public sealed partial class RepairWizardWindow : Window
         }
         finally
         {
-            DeepScanBtn.IsEnabled = true;
-            UpdateSummaryAndPreview();
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _deepScanCts, null, cts), cts))
+            {
+                cts.Dispose();
+            }
+            if (IsVisible)
+            {
+                DeepScanBtn.IsEnabled = true;
+                UpdateSummaryAndPreview();
+            }
         }
     }
 

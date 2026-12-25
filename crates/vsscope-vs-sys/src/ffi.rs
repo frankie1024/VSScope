@@ -38,6 +38,10 @@ pub const PT_INT: c_int = 1;
 pub const PT_FLOAT: c_int = 2;
 pub const PT_DATA: c_int = 3;
 
+pub const DT_UNKNOWN: c_int = -1;
+pub const DT_BINARY: c_int = 0;
+pub const DT_UTF8: c_int = 1;
+
 pub const PE_SUCCESS: c_int = 0;
 
 #[repr(C)]

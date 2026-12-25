@@ -45,7 +45,32 @@ def run(cmd: list[str], cwd: Path = ROOT) -> None:
     subprocess.run(cmd, cwd=str(cwd), check=True)
 
 
-def build_binaries(rid: str, stage_bin: Path, version: str, self_contained: bool) -> None:
+def to_pep440_version(raw: str) -> str:
+    """Convert SemVer pre-release tags (e.g. 0.2.0-rc.1, 0.2.0-beta2) to PEP 440 (0.2.0rc1, 0.2.0b2)."""
+    v = raw.strip().lstrip("v")
+    m = re.fullmatch(r"(\d+\.\d+\.\d+)(?:[-.]?(alpha|a|beta|b|rc|pre|dev)[.-]?(\d*))?", v, re.IGNORECASE)
+    if not m:
+        return v
+    base, pre, num = m.group(1), m.group(2), m.group(3)
+    if not pre:
+        return base
+    pre_map = {"alpha": "a", "a": "a", "beta": "b", "b": "b", "rc": "rc", "pre": "rc", "dev": ".dev"}
+    return f"{base}{pre_map[pre.lower()]}{num or '0'}"
+
+
+def to_semver_version(raw: str) -> str:
+    """Convert PEP 440 or SemVer version (e.g. 0.2.0rc1) to .NET SemVer (0.2.0-rc1)."""
+    v = raw.strip().lstrip("v")
+    m = re.fullmatch(r"(\d+\.\d+\.\d+)(?:[-.]?(alpha|a|beta|b|rc|pre|dev)[.-]?(\d*))?", v, re.IGNORECASE)
+    if not m:
+        return v
+    base, pre, num = m.group(1), m.group(2), m.group(3)
+    if not pre:
+        return base
+    return f"{base}-{pre.lower()}{num or '0'}"
+
+
+def build_binaries(rid: str, stage_bin: Path, semver_version: str, self_contained: bool) -> None:
     run(["cargo", "build", "--release", "-p", "vsscope-worker"])
     worker_name = "vsscope-worker.exe" if rid.startswith("win-") else "vsscope-worker"
     worker_src = ROOT / "target" / "release" / worker_name
@@ -63,7 +88,7 @@ def build_binaries(rid: str, stage_bin: Path, version: str, self_contained: bool
         rid,
         "--self-contained",
         sc_flag,
-        f"-p:Version={version}",
+        f"-p:Version={semver_version}",
         "-p:DebugType=none",
         "-p:DebugSymbols=false",
         "-o",
@@ -246,20 +271,22 @@ def main() -> int:
     parser.add_argument("--framework-dependent", action="store_true", help="Build framework-dependent instead of self-contained")
     args = parser.parse_args()
 
-    version = args.version.lstrip("v") if args.version else read_version()
+    raw_version = args.version.lstrip("v") if args.version else read_version()
+    pep440_version = to_pep440_version(raw_version)
+    semver_version = to_semver_version(raw_version)
     if args.bin_dir is not None:
-        build_wheel(version, args.plat_tag, args.bin_dir, args.out_dir)
+        build_wheel(pep440_version, args.plat_tag, args.bin_dir, args.out_dir)
         if args.archive_dir is not None:
-            build_desktop_archive(version, args.rid, args.bin_dir, args.archive_dir)
+            build_desktop_archive(semver_version, args.rid, args.bin_dir, args.archive_dir)
         return 0
 
     with tempfile.TemporaryDirectory(prefix="vsscope_whl_") as tmp:
         stage_bin = Path(tmp) / "bin"
         stage_bin.mkdir(parents=True, exist_ok=True)
-        build_binaries(args.rid, stage_bin, version, self_contained=not args.framework_dependent)
-        build_wheel(version, args.plat_tag, stage_bin, args.out_dir)
+        build_binaries(args.rid, stage_bin, semver_version, self_contained=not args.framework_dependent)
+        build_wheel(pep440_version, args.plat_tag, stage_bin, args.out_dir)
         if args.archive_dir is not None:
-            build_desktop_archive(version, args.rid, stage_bin, args.archive_dir)
+            build_desktop_archive(semver_version, args.rid, stage_bin, args.archive_dir)
     return 0
 
 

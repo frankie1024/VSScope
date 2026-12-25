@@ -147,7 +147,7 @@ public static class VapourSynthStubGenerator
 
         foreach (var part in parts)
         {
-            if (part == "any" || part.StartsWith("any:", StringComparison.Ordinal))
+            if (part == "any")
             {
                 hasAny = true;
                 continue;

@@ -319,6 +319,14 @@ function renderDiff() {
 function loadGroup(resetFit) {
   const grp = DATA.groups[gIdx];
   if (!grp || !grp.images || grp.images.length === 0) return;
+  const multi = grp.images.length > 1;
+  if (!multi && mode !== "flip") mode = "flip";
+  document.querySelectorAll("#modes button").forEach(b => {
+    const needsMulti = b.dataset.m !== "flip";
+    b.disabled = needsMulti && !multi;
+    b.style.opacity = b.disabled ? "0.4" : "";
+    b.classList.toggle("active", b.dataset.m === mode);
+  });
   sIdx = Math.min(sIdx, Math.max(0, grp.images.length - 1));
   sourcesEl.innerHTML = "";
   grp.images.forEach((im, i) => {

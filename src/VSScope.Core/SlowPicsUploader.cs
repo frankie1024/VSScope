@@ -125,6 +125,11 @@ public sealed partial class SlowPicsUploader
             {
                 throw new InvalidOperationException("slow.pics sign-in failed. Verify username and password.");
             }
+            var postLoginBrowserId = GetCookie(cookies, "BROWSER-ID");
+            if (!string.IsNullOrWhiteSpace(postLoginBrowserId))
+            {
+                browserId = postLoginBrowserId;
+            }
         }
 
         progress?.Report(new SlowPicsUploadProgress("Hashing PNGs...", 0, totalImages));

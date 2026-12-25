@@ -87,10 +87,12 @@ public sealed class InstanceBridgeServer : IAsyncDisposable
             catch
             {
                 server?.Dispose();
-                if (++consecutiveErrors >= 5)
+                if (++consecutiveErrors >= 10)
                 {
                     break;
                 }
+                try { await Task.Delay(100, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { break; }
             }
         }
     }
@@ -98,11 +100,11 @@ public sealed class InstanceBridgeServer : IAsyncDisposable
     private async Task HandleClientAsync(NamedPipeServerStream server, CancellationToken ct)
     {
         using (server)
-        using (var ioCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
-            ioCts.CancelAfter(TimeSpan.FromSeconds(5));
             try
             {
+                using var ioCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                ioCts.CancelAfter(TimeSpan.FromSeconds(5));
                 using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
                 using var writer = new StreamWriter(server, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
                 var line = await reader.ReadLineAsync(ioCts.Token).ConfigureAwait(false);

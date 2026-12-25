@@ -21,6 +21,11 @@ public sealed class SharedFrameBuffer : IDisposable
         get { lock (_sync) return _capacity; }
     }
 
+    public (string Name, int Capacity) GetSnapshot()
+    {
+        lock (_sync) return (_name, _capacity);
+    }
+
     public void EnsureCapacity(int requiredBytes)
     {
         lock (_sync)
@@ -106,6 +111,9 @@ public sealed class SharedFrameBuffer : IDisposable
         {
             throw new ArgumentNullException(nameof(destination));
         }
+
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
 
         var srcRowBytes = checked(width * 4);
         var totalBytes = checked(srcRowBytes * height);

@@ -20,11 +20,17 @@ public static partial class ScriptCleanupHelper
     [GeneratedRegex(@"^(\s*)(?:(?:vsview|vspreview)(?:\.api)?\.)?set_output\s*\(")]
     private static partial Regex HelperSetOutputPrefixRegex();
 
-    [GeneratedRegex(@"\b(?:FrameInfo|text\.FrameNum|text\.FrameProps|text\.ClipInfo|text\.CoreInfo)\s*\(")]
+    [GeneratedRegex(@"^\s*[A-Za-z_][A-Za-z0-9_]*\.set_output\s*\(\s*(?:0|index\s*=\s*0)?\s*(?:,|\))")]
+    private static partial Regex PrimaryMethodSetOutputRegex();
+
+    [GeneratedRegex(@"(?<!\bdef[ \t]+)\b(?:FrameInfo|text\.FrameNum|text\.FrameProps|text\.ClipInfo|text\.CoreInfo)\s*\(")]
     private static partial Regex PreviewOverlayRegex();
 
     [GeneratedRegex(@"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")]
     private static partial Regex OverlayAssignRegex();
+
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\([^()]*\)|\[[^\[\]]*\])*$")]
+    private static partial Regex SimplePostfixExprRegex();
 
     public static string CleanForEncode(string script)
     {
@@ -34,6 +40,7 @@ public static partial class ScriptCleanupHelper
         var lines = script.Replace("\r\n", "\n").Split('\n');
         var kept = new List<string>(lines.Length);
         var skipBlockIndent = -1;
+        var skipBlockLeading = string.Empty;
         var dedentElseBaseIndent = -1;
         var dedentElseAmount = -1;
         var emittedPrimaryOutput = false;
@@ -46,7 +53,7 @@ public static partial class ScriptCleanupHelper
 
             if (skipBlockIndent >= 0)
             {
-                if (trimmed.Length == 0 || indent > skipBlockIndent)
+                if (trimmed.Length == 0 || trimmed.StartsWith('#') || indent > skipBlockIndent)
                 {
                     continue;
                 }
@@ -64,6 +71,7 @@ public static partial class ScriptCleanupHelper
                     kept.Add($"{lead}if{elifMatch.Groups[1].Value}:");
                     continue;
                 }
+                EmitPassIfRequired(kept, skipBlockLeading + "x");
                 skipBlockIndent = -1;
             }
 
@@ -73,6 +81,11 @@ public static partial class ScriptCleanupHelper
                 if (trimmed.Length == 0)
                 {
                     kept.Add(string.Empty);
+                    continue;
+                }
+                if (trimmed.StartsWith('#') && indent <= dedentElseBaseIndent)
+                {
+                    kept.Add(rawLine);
                     continue;
                 }
                 if (indent > dedentElseBaseIndent)
@@ -90,21 +103,39 @@ public static partial class ScriptCleanupHelper
             if (IfIsPreviewRegex().IsMatch(effectiveLine))
             {
                 skipBlockIndent = CountLeadingSpaces(effectiveLine);
+                skipBlockLeading = effectiveLine[..(effectiveLine.Length - effectiveLine.TrimStart().Length)];
                 continue;
             }
 
             if (PreviewImportRegex().IsMatch(effectiveLine))
             {
+                i = SkipMultilineStatement(lines, i);
                 EmitPassIfRequired(kept, effectiveLine);
                 continue;
             }
 
-            if (PreviewOverlayRegex().IsMatch(effectiveLine) && !effectiveLine.TrimStart().StartsWith('#'))
+            var codeWithoutStringsOrComments = StripStringsAndComments(effectiveLine);
+            if (!effectiveLine.TrimStart().StartsWith('#')
+                && !effectiveLine.TrimStart().StartsWith("def ", StringComparison.Ordinal)
+                && PreviewOverlayRegex().IsMatch(codeWithoutStringsOrComments))
             {
-                // If an overlay was assigned to a variable (e.g. `dbg = src.text.FrameProps()` or
-                // `dbg = core.text.FrameProps(src)`), keep the binding pointing to the base clip
-                // instead of `core` or leaving downstream references broken.
-                var assignMatch = OverlayAssignRegex().Match(effectiveLine);
+                var stmtEnd = SkipMultilineStatement(lines, i);
+                var combined = effectiveLine;
+                for (var s = i + 1; s <= stmtEnd; s++)
+                {
+                    var nextLine = lines[s];
+                    if (dedentElseBaseIndent >= 0 && dedentElseAmount > 0)
+                    {
+                        nextLine = TrimLeadingSpaces(nextLine, dedentElseAmount);
+                    }
+                    combined += " " + nextLine.Trim();
+                }
+                i = stmtEnd;
+
+                // If an overlay was assigned to a variable (e.g. `dbg = src.text.FrameProps()`,
+                // `dbg = core.text.FrameProps(src)`, or `dbg = FrameInfo(src, ...)`), keep the binding
+                // pointing to the base clip instead of leaving downstream references broken.
+                var assignMatch = OverlayAssignRegex().Match(combined);
                 if (assignMatch.Success)
                 {
                     var lhs = assignMatch.Groups[1].Value;
@@ -144,7 +175,8 @@ public static partial class ScriptCleanupHelper
                     var idx = explicitIndex ?? (emittedPrimaryOutput ? 1 : 0);
                     if (idx == 0 && !emittedPrimaryOutput)
                     {
-                        kept.Add($"{outIndent}{expr}.set_output(0)");
+                        var targetExpr = NeedsParenthesesForMethodCall(expr) ? $"({expr})" : expr;
+                        kept.Add($"{outIndent}{targetExpr}.set_output(0)");
                         emittedPrimaryOutput = true;
                     }
                     else
@@ -155,7 +187,17 @@ public static partial class ScriptCleanupHelper
                 }
             }
 
+            if (PrimaryMethodSetOutputRegex().IsMatch(codeWithoutStringsOrComments))
+            {
+                emittedPrimaryOutput = true;
+            }
+
             kept.Add(effectiveLine);
+        }
+
+        if (skipBlockIndent >= 0)
+        {
+            EmitPassIfRequired(kept, skipBlockLeading + "x");
         }
 
         var sb = new StringBuilder(script.Length);
@@ -183,11 +225,73 @@ public static partial class ScriptCleanupHelper
     private static void EmitPassIfRequired(List<string> kept, string removedLine)
     {
         var indent = CountLeadingSpaces(removedLine);
-        if (indent > 0 && kept.Count > 0 && kept[^1].TrimEnd().EndsWith(':') && CountLeadingSpaces(kept[^1]) < indent)
+        if (indent <= 0 || kept.Count == 0) return;
+
+        for (var k = kept.Count - 1; k >= 0; k--)
         {
-            var leading = removedLine[..(removedLine.Length - removedLine.TrimStart().Length)];
-            kept.Add($"{leading}pass");
+            var prev = kept[k].Trim();
+            if (prev.Length == 0 || prev.StartsWith('#')) continue;
+            if (prev.EndsWith(':') && CountLeadingSpaces(kept[k]) < indent)
+            {
+                var leading = removedLine[..(removedLine.Length - removedLine.TrimStart().Length)];
+                kept.Add($"{leading}pass");
+            }
+            break;
         }
+    }
+
+    private static bool NeedsParenthesesForMethodCall(string expr)
+    {
+        var trimmed = expr.Trim();
+        if (trimmed.StartsWith('(') && FindMatchingCloseParen(trimmed, 0) == trimmed.Length - 1)
+        {
+            return false;
+        }
+        return !SimplePostfixExprRegex().IsMatch(trimmed);
+    }
+
+    private static int SkipMultilineStatement(string[] lines, int startIdx)
+    {
+        var depth = 0;
+        for (var i = startIdx; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            var inSingle = false;
+            var inDouble = false;
+            for (var c = 0; c < line.Length; c++)
+            {
+                var ch = line[c];
+                if (ch == '\\' && (inSingle || inDouble)) { c++; continue; }
+                if (ch == '\'' && !inDouble) inSingle = !inSingle;
+                else if (ch == '"' && !inSingle) inDouble = !inDouble;
+                else if (!inSingle && !inDouble)
+                {
+                    if (ch == '#') break;
+                    if (ch is '(' or '[' or '{') depth++;
+                    else if (ch is ')' or ']' or '}' && depth > 0) depth--;
+                }
+            }
+            if (depth <= 0 && !line.TrimEnd().EndsWith('\\')) return i;
+        }
+        return lines.Length - 1;
+    }
+
+    private static string StripStringsAndComments(string line)
+    {
+        var sb = new StringBuilder(line.Length);
+        var inSingle = false;
+        var inDouble = false;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var ch = line[i];
+            if (ch == '\\' && (inSingle || inDouble)) { i++; continue; }
+            if (ch == '\'' && !inDouble) { inSingle = !inSingle; sb.Append(' '); continue; }
+            if (ch == '"' && !inSingle) { inDouble = !inDouble; sb.Append(' '); continue; }
+            if (inSingle || inDouble) { sb.Append(' '); continue; }
+            if (ch == '#') break;
+            sb.Append(ch);
+        }
+        return sb.ToString();
     }
 
     private static bool TryParseHelperSetOutput(string line, out string indent, out string expr, out int? explicitIndex)
@@ -294,17 +398,18 @@ public static partial class ScriptCleanupHelper
     private static string? TryExtractOverlayBaseClip(string rhs)
     {
         var dotIdx = rhs.IndexOf(".text.", StringComparison.Ordinal);
-        if (dotIdx <= 0) return null;
-
-        var receiver = rhs[..dotIdx].Trim();
-        if (!string.Equals(receiver, "core", StringComparison.Ordinal)
-            && !string.Equals(receiver, "vs.core", StringComparison.Ordinal))
+        if (dotIdx > 0)
         {
-            return receiver;
+            var receiver = rhs[..dotIdx].Trim();
+            if (!string.Equals(receiver, "core", StringComparison.Ordinal)
+                && !string.Equals(receiver, "vs.core", StringComparison.Ordinal))
+            {
+                return receiver;
+            }
         }
 
-        // Functional form: core.text.FrameProps(clip, ...) or core.text.FrameProps(clip=src, ...)
-        var openParen = rhs.IndexOf('(', dotIdx + 6);
+        // Functional form: core.text.FrameProps(clip, ...), FrameInfo(clip, ...), awf.FrameInfo(clip=src, ...)
+        var openParen = dotIdx > 0 ? rhs.IndexOf('(', dotIdx + 6) : rhs.IndexOf('(');
         if (openParen < 0) return null;
         var closeParen = FindMatchingCloseParen(rhs, openParen);
         if (closeParen < 0) return null;

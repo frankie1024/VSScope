@@ -153,6 +153,7 @@ public static partial class ScriptPipeline
     private static int FindStatementEndLine(string[] lines, int startIdx)
     {
         var depth = 0;
+        char? tripleQuote = null;
         for (var i = startIdx; i < lines.Length; i++)
         {
             var line = lines[i];
@@ -161,13 +162,45 @@ public static partial class ScriptPipeline
             for (var c = 0; c < line.Length; c++)
             {
                 var ch = line[c];
+                if (tripleQuote.HasValue)
+                {
+                    if (ch == '\\') { c++; continue; }
+                    if (ch == tripleQuote.Value && c + 2 < line.Length && line[c + 1] == ch && line[c + 2] == ch)
+                    {
+                        tripleQuote = null;
+                        c += 2;
+                    }
+                    continue;
+                }
                 if (ch == '\\' && (inSingle || inDouble))
                 {
                     c++;
                     continue;
                 }
-                if (ch == '\'' && !inDouble) inSingle = !inSingle;
-                else if (ch == '"' && !inSingle) inDouble = !inDouble;
+                if (ch == '\'' && !inDouble)
+                {
+                    if (!inSingle && c + 2 < line.Length && line[c + 1] == '\'' && line[c + 2] == '\'')
+                    {
+                        tripleQuote = '\'';
+                        c += 2;
+                    }
+                    else
+                    {
+                        inSingle = !inSingle;
+                    }
+                }
+                else if (ch == '"' && !inSingle)
+                {
+                    if (!inDouble && c + 2 < line.Length && line[c + 1] == '"' && line[c + 2] == '"')
+                    {
+                        tripleQuote = '"';
+                        c += 2;
+                    }
+                    else
+                    {
+                        inDouble = !inDouble;
+                    }
+                }
                 else if (!inSingle && !inDouble)
                 {
                     if (ch == '#') break;
@@ -176,7 +209,7 @@ public static partial class ScriptPipeline
                 }
             }
 
-            var continues = depth > 0 || line.TrimEnd().EndsWith('\\');
+            var continues = tripleQuote.HasValue || depth > 0 || line.TrimEnd().EndsWith('\\');
             if (!continues) return i;
         }
         return lines.Length - 1;
@@ -213,7 +246,6 @@ public static partial class ScriptPipeline
 
     public static string BuildMultiSourceDraft(IReadOnlyList<string> paths)
     {
-        static string EscapePy(string p) => p.Replace("\\", "\\\\").Replace("\"", "\\\"");
         static bool IsImage(string p) => Path.GetExtension(p).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".tif" or ".tiff";
 
         var sb = new StringBuilder();
@@ -236,8 +268,8 @@ public static partial class ScriptPipeline
 
         for (var i = 0; i < paths.Count; i++)
         {
-            var esc = EscapePy(paths[i]);
-            var name = EscapePy(Path.GetFileName(paths[i]));
+            var esc = EscapePythonString(paths[i]);
+            var name = EscapePythonString(Path.GetFileName(paths[i]));
             var varName = paths.Count == 1 ? "src" : $"src_{(char)('a' + Math.Min(i, 25))}{(i >= 26 ? i.ToString() : string.Empty)}";
             var label = paths.Count == 1 ? name : $"{(char)('A' + Math.Min(i, 25))}: {name}";
             var isImg = IsImage(paths[i]) ? "True" : "False";
@@ -257,7 +289,12 @@ public static partial class ScriptPipeline
         var fileName = EscapePythonString(Path.GetFileName(mediaPath));
         var isImg = Path.GetExtension(mediaPath).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".tif" or ".tiff";
         var sb = new StringBuilder(currentScript.Length + 512);
-        sb.AppendLine(currentScript.TrimEnd());
+        var trimmedScript = currentScript.TrimEnd();
+        sb.AppendLine(trimmedScript);
+        if (trimmedScript.EndsWith('\\'))
+        {
+            sb.AppendLine();
+        }
         sb.AppendLine();
         sb.AppendLine("# --- VSScope Quick Compare Wrapper (non-destructive) ---");
         sb.AppendLine("import vapoursynth as __vsscope_qc_vs");

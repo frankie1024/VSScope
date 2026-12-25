@@ -26,7 +26,8 @@
             <WrapPanel x:Name="OutputsCheckPanel" Orientation="Horizontal" />
             <WrapPanel Orientation="Horizontal" Margin="0,2,0,0">
               <CheckBox x:Name="ApplyCurrentViewCheck" Margin="0,0,14,0" />
-              <CheckBox x:Name="BurnFrameInfoCheck" />
+              <CheckBox x:Name="BurnFrameInfoCheck" Margin="0,0,14,0" />
+              <CheckBox x:Name="TimeSyncExportCheck" />
             </WrapPanel>
           </StackPanel>
 

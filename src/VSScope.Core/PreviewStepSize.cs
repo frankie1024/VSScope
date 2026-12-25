@@ -27,13 +27,14 @@ public sealed class PreviewStepSize
     public void SetActiveValue(double value)
     {
         if (IsTimeMode) SetSeconds(value);
-        else SetFrames((int)Math.Round(value));
+        else SetFrames(double.IsFinite(value) ? (int)Math.Clamp(Math.Round(value), MinFrames, MaxFrames) : MinFrames);
     }
 
     public int ResolveFrameStep(double fps)
     {
         if (!IsTimeMode) return Frames;
         var safeFps = double.IsFinite(fps) && fps > 0.01 ? fps : 24.0;
-        return Math.Max(1, (int)Math.Round(Seconds * safeFps));
+        var step = Math.Round(Seconds * safeFps);
+        return double.IsFinite(step) ? (int)Math.Clamp(step, 1.0, int.MaxValue) : 1;
     }
 }

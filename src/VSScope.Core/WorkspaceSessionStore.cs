@@ -29,22 +29,27 @@ internal sealed partial class WorkspaceSessionJsonContext : JsonSerializerContex
 
 public static class WorkspaceSessionStore
 {
+    private static readonly Lock Sync = new();
+
     public static string GetDefaultPath() =>
         Path.Combine(AppSettingsStore.GetConfigDirectory(), "workspace_session.json");
 
     public static WorkspaceSessionState? Load(string? filePath = null)
     {
         var path = filePath ?? GetDefaultPath();
-        try
+        lock (Sync)
         {
-            if (!File.Exists(path)) return null;
-            var json = File.ReadAllText(path);
-            var parsed = JsonSerializer.Deserialize(json, WorkspaceSessionJsonContext.Default.WorkspaceSessionState);
-            return parsed is { Tabs.Count: > 0 } ? parsed : null;
-        }
-        catch
-        {
-            return null;
+            try
+            {
+                if (!File.Exists(path)) return null;
+                var json = File.ReadAllText(path);
+                var parsed = JsonSerializer.Deserialize(json, WorkspaceSessionJsonContext.Default.WorkspaceSessionState);
+                return parsed is { Tabs.Count: > 0 } ? parsed : null;
+            }
+            catch
+            {
+                return null;
+            }
         }
     }
 
@@ -52,6 +57,9 @@ public static class WorkspaceSessionStore
     {
         var path = filePath ?? GetDefaultPath();
         var json = JsonSerializer.Serialize(state, WorkspaceSessionJsonContext.Default.WorkspaceSessionState);
-        AppSettingsStore.WriteAllTextAtomic(path, json);
+        lock (Sync)
+        {
+            AppSettingsStore.WriteAllTextAtomic(path, json);
+        }
     }
 }

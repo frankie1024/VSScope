@@ -2,8 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="VSScope.App.SmartSampleWindow"
         Icon="avares://VSScope/Assets/AppIcon.png"
-        Width="460"
-        Height="500"
+        Width="510"
+        Height="530"
         CanResize="False"
         WindowStartupLocation="CenterOwner"
         TransparencyLevelHint="Mica,AcrylicBlur,None"
@@ -16,55 +16,59 @@
           CornerRadius="{StaticResource AppCardCornerRadius}"
           Padding="14,12">
     <Grid RowDefinitions="*,Auto" RowSpacing="12">
-      <StackPanel Spacing="10">
-        <TextBlock x:Name="HeadingText" FontWeight="SemiBold" FontSize="13.5" />
+      <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="10">
+          <TextBlock x:Name="HeadingText" FontWeight="SemiBold" FontSize="13.5" />
 
-        <Grid ColumnDefinitions="*,110,12,*,110">
-          <TextBlock x:Name="LblStart" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
-          <NumericUpDown x:Name="StartFrameBox" Grid.Column="1" Minimum="0" Increment="10" FormatString="0" ShowButtonSpinner="False" />
-          <TextBlock x:Name="LblEnd" Grid.Column="3" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
-          <NumericUpDown x:Name="EndFrameBox" Grid.Column="4" Minimum="0" Increment="10" FormatString="0" ShowButtonSpinner="False" />
-        </Grid>
+          <Grid ColumnDefinitions="*,110,12,*,110">
+            <TextBlock x:Name="LblStart" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+            <NumericUpDown x:Name="StartFrameBox" Grid.Column="1" Minimum="0" Increment="10" FormatString="0" ShowButtonSpinner="False" />
+            <TextBlock x:Name="LblEnd" Grid.Column="3" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+            <NumericUpDown x:Name="EndFrameBox" Grid.Column="4" Minimum="0" Increment="10" FormatString="0" ShowButtonSpinner="False" />
+          </Grid>
 
-        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+          <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+            <StackPanel Spacing="4">
+              <TextBlock x:Name="LblNormal" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+              <NumericUpDown x:Name="NormalCountBox" Minimum="0" Maximum="60" Value="6" Increment="1" FormatString="0" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="4">
+              <TextBlock x:Name="LblDark" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+              <NumericUpDown x:Name="DarkCountBox" Minimum="0" Maximum="60" Value="2" Increment="1" FormatString="0" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Spacing="4">
+              <TextBlock x:Name="LblLight" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+              <NumericUpDown x:Name="LightCountBox" Minimum="0" Maximum="60" Value="2" Increment="1" FormatString="0" />
+            </StackPanel>
+          </Grid>
+
+          <!-- ITSS Spacing & Deterministic Seed -->
+          <Grid ColumnDefinitions="*,120" ColumnSpacing="8">
+            <TextBlock x:Name="LblMinSpacing" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+            <NumericUpDown x:Name="MinSpacingBox" Grid.Column="1" Minimum="0" Maximum="5000" Value="24" Increment="12" FormatString="0" ShowButtonSpinner="False" />
+          </Grid>
+          <Grid ColumnDefinitions="Auto,120,Auto,*" ColumnSpacing="8">
+            <CheckBox x:Name="UseSeedCheck" IsChecked="True" VerticalAlignment="Center" />
+            <NumericUpDown x:Name="SeedBox" Grid.Column="1" Minimum="0" Maximum="99999999" Value="42" Increment="1" FormatString="0" ShowButtonSpinner="False" />
+            <Button x:Name="RandomizeSeedBtn" Grid.Column="2" Classes="subtle" Content="🎲" Padding="8,4" Click="OnRandomizeSeedClicked" />
+          </Grid>
+
           <StackPanel Spacing="4">
-            <TextBlock x:Name="LblNormal" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-            <NumericUpDown x:Name="NormalCountBox" Minimum="0" Maximum="60" Value="6" Increment="1" FormatString="0" />
+            <TextBlock x:Name="LblPictTypes" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+            <StackPanel Orientation="Horizontal" Spacing="14">
+              <CheckBox x:Name="PictICheck" Content="I-Frame" />
+              <CheckBox x:Name="PictPCheck" Content="P-Frame" />
+              <CheckBox x:Name="PictBCheck" Content="B-Frame" />
+            </StackPanel>
           </StackPanel>
-          <StackPanel Grid.Column="1" Spacing="4">
-            <TextBlock x:Name="LblDark" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-            <NumericUpDown x:Name="DarkCountBox" Minimum="0" Maximum="60" Value="2" Increment="1" FormatString="0" />
-          </StackPanel>
-          <StackPanel Grid.Column="2" Spacing="4">
-            <TextBlock x:Name="LblLight" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-            <NumericUpDown x:Name="LightCountBox" Minimum="0" Maximum="60" Value="2" Increment="1" FormatString="0" />
-          </StackPanel>
-        </Grid>
 
-        <!-- ITSS Spacing & Deterministic Seed -->
-        <Grid ColumnDefinitions="*,100,12,Auto,100,Auto" ColumnSpacing="4">
-          <TextBlock x:Name="LblMinSpacing" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-          <NumericUpDown x:Name="MinSpacingBox" Grid.Column="1" Minimum="0" Maximum="5000" Value="24" Increment="12" FormatString="0" ShowButtonSpinner="False" />
-          <CheckBox x:Name="UseSeedCheck" Grid.Column="3" IsChecked="True" VerticalAlignment="Center" />
-          <NumericUpDown x:Name="SeedBox" Grid.Column="4" Minimum="0" Maximum="99999999" Value="42" Increment="1" FormatString="0" ShowButtonSpinner="False" />
-          <Button x:Name="RandomizeSeedBtn" Grid.Column="5" Classes="subtle" Content="🎲" Padding="6,2" Click="OnRandomizeSeedClicked" />
-        </Grid>
-
-        <StackPanel Spacing="4">
-          <TextBlock x:Name="LblPictTypes" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-          <StackPanel Orientation="Horizontal" Spacing="14">
-            <CheckBox x:Name="PictICheck" Content="I-Frame" />
-            <CheckBox x:Name="PictPCheck" Content="P-Frame" />
-            <CheckBox x:Name="PictBCheck" Content="B-Frame" />
-          </StackPanel>
+          <CheckBox x:Name="RequireSamePictCheck" IsChecked="True" />
+          <CheckBox x:Name="SkipCombedCheck" />
+          <CheckBox x:Name="ExcludeBasketCheck" IsChecked="True" />
+          <CheckBox x:Name="TimeSyncCheck" />
+          <TextBlock x:Name="ValidationText" FontSize="11.5" Foreground="{DynamicResource AppWarningBrush}" IsVisible="False" TextWrapping="Wrap" />
         </StackPanel>
-
-        <CheckBox x:Name="RequireSamePictCheck" IsChecked="True" />
-        <CheckBox x:Name="SkipCombedCheck" />
-        <CheckBox x:Name="ExcludeBasketCheck" IsChecked="True" />
-        <CheckBox x:Name="TimeSyncCheck" />
-        <TextBlock x:Name="ValidationText" FontSize="11.5" Foreground="{DynamicResource AppWarningBrush}" IsVisible="False" TextWrapping="Wrap" />
-      </StackPanel>
+      </ScrollViewer>
 
       <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
         <Button x:Name="CancelBtn" Grid.Column="1" Width="80" IsCancel="True" Click="OnCancelClicked" />

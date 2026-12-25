@@ -56,7 +56,12 @@ public static class ScriptSessionStore
     {
         if (string.IsNullOrWhiteSpace(scriptPath)) return null;
         var key = NormalizeKey(scriptPath);
-        var entries = ReadAll(storePath ?? GetDefaultPath());
+        var path = storePath ?? GetDefaultPath();
+        List<ScriptSessionState> entries;
+        lock (SaveSync)
+        {
+            entries = ReadAll(path);
+        }
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         return entries.FirstOrDefault(e => string.Equals(e.ScriptPath, key, cmp));
     }
@@ -68,10 +73,6 @@ public static class ScriptSessionStore
         var key = NormalizeKey(state.ScriptPath);
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        var entries = ReadAll(path)
-            .Where(e => !string.Equals(e.ScriptPath, key, cmp))
-            .ToList();
-
         var normalized = state with
         {
             ScriptPath = key,
@@ -82,15 +83,19 @@ public static class ScriptSessionStore
             UpdatedUtcTicks = DateTime.UtcNow.Ticks
         };
 
-        entries.Insert(0, normalized);
-        if (entries.Count > MaxEntries)
-        {
-            entries.RemoveRange(MaxEntries, entries.Count - MaxEntries);
-        }
-
-        var json = JsonSerializer.Serialize(new ScriptSessionsDocument(entries), ScriptSessionsJsonContext.Default.ScriptSessionsDocument);
         lock (SaveSync)
         {
+            var entries = ReadAll(path)
+                .Where(e => !string.Equals(e.ScriptPath, key, cmp))
+                .ToList();
+
+            entries.Insert(0, normalized);
+            if (entries.Count > MaxEntries)
+            {
+                entries.RemoveRange(MaxEntries, entries.Count - MaxEntries);
+            }
+
+            var json = JsonSerializer.Serialize(new ScriptSessionsDocument(entries), ScriptSessionsJsonContext.Default.ScriptSessionsDocument);
             AppSettingsStore.WriteAllTextAtomic(path, json);
         }
     }

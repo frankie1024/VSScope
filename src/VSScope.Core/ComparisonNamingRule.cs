@@ -243,6 +243,18 @@ public sealed partial class ComparisonNamingRule
             }
             stem = sb.ToString().TrimEnd(' ', '.');
         }
+        if (string.IsNullOrEmpty(stem))
+        {
+            stem = "_";
+        }
+        if (ReservedWindowsNameRegex().IsMatch(stem))
+        {
+            stem = "_" + stem;
+            if (Encoding.UTF8.GetByteCount(stem) > maxBytes && stem.Length > 1)
+            {
+                stem = stem[..^1];
+            }
+        }
         return stem + suffix + Extension;
     }
 }

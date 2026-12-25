@@ -31,29 +31,33 @@ public static partial class SlowPicsAuthStore
     public static SavedSlowPicsCredentials? Load(string? filePath = null)
     {
         var path = filePath ?? GetDefaultPath();
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
-        try
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        lock (Sync)
         {
-            var json = File.ReadAllText(path);
-            var dto = JsonSerializer.Deserialize(json, SlowPicsAuthJsonContext.Default.StoredSlowPicsAuthDto);
-            if (dto is null || string.IsNullOrWhiteSpace(dto.Username)) return null;
-
-            var password = string.Empty;
-            if (OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(dto.ProtectedPasswordBase64))
+            if (!File.Exists(path)) return null;
+            try
             {
-                var encrypted = Convert.FromBase64String(dto.ProtectedPasswordBase64);
-                var plainBytes = UnprotectWindows(encrypted);
-                if (plainBytes is not null)
+                var json = File.ReadAllText(path);
+                var dto = JsonSerializer.Deserialize(json, SlowPicsAuthJsonContext.Default.StoredSlowPicsAuthDto);
+                if (dto is null || string.IsNullOrWhiteSpace(dto.Username)) return null;
+
+                var password = string.Empty;
+                if (OperatingSystem.IsWindows() && !string.IsNullOrWhiteSpace(dto.ProtectedPasswordBase64))
                 {
-                    password = Encoding.UTF8.GetString(plainBytes);
-                    Array.Clear(plainBytes);
+                    var encrypted = Convert.FromBase64String(dto.ProtectedPasswordBase64);
+                    var plainBytes = UnprotectWindows(encrypted);
+                    if (plainBytes is not null)
+                    {
+                        password = Encoding.UTF8.GetString(plainBytes);
+                        Array.Clear(plainBytes);
+                    }
                 }
+                return new SavedSlowPicsCredentials(dto.Username.Trim(), password);
             }
-            return new SavedSlowPicsCredentials(dto.Username.Trim(), password);
-        }
-        catch
-        {
-            return null;
+            catch
+            {
+                return null;
+            }
         }
     }
 
@@ -67,11 +71,9 @@ public static partial class SlowPicsAuthStore
             var plainBytes = Encoding.UTF8.GetBytes(password);
             try
             {
-                var encrypted = ProtectWindows(plainBytes);
-                if (encrypted is not null)
-                {
-                    protectedB64 = Convert.ToBase64String(encrypted);
-                }
+                var encrypted = ProtectWindows(plainBytes)
+                                ?? throw new InvalidOperationException("Windows DPAPI CryptProtectData failed while encrypting slow.pics password.");
+                protectedB64 = Convert.ToBase64String(encrypted);
             }
             finally
             {

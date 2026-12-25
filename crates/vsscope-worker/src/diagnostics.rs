@@ -436,8 +436,10 @@ fn collect_defined_identifiers(tokens: &[(Tok, usize, usize)]) -> HashSet<&str> 
                         j += 1;
                     }
                 }
-                // Tuple unpacking (`a, b = ...`)
-                if i + 1 < tokens.len() && matches!(tokens[i + 1].0, Tok::Comma) {
+                // Tuple / list unpacking (`a, b = ...`, `(a, b) = ...`, `[a, b] = ...`)
+                if i + 1 < tokens.len()
+                    && matches!(tokens[i + 1].0, Tok::Comma | Tok::Rpar | Tok::Rsqb)
+                {
                     let mut j = i + 2;
                     let mut valid_lhs = true;
                     while j < tokens.len() && !matches!(tokens[j].0, Tok::Equal | Tok::Newline | Tok::Semi) {
@@ -488,6 +490,33 @@ fn collect_defined_identifiers(tokens: &[(Tok, usize, usize)]) -> HashSet<&str> 
                 while j < tokens.len() && !matches!(tokens[j].0, Tok::In | Tok::Newline | Tok::Semi) {
                     if let Tok::Name { name } = &tokens[j].0 {
                         defined.insert(name.as_str());
+                    }
+                    j += 1;
+                }
+            }
+            Tok::Import => {
+                // Capture all top-level imported modules (`import a, b as c, pkg.sub`)
+                let mut j = i + 1;
+                let mut expect_mod = true;
+                while j < tokens.len() && !matches!(tokens[j].0, Tok::Newline | Tok::Semi) {
+                    match &tokens[j].0 {
+                        Tok::Name { name } if expect_mod => {
+                            defined.insert(name.as_str());
+                            expect_mod = false;
+                        }
+                        Tok::As => {
+                            if j + 1 < tokens.len()
+                                && let Tok::Name { name: alias } = &tokens[j + 1].0
+                            {
+                                defined.insert(alias.as_str());
+                                j += 1;
+                            }
+                            expect_mod = false;
+                        }
+                        Tok::Comma => {
+                            expect_mod = true;
+                        }
+                        _ => {}
                     }
                     j += 1;
                 }

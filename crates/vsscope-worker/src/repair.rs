@@ -319,6 +319,7 @@ struct PlaneView<'a> {
     sample_type: i32,
     bps: usize,
     scale: f64,
+    is_float_chroma: bool,
 }
 
 impl<'a> PlaneView<'a> {
@@ -336,6 +337,7 @@ impl<'a> PlaneView<'a> {
             sample_type: fmt.sampleType,
             bps: fmt.bytesPerSample as usize,
             scale,
+            is_float_chroma: plane > 0 && fmt.colorFamily == CF_YUV && fmt.sampleType == ST_FLOAT,
         })
     }
 
@@ -349,7 +351,12 @@ impl<'a> PlaneView<'a> {
             }
             (ST_FLOAT, 2) if off + 2 <= self.bytes.len() => {
                 let v = vsscope_vs_sys::f16_to_f64(u16::from_le_bytes([self.bytes[off], self.bytes[off + 1]]));
-                if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+                if v.is_finite() {
+                    let norm = if self.is_float_chroma { v + 0.5 } else { v };
+                    norm.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
             }
             (ST_FLOAT, 4) if off + 4 <= self.bytes.len() => {
                 let v = f32::from_le_bytes([
@@ -358,7 +365,12 @@ impl<'a> PlaneView<'a> {
                     self.bytes[off + 2],
                     self.bytes[off + 3],
                 ]) as f64;
-                if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+                if v.is_finite() {
+                    let norm = if self.is_float_chroma { v + 0.5 } else { v };
+                    norm.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
             }
             _ => 0.0,
         };

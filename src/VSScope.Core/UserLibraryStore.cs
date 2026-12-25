@@ -60,7 +60,7 @@ public static class UserLibraryStore
         new("builtin-aa-nnedi3", "Anti-Aliasing (vsaa Nnedi3)", "{target} = Nnedi3().aa({var})", "aa", "from vsaa import Nnedi3", false, "AA / IVTC / Mask", "反锯齿 (vsaa Nnedi3)", null),
         new("builtin-mask-prewitt", "Edge Mask (Prewitt + MaskedMerge)", "mask = core.std.Prewitt({var})\n{target} = core.std.MaskedMerge({var}, flt, mask)", "merged", null, false, "AA / IVTC / Mask", "边缘蒙版融合 (Prewitt + MaskedMerge)", ["std"]),
         new("builtin-deint-bwdif", "Deinterlace (bwdif.Bwdif)", "{target} = core.bwdif.Bwdif({var}, field=1)", "deint", null, false, "AA / IVTC / Mask", "反交错 (bwdif.Bwdif)", ["bwdif"]),
-        new("builtin-deint-qtgmc", "Deinterlace (havsfunc QTGMC)", "{target} = haf.QTGMC({var}, Preset=\"Slow\", TFF=True, FPSDivisor=2)", "deint", "import havsfunc as haf", false, "AA / IVTC / Mask", "高质量反交错 (havsfunc QTGMC)", null),
+        new("builtin-deint-qtgmc", "Deinterlace (havsfunc QTGMC)", "{target} = {alias}.QTGMC({var}, Preset=\"Slow\", TFF=True, FPSDivisor=2)", "deint", "import havsfunc as haf", false, "AA / IVTC / Mask", "高质量反交错 (havsfunc QTGMC)", null),
         new("builtin-ivtc-vivtc", "IVTC (VFM + VDecimate)", "{target} = core.vivtc.VFM({var}, order=1)\n{target} = core.vivtc.VDecimate({target})", "ivtc", null, false, "AA / IVTC / Mask", "反胶片过带 IVTC (vivtc)", ["vivtc"]),
 
         // Color Props & Utilities
@@ -86,6 +86,14 @@ public static class UserLibraryStore
     public static string GetDefaultPath() => Path.Combine(AppSettingsStore.GetConfigDirectory(), "user_library.json");
 
     public static UserLibraryDocument Load(string? filePath = null)
+    {
+        lock (SaveSync)
+        {
+            return LoadCore(filePath);
+        }
+    }
+
+    private static UserLibraryDocument LoadCore(string? filePath = null)
     {
         var path = filePath ?? GetDefaultPath();
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
@@ -129,13 +137,18 @@ public static class UserLibraryStore
 
     public static void Save(UserLibraryDocument document, string? filePath = null)
     {
+        lock (SaveSync)
+        {
+            SaveCore(document, filePath);
+        }
+    }
+
+    private static void SaveCore(UserLibraryDocument document, string? filePath = null)
+    {
         var path = filePath ?? GetDefaultPath();
         var normalized = new UserLibraryDocument(SortSnippets(document.Snippets), SortTemplates(document.ScriptTemplates));
         var json = JsonSerializer.Serialize(normalized, UserLibraryJsonContext.Default.UserLibraryDocument);
-        lock (SaveSync)
-        {
-            AppSettingsStore.WriteAllTextAtomic(path, json);
-        }
+        AppSettingsStore.WriteAllTextAtomic(path, json);
     }
 
     public static UserLibraryDocument AddOrUpdateSnippet(
@@ -146,54 +159,66 @@ public static class UserLibraryStore
         string? existingId = null,
         string? filePath = null)
     {
-        var current = Load(filePath);
-        var trimmedName = name.Trim();
-        var list = current.Snippets.ToList();
-        var idx = !string.IsNullOrWhiteSpace(existingId)
-            ? list.FindIndex(s => string.Equals(s.Id, existingId, StringComparison.Ordinal))
-            : -1;
-        if (idx < 0)
+        lock (SaveSync)
         {
-            idx = list.FindIndex(s => string.Equals(s.Name, trimmedName, StringComparison.OrdinalIgnoreCase));
+            var current = LoadCore(filePath);
+            var trimmedName = name.Trim();
+            var list = current.Snippets.ToList();
+            var idx = !string.IsNullOrWhiteSpace(existingId)
+                ? list.FindIndex(s => string.Equals(s.Id, existingId, StringComparison.Ordinal))
+                : -1;
+            if (idx < 0)
+            {
+                idx = list.FindIndex(s => string.Equals(s.Name, trimmedName, StringComparison.OrdinalIgnoreCase));
+            }
+
+            var existing = idx >= 0 ? list[idx] : null;
+            var entry = new UserSnippet(
+                existing?.Id ?? Guid.NewGuid().ToString("N"),
+                trimmedName,
+                code.ReplaceLineEndings("\n").Trim('\n'),
+                SmartScriptEditor.IsValidIdentifier(outputVariable) ? outputVariable!.Trim() : null,
+                string.IsNullOrWhiteSpace(importLine) ? null : importLine.Trim(),
+                existing?.IsPinned ?? false,
+                existing?.Category,
+                existing?.NameZh,
+                existing?.RequiredPlugins);
+
+            if (idx >= 0) list[idx] = entry;
+            else list.Add(entry);
+
+            var updated = current with { Snippets = SortSnippets(list) };
+            SaveCore(updated, filePath);
+            return updated;
         }
-
-        var entry = new UserSnippet(
-            idx >= 0 ? list[idx].Id : Guid.NewGuid().ToString("N"),
-            trimmedName,
-            code.ReplaceLineEndings("\n").Trim('\n'),
-            SmartScriptEditor.IsValidIdentifier(outputVariable) ? outputVariable!.Trim() : null,
-            string.IsNullOrWhiteSpace(importLine) ? null : importLine.Trim(),
-            idx >= 0 && list[idx].IsPinned,
-            idx >= 0 ? list[idx].Category : null);
-
-        if (idx >= 0) list[idx] = entry;
-        else list.Add(entry);
-
-        var updated = current with { Snippets = SortSnippets(list) };
-        Save(updated, filePath);
-        return updated;
     }
 
     public static UserLibraryDocument ToggleSnippetPin(string id, string? filePath = null)
     {
-        var current = Load(filePath);
-        var updated = current with
+        lock (SaveSync)
         {
-            Snippets = SortSnippets(current.Snippets.Select(s => s.Id == id ? s with { IsPinned = !s.IsPinned } : s))
-        };
-        Save(updated, filePath);
-        return updated;
+            var current = LoadCore(filePath);
+            var updated = current with
+            {
+                Snippets = SortSnippets(current.Snippets.Select(s => s.Id == id ? s with { IsPinned = !s.IsPinned } : s))
+            };
+            SaveCore(updated, filePath);
+            return updated;
+        }
     }
 
     public static UserLibraryDocument RemoveSnippet(string id, string? filePath = null)
     {
-        var current = Load(filePath);
-        var updated = current with
+        lock (SaveSync)
         {
-            Snippets = SortSnippets(current.Snippets.Where(s => s.Id != id))
-        };
-        Save(updated, filePath);
-        return updated;
+            var current = LoadCore(filePath);
+            var updated = current with
+            {
+                Snippets = SortSnippets(current.Snippets.Where(s => s.Id != id))
+            };
+            SaveCore(updated, filePath);
+            return updated;
+        }
     }
 
     public static UserLibraryDocument AddOrUpdateTemplate(
@@ -202,51 +227,60 @@ public static class UserLibraryStore
         string? existingId = null,
         string? filePath = null)
     {
-        var current = Load(filePath);
-        var trimmedName = name.Trim();
-        var list = current.ScriptTemplates.ToList();
-        var idx = !string.IsNullOrWhiteSpace(existingId)
-            ? list.FindIndex(t => string.Equals(t.Id, existingId, StringComparison.Ordinal))
-            : -1;
-        if (idx < 0)
+        lock (SaveSync)
         {
-            idx = list.FindIndex(t => string.Equals(t.Name, trimmedName, StringComparison.OrdinalIgnoreCase));
+            var current = LoadCore(filePath);
+            var trimmedName = name.Trim();
+            var list = current.ScriptTemplates.ToList();
+            var idx = !string.IsNullOrWhiteSpace(existingId)
+                ? list.FindIndex(t => string.Equals(t.Id, existingId, StringComparison.Ordinal))
+                : -1;
+            if (idx < 0)
+            {
+                idx = list.FindIndex(t => string.Equals(t.Name, trimmedName, StringComparison.OrdinalIgnoreCase));
+            }
+
+            var entry = new UserScriptTemplate(
+                idx >= 0 ? list[idx].Id : Guid.NewGuid().ToString("N"),
+                trimmedName,
+                content.ReplaceLineEndings("\n"),
+                idx >= 0 && list[idx].IsPinned);
+
+            if (idx >= 0) list[idx] = entry;
+            else list.Add(entry);
+
+            var updated = current with { ScriptTemplates = SortTemplates(list) };
+            SaveCore(updated, filePath);
+            return updated;
         }
-
-        var entry = new UserScriptTemplate(
-            idx >= 0 ? list[idx].Id : Guid.NewGuid().ToString("N"),
-            trimmedName,
-            content.ReplaceLineEndings("\n"),
-            idx >= 0 && list[idx].IsPinned);
-
-        if (idx >= 0) list[idx] = entry;
-        else list.Add(entry);
-
-        var updated = current with { ScriptTemplates = SortTemplates(list) };
-        Save(updated, filePath);
-        return updated;
     }
 
     public static UserLibraryDocument ToggleTemplatePin(string id, string? filePath = null)
     {
-        var current = Load(filePath);
-        var updated = current with
+        lock (SaveSync)
         {
-            ScriptTemplates = SortTemplates(current.ScriptTemplates.Select(t => t.Id == id ? t with { IsPinned = !t.IsPinned } : t))
-        };
-        Save(updated, filePath);
-        return updated;
+            var current = LoadCore(filePath);
+            var updated = current with
+            {
+                ScriptTemplates = SortTemplates(current.ScriptTemplates.Select(t => t.Id == id ? t with { IsPinned = !t.IsPinned } : t))
+            };
+            SaveCore(updated, filePath);
+            return updated;
+        }
     }
 
     public static UserLibraryDocument RemoveTemplate(string id, string? filePath = null)
     {
-        var current = Load(filePath);
-        var updated = current with
+        lock (SaveSync)
         {
-            ScriptTemplates = SortTemplates(current.ScriptTemplates.Where(t => t.Id != id))
-        };
-        Save(updated, filePath);
-        return updated;
+            var current = LoadCore(filePath);
+            var updated = current with
+            {
+                ScriptTemplates = SortTemplates(current.ScriptTemplates.Where(t => t.Id != id))
+            };
+            SaveCore(updated, filePath);
+            return updated;
+        }
     }
 
     public static SmartScriptEditResult ApplySnippet(string script, UserSnippet snippet, int? insertAtLineNumber = null) =>

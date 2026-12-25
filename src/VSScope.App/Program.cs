@@ -55,6 +55,12 @@ internal static partial class Program
             return 0;
         }
 
+        if (req.Action is "goto" or "focus")
+        {
+            WriteConsoleMessage($"vsscope: no running VSScope instance found for '{req.Action}'.", isError: true);
+            return 1;
+        }
+
         App.InitialRequest = args.Length > 0 ? req : null;
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         return 0;
@@ -66,17 +72,24 @@ internal static partial class Program
         var wantVersion = args.Any(static a => a is "-v" or "-V" or "--version");
         if (!wantHelp && !wantVersion) return false;
 
-        var attached = OperatingSystem.IsWindows() && !Console.IsOutputRedirected && AttachConsole(AttachParentProcess);
+        WriteConsoleMessage(wantHelp ? BuildHelpText() : $"vsscope {VersionString}", isError: false);
+        return true;
+    }
+
+    private static void WriteConsoleMessage(string text, bool isError)
+    {
+        var redirected = isError ? Console.IsErrorRedirected : Console.IsOutputRedirected;
+        var attached = OperatingSystem.IsWindows() && !redirected && AttachConsole(AttachParentProcess);
         try
         {
-            Console.WriteLine(wantHelp ? BuildHelpText() : $"vsscope {VersionString}");
+            if (isError) Console.Error.WriteLine(text);
+            else Console.WriteLine(text);
         }
         catch { }
         finally
         {
             if (attached) FreeConsole();
         }
-        return true;
     }
 
     public static AppBuilder BuildAvaloniaApp() =>

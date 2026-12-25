@@ -59,7 +59,7 @@ public sealed partial class MainWindow : Window
     private readonly WorkerClient _worker = new();
     private readonly SharedFrameBuffer _shm = new();
     private readonly InstanceBridgeServer _instanceBridge = new();
-    private readonly LatestWinsScheduler<(string Content, string Filename)> _diagScheduler;
+    private readonly LatestWinsScheduler<(ScriptDocument Doc, string Content, string Filename)> _diagScheduler;
     private readonly DispatcherTimer _diagDebounceTimer = new() { Interval = TimeSpan.FromMilliseconds(220) };
     private readonly DispatcherTimer _sessionSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(700) };
     private readonly SemaphoreSlim _saveGate = new(1, 1);
@@ -75,6 +75,7 @@ public sealed partial class MainWindow : Window
     private bool _isRightPaneActive;
     private bool _wordWrap;
     private bool _isEvaluating;
+    private bool _pendingReloadAfterEval;
     private IReadOnlyList<OutputDescriptor> _outputs = [];
     private IReadOnlyList<PipelineNode> _renderedNodes = [];
     private IReadOnlyList<PluginDescriptor> _pluginCatalog = [];
@@ -101,10 +102,25 @@ public sealed partial class MainWindow : Window
 
     private AvaloniaEdit.TextEditor ActiveEditor => _isSplitMode && _isRightPaneActive ? SecondaryEditor : ScriptEditor;
 
-    private ScriptDocument GetPreviewTargetDoc() =>
+    private ScriptDocument? TryGetPreviewBoundDoc() =>
         _previewBoundDoc is not null && _documents.Contains(_previewBoundDoc)
             ? _previewBoundDoc
-            : _activeDoc;
+            : null;
+
+    private ScriptDocument GetPreviewTargetDoc() =>
+        TryGetPreviewBoundDoc() ?? _activeDoc;
+
+    private ScriptDocument? RequireBoundPreviewDocForMutation()
+    {
+        var doc = TryGetPreviewBoundDoc();
+        if (doc is null)
+        {
+            StatusText.Text = L.T(
+                "原预览脚本标签已关闭，请在目标标签按 F5 重新绑定预览后再写回脚本。",
+                "Original preview tab was closed — press F5 on a tab to rebind preview before modifying script.");
+        }
+        return doc;
+    }
 
     private AvaloniaEdit.Document.TextDocument GetOrCreateTextDocument(ScriptDocument doc)
     {
@@ -143,7 +159,7 @@ public sealed partial class MainWindow : Window
         ApplyLocalization();
         L.LanguageChanged += OnLanguageChanged;
 
-        _diagScheduler = new LatestWinsScheduler<(string Content, string Filename)>(
+        _diagScheduler = new LatestWinsScheduler<(ScriptDocument Doc, string Content, string Filename)>(
             ExecuteDiagnoseRequestAsync,
             _ => { });
         _diagDebounceTimer.Tick += (_, _) =>
@@ -400,7 +416,9 @@ public sealed partial class MainWindow : Window
             ApplyLocalization();
             RebuildTabStrip();
             RebuildPipelineNodes(force: true);
+            UpdateCursorIndicator();
             UpdatePreviewStateText();
+            ScheduleDiagnostics();
         });
     }
 
@@ -634,7 +652,8 @@ public sealed partial class MainWindow : Window
             };
             win.SnippetInsertRequested += snippet =>
             {
-                var targetDoc = GetPreviewTargetDoc();
+                var targetDoc = RequireBoundPreviewDocForMutation();
+                if (targetDoc is null) return;
                 if (!ReferenceEquals(targetDoc, _activeDoc)) SwitchDocument(targetDoc);
                 var clipVar = ScriptPipeline.FindNodeAtOrBeforeLine(targetDoc.Content, ActiveEditor.TextArea.Caret.Line)?.Name ?? "clip";
                 var resolved = snippet.StartsWith("clip = ", StringComparison.Ordinal) && clipVar != "clip"
@@ -644,7 +663,8 @@ public sealed partial class MainWindow : Window
             };
             win.SmartCropRequested += (outputIdx, crop, isAbsolute, clipW, clipH) => RunSafe(async () =>
             {
-                var targetDoc = GetPreviewTargetDoc();
+                var targetDoc = RequireBoundPreviewDocForMutation();
+                if (targetDoc is null) return;
                 var res = SmartScriptEditor.ApplyCrop(targetDoc.Content, outputIdx, crop, isAbsolute, clipW, clipH);
                 ApplySmartEditResult(targetDoc, res, res.UpdatedInPlace
                     ? L.T($"已就地更新 '{res.ResolvedVariableName}' 的裁切参数。", $"Updated crop on '{res.ResolvedVariableName}'.")
@@ -653,7 +673,8 @@ public sealed partial class MainWindow : Window
             }, L.T("应用裁切失败", "Apply crop failed"));
             win.SmartRepairRequested += (outputIdx, report) => RunSafe(async () =>
             {
-                var targetDoc = GetPreviewTargetDoc();
+                var targetDoc = RequireBoundPreviewDocForMutation();
+                if (targetDoc is null) return;
                 var hasEdgeFixer = _pluginCatalog.Any(p => string.Equals(p.Namespace, "edgefixer", StringComparison.OrdinalIgnoreCase));
                 var hasFb = _pluginCatalog.Any(p => string.Equals(p.Namespace, "fb", StringComparison.OrdinalIgnoreCase));
                 var desc = _outputs.FirstOrDefault(o => o.Index == outputIdx) ?? _outputs.FirstOrDefault();
@@ -672,28 +693,39 @@ public sealed partial class MainWindow : Window
             }, L.T("应用脏边修复失败", "Apply repair failed"));
             win.SmartRepairWizardRequested += (outputIdx, opts) => RunSafe(async () =>
             {
-                var targetDoc = GetPreviewTargetDoc();
+                var targetDoc = RequireBoundPreviewDocForMutation();
+                if (targetDoc is null) return;
                 var res = RepairScriptBuilder.ApplyWizard(targetDoc.Content, outputIdx, opts);
                 ApplySmartEditResult(targetDoc, res, L.T($"已应用修复向导 -> '{res.ResolvedVariableName}'。", $"Applied Repair Wizard -> '{res.ResolvedVariableName}'."));
                 if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
             }, L.T("应用修复向导失败", "Apply Repair Wizard failed"));
             win.InsertFrameNumberRequested += frameNum =>
             {
-                var targetDoc = GetPreviewTargetDoc();
+                var targetDoc = RequireBoundPreviewDocForMutation();
+                if (targetDoc is null) return;
                 if (!ReferenceEquals(targetDoc, _activeDoc)) SwitchDocument(targetDoc);
                 ActiveEditor.Document.Insert(ActiveEditor.CaretOffset, frameNum.ToString());
                 StatusText.Text = L.T($"已插入帧号 {frameNum}。", $"Inserted frame number {frameNum}.");
             };
             win.SmartRangesRequested += (outputIdx, ranges) => RunSafe(async () =>
             {
-                var targetDoc = GetPreviewTargetDoc();
+                var targetDoc = RequireBoundPreviewDocForMutation();
+                if (targetDoc is null) return;
                 var res = SmartScriptEditor.ApplyReplaceRanges(targetDoc.Content, outputIdx, ranges);
                 ApplySmartEditResult(targetDoc, res, L.T($"已应用区间替换 ({ranges.Count} 段) -> '{res.ResolvedVariableName}'。", $"Applied replace_ranges ({ranges.Count} range(s)) -> '{res.ResolvedVariableName}'."));
                 if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
             }, L.T("应用区间替换失败", "Apply replace_ranges failed"));
             win.SmartAlignmentRequested += (outputIdx, offsetB, shiftX, shiftY) => RunSafe(async () =>
             {
-                var targetDoc = GetPreviewTargetDoc();
+                if (_quickCompareState is not null || _stickyPreviewTarget is not null)
+                {
+                    StatusText.Text = L.T(
+                        "快速对比/节点对比模式下输出 [1] 为临时包装输出，无法直接写回脚本。",
+                        "Cannot write alignment to script during Quick Compare or Node Compare (output [1] is temporary).");
+                    return;
+                }
+                var targetDoc = RequireBoundPreviewDocForMutation();
+                if (targetDoc is null) return;
                 var res = SmartScriptEditor.ApplyAlignment(targetDoc.Content, outputIdx, offsetB, shiftX, shiftY);
                 ApplySmartEditResult(targetDoc, res, L.T($"已向输出 [{outputIdx}] 应用对齐 -> '{res.ResolvedVariableName}'。", $"Applied alignment to output [{outputIdx}] -> '{res.ResolvedVariableName}'."));
                 if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
@@ -711,14 +743,21 @@ public sealed partial class MainWindow : Window
             win.ReturnToBoundScriptRequested += () => RunSafe(async () =>
             {
                 _quickCompareState = null;
-                var doc = GetPreviewTargetDoc();
+                var doc = TryGetPreviewBoundDoc() ?? _activeDoc;
                 await EvaluateAndRenderAsync(enableCompareWipe: false, targetDoc: doc);
                 _previewWindow?.SetQuickCompareState(false, null);
                 StatusText.Text = L.T($"已返回绑定脚本：{doc.DisplayTitle}", $"Returned to bound script: {doc.DisplayTitle}");
             }, L.T("返回绑定脚本失败", "Failed to return to bound script"));
             win.ErrorReported += ReportError;
-            win.CurrentFrameChanged += frame => GetPreviewTargetDoc().CurrentFrame = frame;
-            win.ActiveOutputChanged += idx => GetPreviewTargetDoc().ActiveOutputIndex = idx;
+            win.CurrentFrameChanged += frame =>
+            {
+                if (TryGetPreviewBoundDoc() is { } bound) bound.CurrentFrame = frame;
+            };
+            win.ActiveOutputChanged += idx =>
+            {
+                if (_quickCompareState is not null || _stickyPreviewTarget is not null) return;
+                if (TryGetPreviewBoundDoc() is { } bound) bound.ActiveOutputIndex = idx;
+            };
             win.GeometryChanged += (w, h, x, y) =>
             {
                 _settings = AppSettingsStore.Normalize(_settings with
@@ -769,7 +808,12 @@ public sealed partial class MainWindow : Window
         }
         PreviewStateText.Cursor = new Cursor(StandardCursorType.Hand);
         ToolTip.SetTip(PreviewStateText, L.T("点击聚焦预览窗口 (F6)", "Click to focus preview window (F6)"));
-        if (_previewBoundDoc is not null && !ReferenceEquals(_previewBoundDoc, _activeDoc))
+        if (_previewBoundDoc is null)
+        {
+            PreviewStateText.Text = L.T("预览：已脱离（按 F5 同步当前标签）", "Preview: Detached (F5 to sync)");
+            return;
+        }
+        if (!ReferenceEquals(_previewBoundDoc, _activeDoc))
         {
             PreviewStateText.Text = L.T(
                 $"预览：{_previewBoundDoc.DisplayTitle}（按 F5 同步当前标签）",
@@ -815,6 +859,7 @@ public sealed partial class MainWindow : Window
         UpdateUndoRedoState();
         if (changed)
         {
+            ClearDiagnosticsState();
             DocumentPathText.Text = _activeDoc.FilePath ?? _activeDoc.Title;
             Title = _activeDoc.IsDirty ? $"*{_activeDoc.DisplayTitle} — VSScope" : $"{_activeDoc.DisplayTitle} — VSScope";
             LogTextBox.Text = _activeDoc.LogText;
@@ -890,6 +935,7 @@ public sealed partial class MainWindow : Window
             _suppressUiEvents = false;
         }
 
+        ClearDiagnosticsState();
         UpdatePaneHeaders();
         RebuildTabStrip();
         RebuildPipelineNodes(force: true);
@@ -1504,6 +1550,7 @@ public sealed partial class MainWindow : Window
         var idx = _documents.IndexOf(doc);
         if (idx < 0) return false;
         if (ReferenceEquals(_stickyPreviewTarget?.Document, doc)) _stickyPreviewTarget = null;
+        if (ReferenceEquals(_quickCompareState?.Doc, doc)) _quickCompareState = null;
         if (ReferenceEquals(_previewBoundDoc, doc)) _previewBoundDoc = null;
         _tabDocuments.Remove(doc);
         _documents.RemoveAt(idx);
@@ -1724,6 +1771,7 @@ public sealed partial class MainWindow : Window
     private async Task<bool> SaveDocumentAsync(ScriptDocument doc, bool forceSaveAs)
     {
         await _saveGate.WaitAsync();
+        var shouldReloadPreview = false;
         try
         {
             var targetPath = forceSaveAs ? null : doc.FilePath;
@@ -1761,16 +1809,20 @@ public sealed partial class MainWindow : Window
             RebuildTabStrip();
             ScheduleWorkspaceSessionSave();
             StatusText.Text = L.T($"已保存 {targetPath}", $"Saved {targetPath}");
-            if (_settings.AutoReloadPreviewOnSave && _previewWindow is not null && ReferenceEquals(doc, GetPreviewTargetDoc()))
-            {
-                await ReloadActivePreviewAsync();
-            }
-            return true;
+            shouldReloadPreview = _settings.AutoReloadPreviewOnSave
+                && _previewWindow is not null
+                && ReferenceEquals(doc, TryGetPreviewBoundDoc());
         }
         finally
         {
             _saveGate.Release();
         }
+
+        if (shouldReloadPreview)
+        {
+            await ReloadActivePreviewAsync();
+        }
+        return true;
     }
 
     private void OnSplitEditorToggled(object? sender, RoutedEventArgs e)
@@ -2084,6 +2136,11 @@ public sealed partial class MainWindow : Window
 
     private async Task OpenOrFocusPreviewWindowAsync()
     {
+        if (_previewWindow is not null)
+        {
+            _previewWindow.RestoreFromMinimized();
+            return;
+        }
         if (_outputs.Count == 0)
         {
             await EvaluateAndRenderAsync();
@@ -2091,7 +2148,9 @@ public sealed partial class MainWindow : Window
         }
         var win = EnsurePreviewWindowOpen();
         var doc = GetPreviewTargetDoc();
-        win.UpdateOutputs(_outputs, doc.ActiveOutputIndex, doc.CurrentFrame, doc.DisplayTitle);
+        _previewBoundDoc = doc;
+        win.UpdateOutputs(_outputs, doc.ActiveOutputIndex, doc.CurrentFrame, doc.DisplayTitle, sessionScriptPath: doc.FilePath);
+        UpdatePreviewStateText();
     }
 
     private void OnEvalClicked(object? sender, RoutedEventArgs e) => RunSafe(() => EvaluateAndRenderAsync(), L.T("脚本求值失败", "Evaluation failed"));
@@ -2573,10 +2632,19 @@ public sealed partial class MainWindow : Window
 
         var editor = ActiveEditor;
         var text = editor.Document.Text;
-        var matches = regex.Matches(text);
-        if (matches.Count == 0)
+        MatchCollection matches;
+        try
         {
-            FindStatusText.Text = L.T("无匹配", "No matches");
+            matches = regex.Matches(text);
+            if (matches.Count == 0)
+            {
+                FindStatusText.Text = L.T("无匹配", "No matches");
+                return false;
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            FindStatusText.Text = L.T("正则匹配超时", "Regex timed out");
             return false;
         }
 
@@ -2595,7 +2663,7 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            var after = editor.SelectionStart + editor.SelectionLength;
+            var after = editor.SelectionStart + Math.Max(1, editor.SelectionLength);
             for (var i = 0; i < matches.Count; i++)
             {
                 if (matches[i].Index >= after)
@@ -2625,13 +2693,23 @@ public sealed partial class MainWindow : Window
 
         if (editor.SelectionLength > 0)
         {
-            var m = regex.Match(editor.SelectedText);
-            if (m.Success && m.Index == 0 && m.Length == editor.SelectedText.Length)
+            try
             {
                 var start = editor.SelectionStart;
-                var replaced = FindRegexCheck.IsChecked == true ? m.Result(replacement) : replacement;
-                editor.Document.Replace(start, editor.SelectionLength, replaced);
-                editor.Select(start, replaced.Length);
+                var len = editor.SelectionLength;
+                // Match against full document text so \b, ^, $, and lookarounds evaluate accurately.
+                var m = regex.Match(editor.Document.Text, start);
+                if (m.Success && m.Index == start && m.Length == len)
+                {
+                    var replaced = FindRegexCheck.IsChecked == true ? m.Result(replacement) : replacement;
+                    editor.Document.Replace(start, len, replaced);
+                    editor.Select(start, replaced.Length);
+                }
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                FindStatusText.Text = L.T("正则匹配超时", "Regex timed out");
+                return;
             }
         }
         FindNext(backwards: false);
@@ -2646,18 +2724,25 @@ public sealed partial class MainWindow : Window
         var replacement = ReplaceTextBox.Text ?? string.Empty;
         var editor = ActiveEditor;
         var text = editor.Document.Text;
-        var matches = regex.Matches(text);
-        if (matches.Count == 0)
+        try
         {
-            FindStatusText.Text = L.T("无匹配", "No matches");
-            return;
-        }
+            var matches = regex.Matches(text);
+            if (matches.Count == 0)
+            {
+                FindStatusText.Text = L.T("无匹配", "No matches");
+                return;
+            }
 
-        var updated = FindRegexCheck.IsChecked == true
-            ? regex.Replace(text, replacement)
-            : regex.Replace(text, _ => replacement);
-        editor.Document.Replace(0, editor.Document.TextLength, updated);
-        FindStatusText.Text = L.T($"已替换 {matches.Count} 处", $"Replaced {matches.Count}");
+            var updated = FindRegexCheck.IsChecked == true
+                ? regex.Replace(text, replacement)
+                : regex.Replace(text, _ => replacement);
+            editor.Document.Replace(0, editor.Document.TextLength, updated);
+            FindStatusText.Text = L.T($"已替换 {matches.Count} 处", $"Replaced {matches.Count}");
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            FindStatusText.Text = L.T("正则匹配超时", "Regex timed out");
+        }
     }
 
     private async Task HandlePreviewFilesDroppedAsync(IReadOnlyList<string> paths)
@@ -2710,9 +2795,14 @@ public sealed partial class MainWindow : Window
 
     private async Task EvaluateScriptContentAsync(string scriptContent, string? bannerLabel, bool enableCompareWipe = false, ScriptDocument? targetDoc = null)
     {
-        if (_isEvaluating) return;
+        if (_isEvaluating)
+        {
+            _pendingReloadAfterEval = true;
+            return;
+        }
         var doc = targetDoc ?? _activeDoc;
         _isEvaluating = true;
+        _pendingReloadAfterEval = false;
         EvalProgressBar.IsVisible = true;
         EvalPreviewButton.IsEnabled = false;
         PreviewNodeCursorBtn.IsEnabled = false;
@@ -2761,6 +2851,11 @@ public sealed partial class MainWindow : Window
             EvalPreviewButton.IsEnabled = true;
             PreviewNodeCursorBtn.IsEnabled = true;
             SendToFeButton.IsEnabled = true;
+            if (_pendingReloadAfterEval && !_isClosing && _previewWindow is not null)
+            {
+                _pendingReloadAfterEval = false;
+                Dispatcher.UIThread.Post(() => RunSafe(ReloadActivePreviewAsync, L.T("刷新预览失败", "Preview reload failed")));
+            }
         }
     }
 
@@ -2849,16 +2944,28 @@ public sealed partial class MainWindow : Window
         window.Show();
     }
 
+    private void ClearDiagnosticsState()
+    {
+        _latestDiagnostics = [];
+        _latestDiagnosticsDoc = null;
+        _latestDiagnosticsSnapshot = null;
+        DiagnosticsBadgeButton.ContextFlyout = null;
+        DiagnosticsBadgeButton.Content = L.T("✓ 就绪", "✓ Ready");
+        DiagnosticsBadgeButton.Foreground = this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray;
+        ToolTip.SetTip(DiagnosticsBadgeButton, null);
+    }
+
     private void ScheduleDiagnostics()
     {
         if (!_settings.AutoDiagnostics || !_worker.IsRunning || _isClosing) return;
-        _diagScheduler.Schedule((_activeDoc.Content, _activeDoc.FilePath ?? _activeDoc.Title));
+        var doc = _activeDoc;
+        _diagScheduler.Schedule((doc, doc.Content, doc.FilePath ?? doc.Title));
     }
 
-    private async Task ExecuteDiagnoseRequestAsync((string Content, string Filename) req, CancellationToken ct)
+    private async Task ExecuteDiagnoseRequestAsync((ScriptDocument Doc, string Content, string Filename) req, CancellationToken ct)
     {
         if (!_worker.IsRunning) return;
-        var targetDoc = _activeDoc;
+        var targetDoc = req.Doc;
         var res = await _worker.DiagnoseScriptAsync(req.Content, req.Filename, ct).ConfigureAwait(false);
         if (_isClosing) return;
 
@@ -2948,7 +3055,7 @@ public sealed partial class MainWindow : Window
 
     private void OnDiagnosticsBadgeClicked(object? sender, RoutedEventArgs e)
     {
-        if (_latestDiagnostics.Count == 0)
+        if (_latestDiagnostics.Count == 0 || !ReferenceEquals(_activeDoc, _latestDiagnosticsDoc))
         {
             StatusText.Text = L.T("没有语法或 VapourSynth 插件诊断项。", "No syntax or VapourSynth plugin diagnostics.");
             return;
@@ -3096,10 +3203,21 @@ public sealed partial class MainWindow : Window
     private async Task RestartWorkerCoreAsync()
     {
         _outputs = [];
+        _pluginCatalog = [];
+        _allPluginFunctions.Clear();
+        _activeVsLibraryPath = null;
+        _stickyPreviewTarget = null;
+        _quickCompareState = null;
+        RefreshPluginFilter();
+        _previewWindow?.SetQuickCompareState(false, null);
         _previewWindow?.ResetForWorkerRestart();
         UpdatePreviewStateText();
         StatusText.Text = L.T("正在重启独立 vsscope-worker 进程...", "Restarting isolated vsscope-worker...");
         await EnsureWorkerStartedAsync();
+        if (_worker.IsRunning && !_isClosing && _previewWindow is not null && TryGetPreviewBoundDoc() is not null)
+        {
+            await ReloadActivePreviewAsync();
+        }
     }
 
     private void ReportError(string prefix, string message)

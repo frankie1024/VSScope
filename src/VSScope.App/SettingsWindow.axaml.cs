@@ -107,34 +107,48 @@ public sealed partial class SettingsWindow : Window
 
     private async void OnBrowseVsLibClicked(object? sender, RoutedEventArgs e)
     {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        try
         {
-            Title = L.T("选择 vsscript.dll / libvapoursynth-script", "Select vsscript library"),
-            AllowMultiple = false,
-            FileTypeFilter =
-            [
-                new FilePickerFileType("VSScript Library") { Patterns = ["vsscript.dll", "*.dll", "*.so*"] },
-                FilePickerFileTypes.All
-            ]
-        });
-        var path = files.FirstOrDefault()?.TryGetLocalPath();
-        if (!string.IsNullOrWhiteSpace(path)) VsLibPathBox.Text = path;
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = L.T("选择 vsscript.dll / libvapoursynth-script", "Select vsscript library"),
+                AllowMultiple = false,
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("VSScript Library") { Patterns = ["vsscript.dll", "*.dll", "*.so*"] },
+                    FilePickerFileTypes.All
+                ]
+            });
+            var path = files.FirstOrDefault()?.TryGetLocalPath();
+            if (!string.IsNullOrWhiteSpace(path)) VsLibPathBox.Text = path;
+        }
+        catch (Exception ex)
+        {
+            RuntimeHintText.Text = $"⚠ {ex.Message}";
+        }
     }
 
     private async void OnBrowsePythonClicked(object? sender, RoutedEventArgs e)
     {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        try
         {
-            Title = L.T("选择 python.exe", "Select python executable"),
-            AllowMultiple = false,
-            FileTypeFilter =
-            [
-                new FilePickerFileType("Python Executable") { Patterns = ["python*.exe", "python*"] },
-                FilePickerFileTypes.All
-            ]
-        });
-        var path = files.FirstOrDefault()?.TryGetLocalPath();
-        if (!string.IsNullOrWhiteSpace(path)) PythonExePathBox.Text = path;
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = L.T("选择 python.exe", "Select python executable"),
+                AllowMultiple = false,
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("Python Executable") { Patterns = ["python*.exe", "python*"] },
+                    FilePickerFileTypes.All
+                ]
+            });
+            var path = files.FirstOrDefault()?.TryGetLocalPath();
+            if (!string.IsNullOrWhiteSpace(path)) PythonExePathBox.Text = path;
+        }
+        catch (Exception ex)
+        {
+            RuntimeHintText.Text = $"⚠ {ex.Message}";
+        }
     }
 
     private void OnGenerateStubClicked(object? sender, RoutedEventArgs e)

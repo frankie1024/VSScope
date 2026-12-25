@@ -171,6 +171,14 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         {
             await ReleaseImportedImageAsync();
             var handle = (IntPtr)info.Handle;
+            if (_interop is null || _surface is null || _interop.IsLost)
+            {
+                if (takeHandleOwnership && handle != IntPtr.Zero && OperatingSystem.IsWindows())
+                {
+                    CloseHandle(handle);
+                }
+                return;
+            }
             var props = new PlatformGraphicsExternalImageProperties
             {
                 Width = _frameWidth,
@@ -196,6 +204,11 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
             _ownedWin32Handle = takeHandleOwnership ? handle : IntPtr.Zero;
         }
 
+        if (_surface is null || _importedImage is null)
+        {
+            return;
+        }
+
         if (info.KeyedMutex)
         {
             await _surface.UpdateWithKeyedMutexAsync(_importedImage, 0u, 0u);
@@ -203,6 +216,11 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         else
         {
             await _surface.UpdateAsync(_importedImage);
+        }
+
+        if (_surface is null)
+        {
+            return;
         }
 
         _usingGpuSurface = true;

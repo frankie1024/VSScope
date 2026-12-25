@@ -75,10 +75,10 @@ public static partial class SmartScriptEditor
     [GeneratedRegex(@"^(?<indent>[ \t]*)(?<var>[A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(?<rhs>.+)$")]
     private static partial Regex AssignmentRegex();
 
-    [GeneratedRegex(@"^[ \t]*import\s+(?<mod>[A-Za-z_][A-Za-z0-9_\.]*)(?:\s+as\s+(?<alias>[A-Za-z_][A-Za-z0-9_]*))?\s*(?:#.*)?$")]
+    [GeneratedRegex(@"^import\s+(?<mod>[A-Za-z_][A-Za-z0-9_\.]*)(?:\s+as\s+(?<alias>[A-Za-z_][A-Za-z0-9_]*))?\s*(?:#.*)?$")]
     private static partial Regex ImportModuleRegex();
 
-    [GeneratedRegex(@"^[ \t]*from\s+(?<mod>[A-Za-z_][A-Za-z0-9_\.]*)\s+import\s+(?<names>.+?)\s*(?:#.*)?$")]
+    [GeneratedRegex(@"^from\s+(?<mod>[A-Za-z_][A-Za-z0-9_\.]*)\s+import\s+(?<names>.+?)\s*(?:#.*)?$")]
     private static partial Regex FromImportRegex();
 
     [GeneratedRegex(@"^[ \t]*(?<var>[A-Za-z_]\w*)_enabled[ \t]*=[ \t]*(?<enabled>True|False)[ \t]+# \[(?:VSScope|FlowEncode) Smart Sampling\][ \t]*\r?$", RegexOptions.Multiline)]
@@ -187,21 +187,31 @@ public static partial class SmartScriptEditor
         }
 
         var existingCropRegex = new Regex(
-            $@"^(?<indent>[ \t]*){Regex.Escape(varName)}\s*=\s*(?:core\.std\.Crop(?:Rel|Abs)?|(?<recv>[A-Za-z_][A-Za-z0-9_]*)\.std\.Crop(?:Rel|Abs)?)\s*\(");
+            $@"^{Regex.Escape(varName)}\s*=\s*(?:(?:vs\.)?core\.std\.Crop(?:Rel|Abs)?|(?<recv>[A-Za-z_][A-Za-z0-9_]*)\.std\.Crop(?:Rel|Abs)?)\s*\(");
 
         var limit = Math.Min(target.SetOutputLineIndex, lines.Count);
         for (var i = limit - 1; i >= 0; i--)
         {
             var m = existingCropRegex.Match(lines[i]);
-            if (!m.Success) continue;
+            if (m.Success)
+            {
+                var endIdx = FindStatementEndLineIndex(lines, i);
+                var existingStmt = string.Join(" ", lines.Skip(i).Take(endIdx - i + 1).Select(StripInlineCommentPreserveStrings));
+                var inputClip = m.Groups["recv"].Success ? m.Groups["recv"].Value : ExtractFirstClipArg(existingStmt, varName);
+                lines[i] = BuildStmt(varName, inputClip);
+                if (endIdx > i) lines.RemoveRange(i + 1, endIdx - i);
 
-            var endIdx = FindStatementEndLineIndex(lines, i);
-            var existingStmt = string.Join(" ", lines.Skip(i).Take(endIdx - i + 1).Select(StripInlineCommentPreserveStrings));
-            var inputClip = m.Groups["recv"].Success ? m.Groups["recv"].Value : ExtractFirstClipArg(existingStmt, varName);
-            lines[i] = m.Groups["indent"].Value + BuildStmt(varName, inputClip);
-            if (endIdx > i) lines.RemoveRange(i + 1, endIdx - i);
+                return new SmartScriptEditResult(string.Join(newline, lines), i + 1, varName, true, addedImport);
+            }
 
-            return new SmartScriptEditResult(string.Join(newline, lines), i + 1, varName, true, addedImport);
+            // Stop scanning backwards once `varName` is reassigned by a non-crop statement (e.g. a resize after an earlier crop).
+            var assign = AssignmentRegex().Match(lines[i]);
+            if (assign.Success
+                && assign.Groups["indent"].Length == 0
+                && string.Equals(assign.Groups["var"].Value, varName, StringComparison.Ordinal))
+            {
+                break;
+            }
         }
 
         addedImport |= EnsureBaseClipIfMissing(lines, ref target, out var appendOutput);
@@ -272,13 +282,21 @@ public static partial class SmartScriptEditor
             return new SmartScriptEditResult(script ?? string.Empty, Math.Max(1, noop.SetOutputLineIndex), noop.VariableName, false, false);
         }
 
+        var safeScript = script ?? string.Empty;
+        var target = ResolveOutputTarget(safeScript, outputIndex);
+        var bound = CollectBoundIdentifiers(SplitLines(safeScript, out _));
+        var safeFilteredVar = IsValidIdentifier(filteredVar) ? filteredVar.Trim() : "flt";
+        if (string.Equals(safeFilteredVar, target.VariableName, StringComparison.Ordinal))
+        {
+            safeFilteredVar = ResolveUniqueVariableName("flt", bound);
+        }
+
         var formatted = string.Join(", ", ranges.Select(r => $"({r.StartFrame}, {r.EndFrame})"));
-        var bound = CollectBoundIdentifiers(SplitLines(script ?? string.Empty, out _));
-        var template = bound.Contains(filteredVar)
-            ? $"{{target}} = replace_ranges({{var}}, {filteredVar}, [{formatted}])"
-            : $"{filteredVar} = {{var}}  # TODO: filtered clip\n{{target}} = replace_ranges({{var}}, {filteredVar}, [{formatted}])";
+        var template = bound.Contains(safeFilteredVar) && !string.Equals(safeFilteredVar, target.VariableName, StringComparison.Ordinal)
+            ? $"{{target}} = replace_ranges({{var}}, {safeFilteredVar}, [{formatted}])"
+            : $"{safeFilteredVar} = {{var}}  # TODO: filtered clip\n{{target}} = replace_ranges({{var}}, {safeFilteredVar}, [{formatted}])";
         return ApplyFilterTemplate(
-            script ?? string.Empty,
+            safeScript,
             outputIndex,
             template,
             importLine: "from vstools import replace_ranges",
@@ -381,7 +399,7 @@ public static partial class SmartScriptEditor
         {
             if (!string.Equals(oldVar, targetVar, StringComparison.Ordinal))
             {
-                RewriteDownstreamReferences(lines, insertAt + rendered.Count, oldVar, targetVar);
+                RewriteDownstreamReferences(lines, insertAt + rendered.Count, oldVar, targetVar, target.OutputIndex);
             }
         }
         else
@@ -392,11 +410,28 @@ public static partial class SmartScriptEditor
         return new SmartScriptEditResult(string.Join(newline, lines), insertAt + 1, targetVar, false, addedImport);
     }
 
-    private static void RewriteDownstreamReferences(List<string> lines, int startLineIndex, string oldVar, string newVar)
+    private static void RewriteDownstreamReferences(
+        List<string> lines,
+        int startLineIndex,
+        string oldVar,
+        string newVar,
+        int targetOutputIndex)
     {
         var inTripleSingle = false;
         var inTripleDouble = false;
         var inDefOrClass = false;
+
+        // Track implicit helper set_output ordinal across lines prior to startLineIndex.
+        var helperOrdinal = 0;
+        for (var p = 0; p < startLineIndex && p < lines.Count; p++)
+        {
+            if (HelperSetOutputRegex().IsMatch(lines[p]))
+            {
+                var endP = FindStatementEndLineIndex(lines, p);
+                helperOrdinal++;
+                p = endP;
+            }
+        }
 
         for (var i = startLineIndex; i < lines.Count; i++)
         {
@@ -423,7 +458,7 @@ public static partial class SmartScriptEditor
                 }
             }
 
-            if (!inTripleSingle && !inTripleDouble && IsNonPrimarySetOutputLine(lines, i, out var setOutEnd))
+            if (!inTripleSingle && !inTripleDouble && IsDifferentOutputSetOutputLine(lines, i, targetOutputIndex, ref helperOrdinal, out var setOutEnd))
             {
                 i = setOutEnd;
                 continue;
@@ -448,14 +483,25 @@ public static partial class SmartScriptEditor
                 {
                     lines[c] = RewriteLineTokens(lines[c], oldVar, newVar, ref inTripleSingle, ref inTripleDouble);
                 }
-                break;
+                i = stmtEnd;
+                // Only stop rewriting on unconditional top-level rebinding; indented conditional branches may not execute.
+                if (lhsAssign.Groups["indent"].Length == 0)
+                {
+                    break;
+                }
+                continue;
             }
 
             lines[i] = RewriteLineTokens(line, oldVar, newVar, ref inTripleSingle, ref inTripleDouble);
         }
     }
 
-    private static bool IsNonPrimarySetOutputLine(List<string> lines, int lineIndex, out int endIndex)
+    private static bool IsDifferentOutputSetOutputLine(
+        List<string> lines,
+        int lineIndex,
+        int targetOutputIndex,
+        ref int helperOrdinal,
+        out int endIndex)
     {
         endIndex = lineIndex;
         var line = lines[lineIndex];
@@ -468,12 +514,13 @@ public static partial class SmartScriptEditor
         var mm = MethodSetOutputRegex().Match(combined);
         if (mm.Success)
         {
-            return ParseSetOutputIndex(mm.Groups["args"].Value, 0) != 0;
+            return ParseSetOutputIndex(mm.Groups["args"].Value, 0) != targetOutputIndex;
         }
         var hm = HelperSetOutputRegex().Match(combined);
-        if (hm.Success && TryExtractHelperSetOutputVar(hm.Groups["args"].Value, 0, out _, out var hIdx))
+        if (hm.Success && TryExtractHelperSetOutputVar(hm.Groups["args"].Value, helperOrdinal, out _, out var hIdx))
         {
-            return hIdx != 0;
+            helperOrdinal++;
+            return hIdx != targetOutputIndex;
         }
         return false;
     }
@@ -684,7 +731,7 @@ public static partial class SmartScriptEditor
         }
 
         var startIdx = Math.Clamp(targetNode.LineNumber - 1, 0, lines.Count - 1);
-        var stmtEndIdx = FindStatementEndLineIndex(lines, startIdx);
+        var stmtEndIdx = ExtendNodeEndForManagedGuard(lines, FindStatementEndLineIndex(lines, startIdx), targetNode.Name);
         var beforeVar = ResolveBeforeVariable(lines, nodes, targetNodeIdx, startIdx, stmtEndIdx);
 
         for (var i = 0; i < lines.Count; i++)
@@ -720,9 +767,13 @@ public static partial class SmartScriptEditor
     public static NodeCompareResult? BuildNodeCompareScript(string script, PipelineNode node)
     {
         if (string.IsNullOrWhiteSpace(script)) return null;
-        var cleanScript = IsBeforeAfterCompareEnabled(script)
-            ? ToggleBeforeAfterCompare(script, node.LineNumber).UpdatedScript
-            : script;
+        var adjustedLine = node.LineNumber;
+        var cleanScript = script;
+        if (IsBeforeAfterCompareEnabled(script))
+        {
+            adjustedLine = AdjustLineAfterStrippingAbCompare(script, node.LineNumber);
+            cleanScript = ToggleBeforeAfterCompare(script, node.LineNumber).UpdatedScript;
+        }
 
         var lines = SplitLines(cleanScript, out var newline);
         var nodes = ScriptPipeline.ExtractNodes(cleanScript).Where(static n => !n.IsBypassed).ToList();
@@ -731,7 +782,7 @@ public static partial class SmartScriptEditor
         var nodeIdx = -1;
         for (var i = 0; i < nodes.Count; i++)
         {
-            if (nodes[i].Name == node.Name && nodes[i].LineNumber == node.LineNumber)
+            if (nodes[i].Name == node.Name && nodes[i].LineNumber == adjustedLine)
             {
                 nodeIdx = i;
                 break;
@@ -774,16 +825,22 @@ public static partial class SmartScriptEditor
     public static NodeCompareResult? BuildTwoNodesCompareScript(string script, PipelineNode nodeA, PipelineNode nodeB)
     {
         if (string.IsNullOrWhiteSpace(script) || nodeA.IsBypassed || nodeB.IsBypassed) return null;
-        var cleanScript = IsBeforeAfterCompareEnabled(script)
-            ? ToggleBeforeAfterCompare(script, nodeB.LineNumber).UpdatedScript
-            : script;
+        var lineA = nodeA.LineNumber;
+        var lineB = nodeB.LineNumber;
+        var cleanScript = script;
+        if (IsBeforeAfterCompareEnabled(script))
+        {
+            lineA = AdjustLineAfterStrippingAbCompare(script, nodeA.LineNumber);
+            lineB = AdjustLineAfterStrippingAbCompare(script, nodeB.LineNumber);
+            cleanScript = ToggleBeforeAfterCompare(script, nodeB.LineNumber).UpdatedScript;
+        }
 
         var lines = SplitLines(cleanScript, out var newline);
         if (lines.Count == 0) return null;
 
-        var startA = Math.Clamp(nodeA.LineNumber - 1, 0, lines.Count - 1);
+        var startA = Math.Clamp(lineA - 1, 0, lines.Count - 1);
         var endA = ExtendNodeEndForManagedGuard(lines, FindStatementEndLineIndex(lines, startA), nodeA.Name);
-        var startB = Math.Clamp(nodeB.LineNumber - 1, 0, lines.Count - 1);
+        var startB = Math.Clamp(lineB - 1, 0, lines.Count - 1);
         var endB = ExtendNodeEndForManagedGuard(lines, FindStatementEndLineIndex(lines, startB), nodeB.Name);
         var maxEnd = Math.Max(endA, endB);
 
@@ -798,12 +855,27 @@ public static partial class SmartScriptEditor
         kept.Add("__vsscope_cmp_vs.clear_outputs()");
         kept.Add("from vsview import set_output as __vsscope_cmp_out");
         var sameName = string.Equals(nodeA.Name, nodeB.Name, StringComparison.Ordinal);
-        var labelA = sameName ? $"{nodeA.Name} @ L{nodeA.LineNumber}" : nodeA.Name;
-        var labelB = sameName ? $"{nodeB.Name} @ L{nodeB.LineNumber}" : nodeB.Name;
+        var labelA = sameName ? $"{nodeA.Name} @ L{lineA}" : nodeA.Name;
+        var labelB = sameName ? $"{nodeB.Name} @ L{lineB}" : nodeB.Name;
         kept.Add($"__vsscope_cmp_out(__vsscope_node_a, \"{labelA}\", index=0)");
         kept.Add($"__vsscope_cmp_out(__vsscope_node_b, \"{labelB}\", index=1)");
 
-        return new NodeCompareResult(string.Join(newline, kept), nodeA.Name, nodeB.Name, nodeB.LineNumber);
+        return new NodeCompareResult(string.Join(newline, kept), nodeA.Name, nodeB.Name, lineB);
+    }
+
+    private static int AdjustLineAfterStrippingAbCompare(string script, int originalLineNumber)
+    {
+        var origLines = SplitLines(script, out _);
+        var removedBefore = 0;
+        var limit = Math.Min(Math.Max(0, originalLineNumber - 1), origLines.Count);
+        for (var i = 0; i < limit; i++)
+        {
+            if (AbCompareMarkerRegex().IsMatch(origLines[i]))
+            {
+                removedBefore++;
+            }
+        }
+        return Math.Max(1, originalLineNumber - removedBefore);
     }
 
     public static SmartScriptEditResult SetNodeAsPrimaryOutput(string script, PipelineNode node)
@@ -811,7 +883,13 @@ public static partial class SmartScriptEditor
         script ??= string.Empty;
         var lines = SplitLines(script, out var newline);
         var nodeStart = Math.Clamp(node.LineNumber - 1, 0, Math.Max(0, lines.Count - 1));
-        var nodeEnd = lines.Count > 0 ? FindStatementEndLineIndex(lines, nodeStart) : 0;
+        var nodeEnd = lines.Count > 0
+            ? ExtendNodeEndForManagedGuard(lines, FindStatementEndLineIndex(lines, nodeStart), node.Name)
+            : 0;
+        if (nodeEnd + 1 < lines.Count && lines[nodeEnd + 1].Contains(ScriptPipeline.BypassAliasMarker, StringComparison.Ordinal))
+        {
+            nodeEnd++;
+        }
 
         var existing = ResolveExplicitSetOutput(script, 0);
         if (existing is { FoundSetOutput: true } target && target.SetOutputLineIndex > nodeEnd && target.SetOutputLineIndex < lines.Count)
@@ -853,7 +931,7 @@ public static partial class SmartScriptEditor
         var startIdx = Math.Clamp(node.LineNumber - 1, 0, lines.Count - 1);
         if (node.IsBypassed || lines[startIdx].StartsWith(ScriptPipeline.BypassPrefix, StringComparison.Ordinal))
         {
-            // Uncomment only the single bypassed statement starting at startIdx (do not touch adjacent bypassed nodes).
+            // Uncomment only the single bypassed statement (plus its managed guard, if any) starting at startIdx.
             var strippedSpan = new List<string>();
             var scan = startIdx;
             while (scan < lines.Count && lines[scan].StartsWith(ScriptPipeline.BypassPrefix, StringComparison.Ordinal))
@@ -861,7 +939,9 @@ public static partial class SmartScriptEditor
                 strippedSpan.Add(lines[scan][ScriptPipeline.BypassPrefix.Length..]);
                 scan++;
             }
-            var localEnd = strippedSpan.Count > 0 ? FindStatementEndLineIndex(strippedSpan, 0) : 0;
+            var localEnd = strippedSpan.Count > 0
+                ? ExtendNodeEndForManagedGuard(strippedSpan, FindStatementEndLineIndex(strippedSpan, 0), node.Name)
+                : 0;
             var endRestore = Math.Min(startIdx + localEnd, lines.Count - 1);
             for (var k = startIdx; k <= endRestore; k++)
             {
@@ -878,7 +958,7 @@ public static partial class SmartScriptEditor
             return new SmartScriptEditResult(string.Join(newline, lines), startIdx + 1, node.Name, true, false);
         }
 
-        var endIdx = FindStatementEndLineIndex(lines, startIdx);
+        var endIdx = ExtendNodeEndForManagedGuard(lines, FindStatementEndLineIndex(lines, startIdx), node.Name);
         var activeNodes = ScriptPipeline.ExtractNodes(script).Where(static n => !n.IsBypassed).ToList();
         var nodeIdx = activeNodes.FindIndex(n => n.Name == node.Name && n.LineNumber == node.LineNumber);
         if (nodeIdx <= 0)
@@ -909,8 +989,11 @@ public static partial class SmartScriptEditor
         var hasAbCompare = IsBeforeAfterCompareEnabled(script);
         var hasManagedFrameInfo = IsFrameInfoEnabled(script);
 
-        var fiMatch = FrameInfoSwitchRegex().Match(script);
-        var fiVar = fiMatch.Success ? fiMatch.Groups["var"].Value : null;
+        var fiVars = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match fm in FrameInfoSwitchRegex().Matches(script))
+        {
+            if (fm.Success) fiVars.Add(fm.Groups["var"].Value);
+        }
 
         var hasManualOverlay = false;
         var hasUnguardedVsview = false;
@@ -944,7 +1027,7 @@ public static partial class SmartScriptEditor
                 previewIfIndent = indent;
                 continue;
             }
-            if (fiVar is not null && Regex.IsMatch(trimmedStart, $@"^if[ \t]+{Regex.Escape(fiVar)}_enabled[ \t]*:"))
+            if (fiVars.Count > 0 && fiVars.Any(v => Regex.IsMatch(trimmedStart, $@"^if[ \t]+{Regex.Escape(v)}_enabled[ \t]*:")))
             {
                 inFiIf = true;
                 fiIfIndent = indent;
@@ -1066,7 +1149,7 @@ public static partial class SmartScriptEditor
         var added = false;
         if (lines.Count == 1 && string.IsNullOrWhiteSpace(lines[0])) lines.Clear();
 
-        var hasCore = lines.Any(static l => Regex.IsMatch(l, @"^[ \t]*core\s*="));
+        var hasCore = lines.Any(static l => Regex.IsMatch(l, @"^core\s*="));
         var hasVs = false;
         foreach (var line in lines)
         {
@@ -1359,10 +1442,20 @@ public static partial class SmartScriptEditor
         var last = -1;
         for (var i = 0; i < lines.Count; i++)
         {
-            if (lines[i].StartsWith("import ", StringComparison.Ordinal) || lines[i].StartsWith("from ", StringComparison.Ordinal))
+            var raw = lines[i];
+            var trimmed = raw.TrimStart();
+            if (string.IsNullOrWhiteSpace(trimmed) || trimmed.StartsWith('#')) continue;
+
+            if (raw.StartsWith("import ", StringComparison.Ordinal) || raw.StartsWith("from ", StringComparison.Ordinal))
             {
                 last = FindStatementEndLineIndex(lines, i);
                 i = last;
+            }
+            else
+            {
+                // Cap insertion strictly to the contiguous top-level import preamble so late imports
+                // cannot push newly injected imports below code that references them.
+                break;
             }
         }
         if (last >= 0) return last + 1;
@@ -1379,6 +1472,7 @@ public static partial class SmartScriptEditor
     private static int FindStatementEndLineIndex(List<string> lines, int startIdx)
     {
         var depth = 0;
+        char? tripleQuote = null;
         for (var i = startIdx; i < lines.Count; i++)
         {
             var line = lines[i];
@@ -1386,6 +1480,16 @@ public static partial class SmartScriptEditor
             for (var c = 0; c < line.Length; c++)
             {
                 var ch = line[c];
+                if (tripleQuote.HasValue)
+                {
+                    if (ch == '\\') { c++; continue; }
+                    if (ch == tripleQuote.Value && c + 2 < line.Length && line[c + 1] == ch && line[c + 2] == ch)
+                    {
+                        tripleQuote = null;
+                        c += 2;
+                    }
+                    continue;
+                }
                 if (quote.HasValue)
                 {
                     if (ch == '\\') { c++; continue; }
@@ -1393,11 +1497,22 @@ public static partial class SmartScriptEditor
                     continue;
                 }
                 if (ch == '#') break;
-                if (ch is '"' or '\'') quote = ch;
+                if (ch is '"' or '\'')
+                {
+                    if (c + 2 < line.Length && line[c + 1] == ch && line[c + 2] == ch)
+                    {
+                        tripleQuote = ch;
+                        c += 2;
+                    }
+                    else
+                    {
+                        quote = ch;
+                    }
+                }
                 else if (ch is '(' or '[' or '{') depth++;
                 else if (ch is ')' or ']' or '}') depth = Math.Max(0, depth - 1);
             }
-            if (depth <= 0 && !line.TrimEnd().EndsWith('\\')) return i;
+            if (!tripleQuote.HasValue && depth <= 0 && !line.TrimEnd().EndsWith('\\')) return i;
         }
         return lines.Count > 0 ? lines.Count - 1 : startIdx;
     }

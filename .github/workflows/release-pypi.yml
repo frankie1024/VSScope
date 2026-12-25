@@ -68,7 +68,7 @@ jobs:
           "$VENV_PY" -m pip install --no-deps dist/*.whl
           "$VENV_CLI" --version
           "$VENV_CLI" --help
-          "$VENV_PY" -c "import vsscope; assert vsscope.is_preview() is False"
+          "$VENV_PY" -c "import os, vsscope, vsscope._cli as c; b = c._find_binary(); assert b.is_file(), f'missing {b}'; w = b.with_name('vsscope-worker.exe' if os.name == 'nt' else 'vsscope-worker'); assert w.is_file(), f'missing {w}'; assert vsscope.is_preview() is False"
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4

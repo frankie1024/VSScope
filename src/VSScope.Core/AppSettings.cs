@@ -124,15 +124,18 @@ public static class AppSettingsStore
     public static AppSettings Load(string? path = null)
     {
         var file = path ?? GetDefaultPath();
-        try
+        lock (SaveSync)
         {
-            if (!File.Exists(file)) return new AppSettings();
-            var json = File.ReadAllText(file);
-            return Normalize(JsonSerializer.Deserialize(json, SettingsJsonContext.Default.AppSettings) ?? new AppSettings());
-        }
-        catch
-        {
-            return new AppSettings();
+            try
+            {
+                if (!File.Exists(file)) return new AppSettings();
+                var json = File.ReadAllText(file);
+                return Normalize(JsonSerializer.Deserialize(json, SettingsJsonContext.Default.AppSettings) ?? new AppSettings());
+            }
+            catch
+            {
+                return new AppSettings();
+            }
         }
     }
 

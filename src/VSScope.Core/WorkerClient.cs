@@ -13,8 +13,30 @@ public sealed class WorkerClient : IAsyncDisposable
     private long _nextRequestId;
     private int _disposed;
 
-    public bool IsRunning => _process is { HasExited: false };
-    public int? ProcessId => _process is { HasExited: false } p ? p.Id : null;
+    public bool IsRunning
+    {
+        get
+        {
+            var proc = Volatile.Read(ref _process);
+            if (proc is null) return false;
+            try { return !proc.HasExited; }
+            catch (ObjectDisposedException) { return false; }
+            catch (InvalidOperationException) { return false; }
+        }
+    }
+
+    public int? ProcessId
+    {
+        get
+        {
+            var proc = Volatile.Read(ref _process);
+            if (proc is null) return null;
+            try { return proc.HasExited ? null : proc.Id; }
+            catch (ObjectDisposedException) { return null; }
+            catch (InvalidOperationException) { return null; }
+        }
+    }
+
     public event Action<string>? StderrReceived;
 
     public async Task<WorkerReadyInfo> StartAsync(
@@ -26,9 +48,11 @@ public sealed class WorkerClient : IAsyncDisposable
         string? pythonExecutablePath = null,
         CancellationToken ct = default)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             await StopCoreAsync().ConfigureAwait(false);
 
             var psi = new ProcessStartInfo(workerExecutablePath)
@@ -135,6 +159,7 @@ public sealed class WorkerClient : IAsyncDisposable
         CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);
+        var shmSnap = shm?.GetSnapshot();
         var json = JsonSerializer.Serialize(
             new WorkerRenderFrameRequest(
                 "render_frame",
@@ -144,8 +169,8 @@ public sealed class WorkerClient : IAsyncDisposable
                 view,
                 useExternalSurface,
                 resetExternalSurface,
-                shm?.Name,
-                shm?.Capacity,
+                shmSnap?.Name,
+                shmSnap?.Capacity,
                 includeAllProps),
             WorkerJsonContext.Default.WorkerRenderFrameRequest);
 
@@ -187,6 +212,7 @@ public sealed class WorkerClient : IAsyncDisposable
         CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);
+        var shmSnap = shm?.GetSnapshot();
         var json = JsonSerializer.Serialize(
             new WorkerRenderCompareRequest(
                 "render_compare",
@@ -201,8 +227,8 @@ public sealed class WorkerClient : IAsyncDisposable
                 compare,
                 useExternalSurface,
                 resetExternalSurface,
-                shm?.Name,
-                shm?.Capacity,
+                shmSnap?.Name,
+                shmSnap?.Capacity,
                 includeAllProps),
             WorkerJsonContext.Default.WorkerRenderCompareRequest);
 
@@ -578,9 +604,11 @@ public sealed class WorkerClient : IAsyncDisposable
 
     private async Task<JsonDocument> SendJsonLineAsync(string json, CancellationToken ct)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             if (_pendingDrain is not null)
             {
                 try { await _pendingDrain.WaitAsync(ct).ConfigureAwait(false); }
@@ -590,13 +618,18 @@ public sealed class WorkerClient : IAsyncDisposable
             }
 
             ct.ThrowIfCancellationRequested();
-            if (_process is not { HasExited: false })
+            var proc = Volatile.Read(ref _process);
+            bool alive;
+            try { alive = proc is not null && !proc.HasExited; }
+            catch (ObjectDisposedException) { alive = false; }
+            catch (InvalidOperationException) { alive = false; }
+            if (!alive || proc is null)
             {
                 throw new InvalidOperationException("vsscope-worker is not running.");
             }
 
-            await _process.StandardInput.WriteLineAsync(json.AsMemory(), CancellationToken.None).ConfigureAwait(false);
-            var readTask = _process.StandardOutput.ReadLineAsync();
+            await proc.StandardInput.WriteLineAsync(json.AsMemory(), CancellationToken.None).ConfigureAwait(false);
+            var readTask = proc.StandardOutput.ReadLineAsync();
             string? line;
             if (ct.CanBeCanceled)
             {
@@ -643,6 +676,12 @@ public sealed class WorkerClient : IAsyncDisposable
 
     public void ForceKill()
     {
+        var drain = Interlocked.Exchange(ref _pendingDrain, null);
+        if (drain is not null)
+        {
+            _ = drain.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        }
+
         var proc = Interlocked.Exchange(ref _process, null);
         if (proc is null) return;
         try
@@ -722,7 +761,6 @@ public sealed class WorkerClient : IAsyncDisposable
             if (acquired)
             {
                 _gate.Release();
-                _gate.Dispose();
             }
         }
     }

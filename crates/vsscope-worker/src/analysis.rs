@@ -69,7 +69,7 @@ pub fn scan_worst_frames(
         });
     }
     let raw_min = min_a as u32;
-    let raw_max = (out_a.num_frames - 1).min(max_a_from_b as u32);
+    let raw_max = (out_a.num_frames as i64 - 1).min(max_a_from_b) as u32;
     let raw_span = raw_max - raw_min;
 
     let intro_pct = if skip_intro_pct.is_finite() { skip_intro_pct.clamp(0.0, 45.0) } else { 0.0 };
@@ -273,7 +273,7 @@ pub fn align_clips(
             let fb2_base_idx = (far_candidate as i64 + best_dt as i64).clamp(0, out_b.num_frames as i64 - 1) as u32;
             let base_mae = session
                 .get_frame(output_b, fb2_base_idx)
-                .map(|fb2| shifted_plane0_mae(&fa2, &fb2, 0, 0, max_sp, 4))
+                .map(|fb2| shifted_plane0_mae(&fa2, &fb2, best_dx, best_dy, max_sp, 4))
                 .unwrap_or(f64::INFINITY);
             if let Ok((dt2, mae2)) = find_local_temporal_offset_with_mae(
                 session,
@@ -284,6 +284,8 @@ pub fn align_clips(
                 best_dt,
                 drift_radius,
                 max_sp,
+                best_dx,
+                best_dy,
             ) && dt2 != best_dt
                 && mae2 + 0.25 < base_mae
             {
@@ -378,7 +380,7 @@ fn find_local_temporal_offset(
     max_sp: i32,
 ) -> Result<i32, VsError> {
     Ok(find_local_temporal_offset_with_mae(
-        session, fa, fa_idx, output_b, b_num_frames, center_dt, radius, max_sp,
+        session, fa, fa_idx, output_b, b_num_frames, center_dt, radius, max_sp, 0, 0,
     )?
     .0)
 }
@@ -393,6 +395,8 @@ fn find_local_temporal_offset_with_mae(
     center_dt: i32,
     radius: i32,
     max_sp: i32,
+    dx: i32,
+    dy: i32,
 ) -> Result<(i32, f64), VsError> {
     let mut best_dt = center_dt;
     let mut best_mae = f64::INFINITY;
@@ -402,7 +406,7 @@ fn find_local_temporal_offset_with_mae(
             continue;
         }
         let fb = session.get_frame(output_b, fb_i64 as u32)?;
-        let mae = shifted_plane0_mae(fa, &fb, 0, 0, max_sp, 4);
+        let mae = shifted_plane0_mae(fa, &fb, dx, dy, max_sp, 4);
         if mae < best_mae - 1e-6
             || ((mae - best_mae).abs() <= 1e-6 && (dt - center_dt).abs() < (best_dt - center_dt).abs())
         {
@@ -1073,16 +1077,17 @@ pub fn find_next_marker(
     let step: i64 = if direction < 0 { -1 } else { 1 };
     let limit = max_scan.clamp(1, 2000) as i64;
     let max_idx = (out.num_frames - 1) as i64;
+    let start = start_frame.min(out.num_frames - 1);
     let is_scene = mode.eq_ignore_ascii_case("scene");
     let mut prev_frame: Option<VsFrameRef> = if is_scene {
-        session.get_frame(output_index, start_frame.min(out.num_frames - 1)).ok()
+        session.get_frame(output_index, start).ok()
     } else {
         None
     };
 
     let mut scanned = 0u32;
     for i in 1..=limit {
-        let cand = start_frame as i64 + step * i;
+        let cand = start as i64 + step * i;
         if cand < 0 || cand > max_idx {
             break;
         }
@@ -1104,7 +1109,7 @@ pub fn find_next_marker(
             {
                 let (_, mae, _, _) = compare_plane0_metrics(pf, &frame);
                 if mae >= 28.0 {
-                    if step < 0 && n + 1 >= start_frame {
+                    if step < 0 && n + 1 >= start {
                         prev_frame = Some(frame);
                         continue;
                     }
@@ -1118,7 +1123,7 @@ pub fn find_next_marker(
             }
             prev_frame = Some(frame);
         } else if let Some(pt) = frame.prop_string("_PictType")
-            && pt.eq_ignore_ascii_case("I")
+            && pt.trim().eq_ignore_ascii_case("I")
         {
             return Ok(MarkerSearchOutput {
                 frame_number: Some(n),

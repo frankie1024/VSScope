@@ -93,6 +93,7 @@ public sealed partial class PreviewWindow : Window
     private uint? _pendingSceneIn;
     private bool _suppressUiEvents = true;
     private bool _isPlaying;
+    private int _playbackFramePending;
     private bool _isClosing;
     private bool _isFullscreen = true;
     private WindowState _restoreWindowState = WindowState.Maximized;
@@ -108,6 +109,7 @@ public sealed partial class PreviewWindow : Window
     private bool _isQuickCompareActive;
     private string? _quickCompareFileName;
     private bool _basketTimeSync;
+    private int? _basketPrimaryOutputIndex;
     private double _basketPrimaryFps = 24.0;
     private Func<IReadOnlySet<string>>? _loadedPluginsProvider;
 
@@ -540,6 +542,7 @@ public sealed partial class PreviewWindow : Window
         _isQuickCompareActive = active;
         _quickCompareFileName = active ? fileName : null;
         ReturnBoundScriptBtn.IsVisible = active;
+        UpdateApplyShiftVisibility();
         if (active && !string.IsNullOrWhiteSpace(fileName))
         {
             StatusText.Text = L.T(
@@ -601,6 +604,8 @@ public sealed partial class PreviewWindow : Window
         _currentFrame = preferredFrame;
         if (sessionChanged && _sessionScriptPath is not null)
         {
+            _basketTimeSync = false;
+            _basketPrimaryOutputIndex = null;
             _lockedPipettePixel = null;
             _pinnedLoupePixel = null;
             PipetteUnlockBtn.IsVisible = false;
@@ -697,6 +702,7 @@ public sealed partial class PreviewWindow : Window
         WorstFramesListPanel.Children.Clear();
         WorstFramesScroll.IsVisible = false;
         PreviewHost.ResetSurface();
+        ViewportPlaceholder.IsVisible = true;
         StatusText.Text = L.T("正在重启 Worker...", "Worker restarting...");
     }
 
@@ -1073,14 +1079,15 @@ public sealed partial class PreviewWindow : Window
             OnCropToggled(null, new RoutedEventArgs());
             return;
         }
+        if (_isQuickCompareActive)
+        {
+            CancelHoldStates();
+            OnReturnBoundScriptClicked(null, new RoutedEventArgs());
+            return;
+        }
         if (_compareMode != "single")
         {
             CancelHoldStates();
-            if (_isQuickCompareActive)
-            {
-                OnReturnBoundScriptClicked(null, new RoutedEventArgs());
-                return;
-            }
             SetCompareMode("single");
             _blinkTimer.Stop();
             BlinkAutoToggle.IsChecked = false;
@@ -1412,7 +1419,7 @@ public sealed partial class PreviewWindow : Window
     private void OnTimelineTrackPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(TimelineTrackGrid).Properties.IsLeftButtonPressed) return;
-        if (e.Source is Visual v && v.FindAncestorOfType<Thumb>() is not null) return;
+        if (e.Source is Visual v && (v is Thumb || v.FindAncestorOfType<Thumb>() is not null)) return;
         var pt = e.GetPosition(ChapterTrack);
         if (ChapterTrack.TryHitTestChapter(pt.X, tolerancePx: 8.0, out var chapterFrame))
         {
@@ -1789,6 +1796,7 @@ public sealed partial class PreviewWindow : Window
     private void StopPlayback()
     {
         _isPlaying = false;
+        Volatile.Write(ref _playbackFramePending, 0);
         _playbackTimer.Stop();
         _playbackClock.Stop();
         PlayPauseIcon.Symbol = Symbol.Play;
@@ -1813,6 +1821,11 @@ public sealed partial class PreviewWindow : Window
             {
                 SeekToFrameCore(target, fromPlayback: true);
             }
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _playbackFramePending, 1, 0) != 0)
+        {
             return;
         }
 
@@ -1885,6 +1898,10 @@ public sealed partial class PreviewWindow : Window
             _pinnedLoupePixel = null;
             LoupeHudBorder.IsVisible = false;
         }
+        else
+        {
+            RefreshActiveLoupe();
+        }
         SyncToolPointerInterception();
     }
 
@@ -1895,12 +1912,29 @@ public sealed partial class PreviewWindow : Window
         _lockedPipettePixel = null;
         PipetteUnlockBtn.IsVisible = false;
         UpdatePipetteReticleVisual(PreviewHost.CurrentDisplayRect);
+        if (_lastHoveredPixel is { } h && PipetteToggleButton.IsChecked == true)
+        {
+            SchedulePipetteAt(h.X, h.Y, isLocked: false);
+        }
+        else
+        {
+            PipetteHudBorder.IsVisible = false;
+        }
         StatusText.Text = L.T("已解锁吸管坐标。", "Pipette unlocked.");
     }
 
     private void UnpinLoupe()
     {
         _pinnedLoupePixel = null;
+        if (_lastHoveredPixel is { } h && LoupeToggleButton.IsChecked == true)
+        {
+            ScheduleLoupeAt(h.X, h.Y, isPinned: false);
+            PositionFloatingLoupe(_lastViewportPointerPos);
+        }
+        else
+        {
+            LoupeHudBorder.IsVisible = false;
+        }
         StatusText.Text = L.T("已取消钉选放大镜。", "Loupe unpinned.");
     }
 
@@ -1949,6 +1983,19 @@ public sealed partial class PreviewWindow : Window
     {
         if (_suppressUiEvents) return;
         _canonicalCrop = ReadCropFromBoxes();
+        if (_cropIsAbsolute)
+        {
+            var (clipW, clipH) = EffectiveActiveDimensions();
+            var expectedW = clipW > _canonicalCrop.Left + _canonicalCrop.Right ? clipW - _canonicalCrop.Left - _canonicalCrop.Right : 0u;
+            var expectedH = clipH > _canonicalCrop.Top + _canonicalCrop.Bottom ? clipH - _canonicalCrop.Top - _canonicalCrop.Bottom : 0u;
+            if ((uint)Math.Max(0, (long)(CropLeftBox.Value ?? 0)) != _canonicalCrop.Left
+                || (uint)Math.Max(0, (long)(CropRightBox.Value ?? 0)) != _canonicalCrop.Top
+                || (uint)Math.Max(0, (long)(CropTopBox.Value ?? 0)) != expectedW
+                || (uint)Math.Max(0, (long)(CropBottomBox.Value ?? 0)) != expectedH)
+            {
+                SetCropBoxes(_canonicalCrop);
+            }
+        }
         UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
         PersistCurrentSession();
     }
@@ -2097,13 +2144,14 @@ public sealed partial class PreviewWindow : Window
             _lastDirtyEdgeReport,
             _activeOutput.SubsamplingW,
             _activeOutput.SubsamplingH,
-            deepScanCallback: _worker.IsRunning ? async () =>
+            deepScanCallback: _worker.IsRunning ? async scanCt =>
             {
                 var cts = BeginOperation();
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, scanCt);
                 try
                 {
-                    var res = await _worker.ScanDirtyEdgesAsync(activeIdx, sampleCount: 24, maxEdgeLines: 6, cts.Token);
-                    if (_isClosing) return null;
+                    var res = await _worker.ScanDirtyEdgesAsync(activeIdx, sampleCount: 24, maxEdgeLines: 6, linked.Token);
+                    if (_isClosing || scanCt.IsCancellationRequested) return null;
                     _lastDirtyEdgeReport = res.Report;
                     if (!res.Report.Crop.IsEmpty)
                     {
@@ -2251,6 +2299,8 @@ public sealed partial class PreviewWindow : Window
     private void OnBasketClearClicked(object? sender, RoutedEventArgs e)
     {
         _basket.Clear();
+        _basketTimeSync = false;
+        _basketPrimaryOutputIndex = null;
         RebuildBasketList();
         PersistCurrentSession();
         SlowPicsResultPanel.IsVisible = false;
@@ -2301,6 +2351,7 @@ public sealed partial class PreviewWindow : Window
             if (_isClosing) return;
 
             _basketTimeSync = opts.TimeSync;
+            _basketPrimaryOutputIndex = _activeOutput.Index;
             _basketPrimaryFps = _activeOutput.FpsNum > 0 && _activeOutput.FpsDen > 0
                 ? (double)_activeOutput.FpsNum / _activeOutput.FpsDen
                 : 24.0;
@@ -2345,10 +2396,11 @@ public sealed partial class PreviewWindow : Window
 
         var sourceName = _outputs.Count > 0 ? _outputs[0].Name : null;
         var encodeName = _outputs.Count > 1 ? _outputs[1].Name : null;
-        var dlg = new ComparisonExportWindow(_namingOptions, _documentTitle, sourceName, encodeName, _outputs);
+        var dlg = new ComparisonExportWindow(_namingOptions, _documentTitle, sourceName, encodeName, _outputs, initialTimeSync: _basketTimeSync);
         await dlg.ShowDialog(this);
         if (dlg.Result is not { } req) return;
 
+        _basketTimeSync = req.TimeSync;
         _namingOptions = req.Naming;
         NamingOptionsChanged?.Invoke(_namingOptions);
 
@@ -2943,10 +2995,11 @@ public sealed partial class PreviewWindow : Window
 
     private long MapExportFrameForOutput(uint primaryFrame, OutputDescriptor target, OutputDescriptor? primary)
     {
-        if (!_basketTimeSync || primary is null || target.Index == primary.Index) return primaryFrame;
+        var refOut = (_basketPrimaryOutputIndex is { } pid ? _outputs.FirstOrDefault(o => o.Index == pid) : null) ?? primary;
+        if (!_basketTimeSync || refOut is null || target.Index == refOut.Index) return primaryFrame;
         if (target.FpsNum <= 0 || target.FpsDen <= 0) return primaryFrame;
-        var primaryFps = primary.FpsNum > 0 && primary.FpsDen > 0
-            ? (double)primary.FpsNum / primary.FpsDen
+        var primaryFps = refOut.FpsNum > 0 && refOut.FpsDen > 0
+            ? (double)refOut.FpsNum / refOut.FpsDen
             : _basketPrimaryFps;
         if (primaryFps <= 0.01) return primaryFrame;
         var targetFps = (double)target.FpsNum / target.FpsDen;
@@ -3313,8 +3366,22 @@ public sealed partial class PreviewWindow : Window
 
     private void OnEnableHdrBt2390Clicked(object? sender, RoutedEventArgs e)
     {
-        SelectComboByTag(ToneMapComboBox, "bt2390", fallbackIndex: 1);
+        _suppressUiEvents = true;
+        try
+        {
+            SelectComboByTag(ToneMapComboBox, "bt2390", fallbackIndex: 1);
+            if (_compareMode != "single"
+                && (CompareSlotAHdrComboBox.SelectedItem as ComboBoxItem)?.Tag as string == "passthrough")
+            {
+                SelectComboByTag(CompareSlotAHdrComboBox, "bt2390", fallbackIndex: 2);
+            }
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
         HdrSuggestBannerBorder.IsVisible = false;
+        ScheduleActiveFrameRender();
     }
 
     private void OnDismissHdrSuggestClicked(object? sender, RoutedEventArgs e)
@@ -3372,7 +3439,7 @@ public sealed partial class PreviewWindow : Window
     {
         var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
         var hasShift = Math.Abs(_compareShiftX) > 0.01f || Math.Abs(_compareShiftY) > 0.01f;
-        CompareApplyShiftButton.IsVisible = offsetB != 0 || hasShift;
+        CompareApplyShiftButton.IsVisible = !_isQuickCompareActive && (offsetB != 0 || hasShift);
     }
 
     private void OnCompareApplyShiftClicked(object? sender, RoutedEventArgs e)
@@ -3626,93 +3693,104 @@ public sealed partial class PreviewWindow : Window
 
     private async Task ExecuteRenderRequestAsync(FrameRenderRequest req, CancellationToken ct)
     {
-        var output = req.Output;
-        if (!_worker.IsRunning) return;
-
-        var (useZeroCopy, resetExt) = await Dispatcher.UIThread.InvokeAsync(async () =>
+        try
         {
-            await EnsureGpuInteropReadyAsync();
-            var zc = _workerSupportsZeroCopy() && PreviewHost.SupportsZeroCopy;
-            return (zc, zc && PreviewHost.NeedsExternalSurfaceReset);
-        });
+            var output = req.Output;
+            if (!_worker.IsRunning) return;
 
-        SharedFrameBuffer? shmArg = null;
-        if (!useZeroCopy)
-        {
-            var needW = req.Compare?.ExpectedWidth ?? output.Width;
-            var needH = req.Compare?.ExpectedHeight ?? output.Height;
-            _shm.EnsureCapacity(checked((int)Math.Max(needW, 1u) * (int)Math.Max(needH, 1u) * 4));
-            shmArg = _shm;
-        }
-
-        FrameRenderResult rendered;
-        if (req.Compare is { } cmp)
-        {
-            rendered = await _worker.RenderCompareAsync(
-                cmp.SlotAPinned, cmp.OutputA, cmp.FrameA, cmp.ViewA,
-                cmp.OutputB.Index, cmp.FrameB, cmp.ViewB, cmp.Params,
-                useExternalSurface: useZeroCopy, shm: shmArg,
-                includeAllProps: req.IncludeAllProps, resetExternalSurface: resetExt, ct: ct).ConfigureAwait(false);
-        }
-        else
-        {
-            rendered = await _worker.RenderFrameAsync(
-                output.Index, req.FrameNumber, req.View,
-                useExternalSurface: useZeroCopy, shm: shmArg,
-                includeAllProps: req.IncludeAllProps, resetExternalSurface: resetExt, ct: ct).ConfigureAwait(false);
-        }
-
-        if (_isClosing) return;
-
-        await Dispatcher.UIThread.InvokeAsync(async () =>
-        {
-            if (_isClosing) return;
-            if (req.Compare is null && !ReferenceEquals(_activeOutput, output)) return;
-            var w = (int)rendered.Width;
-            var h = (int)rendered.Height;
-            var dimsChanged = _lastRenderedWidth != rendered.Width || _lastRenderedHeight != rendered.Height;
-            _lastRenderedWidth = rendered.Width;
-            _lastRenderedHeight = rendered.Height;
-            if (dimsChanged)
+            var (useZeroCopy, resetExt) = await Dispatcher.UIThread.InvokeAsync(async () =>
             {
-                ClampToolCoordinates(rendered.Width, rendered.Height);
-                if (req.Compare is null && _cropIsAbsolute) SetCropBoxes(_canonicalCrop);
+                await EnsureGpuInteropReadyAsync();
+                var zc = _workerSupportsZeroCopy() && PreviewHost.SupportsZeroCopy;
+                return (zc, zc && PreviewHost.NeedsExternalSurfaceReset);
+            });
+
+            SharedFrameBuffer? shmArg = null;
+            if (!useZeroCopy)
+            {
+                var needW = req.Compare?.ExpectedWidth ?? output.Width;
+                var needH = req.Compare?.ExpectedHeight ?? output.Height;
+                if (needW == 0) needW = _lastRenderedWidth > 0 ? _lastRenderedWidth : 3840u;
+                if (needH == 0) needH = _lastRenderedHeight > 0 ? _lastRenderedHeight : 2160u;
+                _shm.EnsureCapacity(checked((int)needW * (int)needH * 4));
+                shmArg = _shm;
             }
 
-            if (rendered.ExternalSurface is { } ext)
+            FrameRenderResult rendered;
+            if (req.Compare is { } cmp)
             {
-                try
+                rendered = await _worker.RenderCompareAsync(
+                    cmp.SlotAPinned, cmp.OutputA, cmp.FrameA, cmp.ViewA,
+                    cmp.OutputB.Index, cmp.FrameB, cmp.ViewB, cmp.Params,
+                    useExternalSurface: useZeroCopy, shm: shmArg,
+                    includeAllProps: req.IncludeAllProps, resetExternalSurface: resetExt, ct: ct).ConfigureAwait(false);
+            }
+            else
+            {
+                rendered = await _worker.RenderFrameAsync(
+                    output.Index, req.FrameNumber, req.View,
+                    useExternalSurface: useZeroCopy, shm: shmArg,
+                    includeAllProps: req.IncludeAllProps, resetExternalSurface: resetExt, ct: ct).ConfigureAwait(false);
+            }
+
+            if (_isClosing) return;
+
+            await Dispatcher.UIThread.InvokeAsync(async () =>
+            {
+                if (_isClosing) return;
+                if (req.Compare is null && !ReferenceEquals(_activeOutput, output)) return;
+                var w = (int)rendered.Width;
+                var h = (int)rendered.Height;
+                var dimsChanged = _lastRenderedWidth != rendered.Width || _lastRenderedHeight != rendered.Height;
+                _lastRenderedWidth = rendered.Width;
+                _lastRenderedHeight = rendered.Height;
+                if (dimsChanged)
                 {
-                    await PreviewHost.PresentExternalSurfaceAsync(ext);
+                    if (!_tabHoldActive) ClampToolCoordinates(rendered.Width, rendered.Height);
+                    if (req.Compare is null && _cropIsAbsolute) SetCropBoxes(_canonicalCrop);
+                }
+
+                if (rendered.ExternalSurface is { } ext)
+                {
+                    try
+                    {
+                        await PreviewHost.PresentExternalSurfaceAsync(ext);
+                        if (_isClosing) return;
+                        ViewportPlaceholder.IsVisible = false;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (_isClosing) return;
+                        PreviewHost.DisableZeroCopyFallback();
+                        ReportError(L.T("零拷贝导入失败，已自动回退 SHM", "Zero-copy import failed — switched to SHM"), ex.Message);
+                        ScheduleActiveFrameRender();
+                        return;
+                    }
+                }
+                else if (rendered.ShmBytesWritten == w * h * 4)
+                {
+                    PreviewHost.PresentShmFrame(_shm, w, h);
                     ViewportPlaceholder.IsVisible = false;
                 }
-                catch (Exception ex)
-                {
-                    PreviewHost.DisableZeroCopyFallback();
-                    ReportError(L.T("零拷贝导入失败，已自动回退 SHM", "Zero-copy import failed — switched to SHM"), ex.Message);
-                    ScheduleActiveFrameRender();
-                    return;
-                }
-            }
-            else if (rendered.ShmBytesWritten == w * h * 4)
-            {
-                PreviewHost.PresentShmFrame(_shm, w, h);
-                ViewportPlaceholder.IsVisible = false;
-            }
 
-            if (req.Compare is { } c)
-            {
-                CompareBadgeAText.Text = c.LabelA;
-                CompareBadgeBText.Text = c.LabelB;
-                UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
-            }
-            UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
-            UpdateGridOverlayVisual(PreviewHost.CurrentDisplayRect);
-            UpdatePipetteReticleVisual(PreviewHost.CurrentDisplayRect);
-            UpdatePreviewMetrics(output, rendered, req.View, req.Compare);
-            RefreshLockedPipette();
-            RefreshPinnedLoupe();
-        });
+                if (req.Compare is { } c)
+                {
+                    CompareBadgeAText.Text = c.LabelA;
+                    CompareBadgeBText.Text = c.LabelB;
+                    UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
+                }
+                UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+                UpdateGridOverlayVisual(PreviewHost.CurrentDisplayRect);
+                UpdatePipetteReticleVisual(PreviewHost.CurrentDisplayRect);
+                UpdatePreviewMetrics(output, rendered, req.View, req.Compare);
+                RefreshLockedPipette();
+                RefreshPinnedLoupe();
+            });
+        }
+        finally
+        {
+            Volatile.Write(ref _playbackFramePending, 0);
+        }
     }
 
     private void UpdatePreviewMetrics(OutputDescriptor output, FrameRenderResult rendered, RenderViewParams view, CompareRenderSpec? compare)

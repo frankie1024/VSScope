@@ -44,7 +44,9 @@ pub fn detect_auto_crop(
         }
         min_frame_w = min_frame_w.min(fw);
         min_frame_h = min_frame_h.min(fh);
-        let c = detect_frame_black_borders(&frame);
+        let Some(c) = detect_frame_black_borders(&frame) else {
+            continue;
+        };
         min_left = min_left.min(c.left);
         min_right = min_right.min(c.right);
         min_top = min_top.min(c.top);
@@ -74,7 +76,7 @@ pub fn detect_auto_crop(
     Ok((crop, sampled))
 }
 
-fn detect_frame_black_borders(frame: &VsFrameRef) -> CropRect {
+fn detect_frame_black_borders(frame: &VsFrameRef) -> Option<CropRect> {
     let fmt = frame.format();
     let w = frame.width(0) as usize;
     let h = frame.height(0) as usize;
@@ -84,9 +86,7 @@ fn detect_frame_black_borders(frame: &VsFrameRef) -> CropRect {
     let num_planes = if is_rgb { fmt.numPlanes.clamp(1, 3) as usize } else { 1 };
     let mut planes = Vec::with_capacity(num_planes);
     for p in 0..num_planes {
-        let Some(b) = frame.plane_bytes(p) else {
-            return CropRect::default();
-        };
+        let b = frame.plane_bytes(p)?;
         planes.push((b, frame.stride(p)));
     }
 
@@ -160,7 +160,7 @@ fn detect_frame_black_borders(frame: &VsFrameRef) -> CropRect {
         bottom += 1;
     }
     if top >= h / 2 && bottom >= h / 2 {
-        return CropRect::default();
+        return None;
     }
 
     let y_start = top;
@@ -175,13 +175,13 @@ fn detect_frame_black_borders(frame: &VsFrameRef) -> CropRect {
         right += 1;
     }
     if left >= w / 2 && right >= w / 2 {
-        return CropRect::default();
+        return None;
     }
 
-    CropRect {
+    Some(CropRect {
         left: left as u32,
         right: right as u32,
         top: top as u32,
         bottom: bottom as u32,
-    }
+    })
 }

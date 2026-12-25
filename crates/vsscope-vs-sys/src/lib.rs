@@ -82,6 +82,46 @@ impl VsRuntime {
     }
 
     fn load_uncached(explicit_path: Option<&Path>) -> Result<Arc<Self>, VsError> {
+        // Ensure python3XX.dll resolves when the user configures VSSCOPE_PYTHON outside system PATH.
+        #[cfg(windows)]
+        if let Ok(py_exe) = std::env::var("VSSCOPE_PYTHON") {
+            let trimmed = py_exe.trim();
+            if !trimmed.is_empty()
+                && let Some(py_dir) = Path::new(trimmed).parent()
+                && py_dir.is_dir()
+            {
+                let mut prepend = Vec::new();
+                prepend.push(py_dir.to_path_buf());
+                if let Some(venv_root) = py_dir.parent() {
+                    let cfg_path = venv_root.join("pyvenv.cfg");
+                    if let Ok(cfg) = std::fs::read_to_string(&cfg_path) {
+                        for line in cfg.lines() {
+                            if let Some((k, v)) = line.split_once('=')
+                                && k.trim().eq_ignore_ascii_case("home")
+                            {
+                                let home_dir = PathBuf::from(v.trim());
+                                if home_dir.is_dir() {
+                                    prepend.push(home_dir);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+                if let Ok(mut cur) = std::env::var("PATH") {
+                    for dir in prepend.into_iter().rev() {
+                        let ds = dir.to_string_lossy();
+                        if !cur.split(';').any(|p| p.eq_ignore_ascii_case(&ds)) {
+                            cur = format!("{ds};{cur}");
+                        }
+                    }
+                    unsafe {
+                        std::env::set_var("PATH", cur);
+                    }
+                }
+            }
+        }
+
         let candidates = discover_vsscript_paths(explicit_path);
         let mut last_err = None;
         let mut loaded = None;
@@ -535,7 +575,17 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             };
             let alpha = (!alpha_ptr.is_null()).then_some(alpha_ptr);
 
-            let vi = unsafe { &*(vsapi_fn!(&self.runtime, getVideoInfo))(node) };
+            let vi_ptr = unsafe { (vsapi_fn!(&self.runtime, getVideoInfo))(node) };
+            if vi_ptr.is_null() {
+                unsafe {
+                    (vsapi_fn!(&self.runtime, freeNode))(node);
+                    if let Some(a) = alpha {
+                        (vsapi_fn!(&self.runtime, freeNode))(a);
+                    }
+                }
+                continue;
+            }
+            let vi = unsafe { &*vi_ptr };
             let mut fmt_buf = [0 as c_char; 64];
             let fmt_name = if unsafe {
                 (vsapi_fn!(&self.runtime, getVideoFormatName))(&vi.format, fmt_buf.as_mut_ptr())
@@ -713,6 +763,12 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             });
         }
         let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(self.handle) };
+        if core.is_null() {
+            return Err(VsError::FrameFailed {
+                frame: frame_number,
+                message: "VapourSynth core is unavailable".into(),
+            });
+        }
         let resize_plugin =
             unsafe { (vsapi_fn!(&self.runtime, getPluginByNamespace))(c"resize".as_ptr(), core) };
         if resize_plugin.is_null() {
@@ -731,6 +787,12 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         let is_yuv = fmt.colorFamily == CF_YUV;
 
         let args = unsafe { (vsapi_fn!(&self.runtime, createMap))() };
+        if args.is_null() {
+            return Err(VsError::FrameFailed {
+                frame: frame_number,
+                message: "Failed to allocate VapourSynth argument map".into(),
+            });
+        }
         unsafe {
             (vsapi_fn!(&self.runtime, mapSetNode))(args, c"clip".as_ptr(), slot.node, 0);
             (vsapi_fn!(&self.runtime, mapSetInt))(args, c"format".as_ptr(), rgb24_id as i64, 0);
@@ -921,7 +983,7 @@ impl VsFrameRef {
 
     pub fn byte_size(&self) -> usize {
         let fmt = self.format();
-        (0..fmt.numPlanes as usize)
+        (0..fmt.numPlanes.clamp(0, 3) as usize)
             .map(|p| self.height(p) as usize * self.stride(p))
             .sum()
     }
@@ -957,7 +1019,7 @@ impl VsFrameRef {
         let h0 = self.height(0).max(1);
         let px = x.min(w0 - 1);
         let py = y.min(h0 - 1);
-        let bits = fmt.bitsPerSample.max(8) as u32;
+        let bits = fmt.bitsPerSample.clamp(8, 32) as u32;
         let is_float = fmt.sampleType == ST_FLOAT;
         let denom = if is_float { 1.0 } else { ((1u64 << bits) - 1) as f64 };
 
@@ -968,12 +1030,9 @@ impl VsFrameRef {
             _ => ("UNKNOWN", ["P0", "P1", "P2"]),
         };
 
-        let mut planes = Vec::with_capacity(fmt.numPlanes as usize);
-        for (p, &plane_name) in names
-            .iter()
-            .enumerate()
-            .take(fmt.numPlanes.min(3) as usize)
-        {
+        let num_planes = fmt.numPlanes.clamp(0, 3) as usize;
+        let mut planes = Vec::with_capacity(num_planes);
+        for (p, &plane_name) in names.iter().enumerate().take(num_planes) {
             let sx = if p > 0 && fmt.colorFamily == CF_YUV {
                 (px >> fmt.subSamplingW.max(0)).min(self.width(p).saturating_sub(1))
             } else {
@@ -999,7 +1058,7 @@ impl VsFrameRef {
             let ax = ((px as u64 * aw as u64) / w0 as u64).min(aw as u64 - 1) as u32;
             let ay = ((py as u64 * ah as u64) / h0 as u64).min(ah as u64 - 1) as u32;
             let raw = af.read_sample_raw(0, ax, ay, &afmt);
-            let abits = afmt.bitsPerSample.max(8) as u32;
+            let abits = afmt.bitsPerSample.clamp(8, 32) as u32;
             let a_is_float = afmt.sampleType == ST_FLOAT;
             let adenom = if a_is_float { 1.0 } else { ((1u64 << abits) - 1) as f64 };
             PlaneSample {
@@ -1177,8 +1236,10 @@ fn extract_color_props(runtime: &VsRuntime, map: *const VSMap) -> FrameColorProp
             .or_else(|| read_map_int(runtime, map, "ContentLightLevelAverage").map(|v| v as f64))
             .map(|v| v as f32),
         mastering_max_luminance: read_map_float(runtime, map, "MasteringDisplayMaxLuminance")
+            .or_else(|| read_map_int(runtime, map, "MasteringDisplayMaxLuminance").map(|v| v as f64))
             .map(|v| v as f32),
         mastering_min_luminance: read_map_float(runtime, map, "MasteringDisplayMinLuminance")
+            .or_else(|| read_map_int(runtime, map, "MasteringDisplayMinLuminance").map(|v| v as f64))
             .map(|v| v as f32),
         has_dolby_vision_rpu: has_map_key(runtime, map, "_DolbyVisionRPU")
             || has_map_key(runtime, map, "DolbyVisionRPU"),
@@ -1201,7 +1262,9 @@ fn extract_all_props(runtime: &VsRuntime, map: *const VSMap) -> Vec<FramePropert
         let num_elems = unsafe { (vsapi_fn!(runtime, mapNumElements))(map, key_ptr) }.max(0);
         let value = match ty {
             PT_INT => {
-                if num_elems <= 1 {
+                if num_elems == 0 {
+                    "[]".to_string()
+                } else if num_elems == 1 {
                     let mut err = 0;
                     unsafe { (vsapi_fn!(runtime, mapGetInt))(map, key_ptr, 0, &mut err) }.to_string()
                 } else {
@@ -1219,7 +1282,9 @@ fn extract_all_props(runtime: &VsRuntime, map: *const VSMap) -> Vec<FramePropert
                 }
             }
             PT_FLOAT => {
-                if num_elems <= 1 {
+                if num_elems == 0 {
+                    "[]".to_string()
+                } else if num_elems == 1 {
                     let mut err = 0;
                     format!("{:.6}", unsafe { (vsapi_fn!(runtime, mapGetFloat))(map, key_ptr, 0, &mut err) })
                 } else {
@@ -1237,13 +1302,17 @@ fn extract_all_props(runtime: &VsRuntime, map: *const VSMap) -> Vec<FramePropert
                 }
             }
             PT_DATA => {
-                let mut err = 0;
-                let size = unsafe { (vsapi_fn!(runtime, mapGetDataSize))(map, key_ptr, 0, &mut err) };
-                let hint = unsafe { (vsapi_fn!(runtime, mapGetDataTypeHint))(map, key_ptr, 0, &mut err) };
-                if hint == 1 || size > 256 {
-                    format!("<binary {size} bytes>")
+                if num_elems == 0 {
+                    "[]".to_string()
                 } else {
-                    read_map_string(runtime, map, &key).unwrap_or_else(|| "<data>".to_string())
+                    let mut err = 0;
+                    let size = unsafe { (vsapi_fn!(runtime, mapGetDataSize))(map, key_ptr, 0, &mut err) };
+                    let hint = unsafe { (vsapi_fn!(runtime, mapGetDataTypeHint))(map, key_ptr, 0, &mut err) };
+                    if hint == DT_BINARY || size > 256 {
+                        format!("<binary {size} bytes>")
+                    } else {
+                        read_map_string(runtime, map, &key).unwrap_or_else(|| "<data>".to_string())
+                    }
                 }
             }
             _ => "<object>".to_string(),
@@ -1265,33 +1334,35 @@ fn discover_vsscript_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
         return vec![PathBuf::from(env_path.trim())];
     }
     let mut list = Vec::new();
-    if let Ok(py_exe) = std::env::var("VSSCOPE_PYTHON")
-        && !py_exe.trim().is_empty()
-        && let Some(py_dir) = Path::new(&py_exe).parent()
-    {
-        #[cfg(windows)]
+    if let Ok(py_exe) = std::env::var("VSSCOPE_PYTHON") {
+        let trimmed = py_exe.trim();
+        if !trimmed.is_empty()
+            && let Some(py_dir) = Path::new(trimmed).parent()
         {
-            list.push(
-                py_dir
-                    .join("Lib")
-                    .join("site-packages")
-                    .join("vapoursynth")
-                    .join("vsscript.dll"),
-            );
-            if let Some(venv_root) = py_dir.parent() {
+            #[cfg(windows)]
+            {
                 list.push(
-                    venv_root
+                    py_dir
                         .join("Lib")
                         .join("site-packages")
                         .join("vapoursynth")
                         .join("vsscript.dll"),
                 );
+                if let Some(venv_root) = py_dir.parent() {
+                    list.push(
+                        venv_root
+                            .join("Lib")
+                            .join("site-packages")
+                            .join("vapoursynth")
+                            .join("vsscript.dll"),
+                    );
+                }
             }
-        }
-        #[cfg(not(windows))]
-        if let Some(prefix) = py_dir.parent() {
-            list.push(prefix.join("lib").join("libvapoursynth-script.so.0"));
-            list.push(prefix.join("lib").join("libvapoursynth-script.so"));
+            #[cfg(not(windows))]
+            if let Some(prefix) = py_dir.parent() {
+                list.push(prefix.join("lib").join("libvapoursynth-script.so.0"));
+                list.push(prefix.join("lib").join("libvapoursynth-script.so"));
+            }
         }
     }
 

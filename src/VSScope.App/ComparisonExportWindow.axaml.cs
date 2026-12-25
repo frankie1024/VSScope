@@ -27,7 +27,8 @@ public sealed record ComparisonExportRequest(
     bool BurnFrameInfo = false,
     int RemoveAfterDays = 0,
     string? TmdbId = null,
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    bool TimeSync = false);
 
 public sealed partial class ComparisonExportWindow : Window
 {
@@ -46,7 +47,8 @@ public sealed partial class ComparisonExportWindow : Window
         string documentName,
         string? sourceName,
         string? encodeName,
-        IReadOnlyList<OutputDescriptor>? outputs = null)
+        IReadOnlyList<OutputDescriptor>? outputs = null,
+        bool initialTimeSync = false)
     {
         _docName = documentName;
         _sourceName = sourceName;
@@ -58,6 +60,8 @@ public sealed partial class ComparisonExportWindow : Window
         SecOutputsText.Text = L.T("输出选择与渲染选项", "Output Selection & Render Options");
         ApplyCurrentViewCheck.Content = L.T("应用当前预览视图（HDR 色调映射 / 亚像素 / 分场）", "Apply active view (HDR ToneMap / subpixel / fields)");
         BurnFrameInfoCheck.Content = L.T("左上角烧录帧号与 _PictType 标签", "Burn FrameInfo & _PictType badge");
+        TimeSyncExportCheck.Content = L.T("跨帧率按时间戳换算对应帧（TimeSync）", "Map cross-FPS outputs by timestamp (TimeSync)");
+        TimeSyncExportCheck.IsChecked = initialTimeSync;
 
         SecNamingText.Text = L.T("智能文件命名规则", "Smart File Naming Rule");
         LblTemplate.Text = L.T("命名模板", "Template");
@@ -199,13 +203,21 @@ public sealed partial class ComparisonExportWindow : Window
         var pass = string.IsNullOrEmpty(SlowPicsPassBox.Text) ? null : SlowPicsPassBox.Text;
         if (action == ComparisonExportAction.UploadSlowPics)
         {
-            if (RememberAuthCheck.IsChecked == true && !string.IsNullOrWhiteSpace(user))
+            try
             {
-                SlowPicsAuthStore.Save(user, pass ?? string.Empty);
+                if (RememberAuthCheck.IsChecked == true && !string.IsNullOrWhiteSpace(user))
+                {
+                    SlowPicsAuthStore.Save(user, pass ?? string.Empty);
+                }
+                else if (RememberAuthCheck.IsChecked != true)
+                {
+                    SlowPicsAuthStore.Clear();
+                }
             }
-            else if (RememberAuthCheck.IsChecked != true)
+            catch (Exception ex)
             {
-                SlowPicsAuthStore.Clear();
+                NamingPreviewText.Text = $"⚠ {ex.Message}";
+                return;
             }
         }
 
@@ -234,7 +246,8 @@ public sealed partial class ComparisonExportWindow : Window
             BurnFrameInfoCheck.IsChecked == true,
             removeAfter,
             string.IsNullOrWhiteSpace(TmdbIdBox.Text) ? null : TmdbIdBox.Text.Trim(),
-            tags.Length > 0 ? tags : null);
+            tags.Length > 0 ? tags : null,
+            TimeSyncExportCheck.IsChecked == true);
         Close();
     }
 }
