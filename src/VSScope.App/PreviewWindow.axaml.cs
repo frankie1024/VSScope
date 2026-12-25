@@ -139,6 +139,8 @@ public sealed partial class PreviewWindow : Window
     private DirtyEdgeReport? _lastDirtyEdgeReport;
     private IReadOnlyList<FramePropertyEntry> _lastPropsB = [];
     private IReadOnlyList<FramePropertyEntry> _lastPropsA = [];
+    private int? _lastRenderedTransfer;
+    private double _lastRenderedSar = 1.0;
     private uint? _renamingChapterFrame;
     private CancellationTokenSource? _opCts;
 
@@ -526,6 +528,7 @@ public sealed partial class PreviewWindow : Window
 
         UpdateCompareAlignBadge();
         UpdateZoomButtonText();
+        UpdateChapterButtonsEnabled();
         UpdateCompareUiVisibility();
         UpdatePureRestoreLabel();
     }
@@ -548,6 +551,7 @@ public sealed partial class PreviewWindow : Window
         {
             _suppressUiEvents = false;
         }
+        UpdateContextualControls();
         ScheduleActiveFrameRender();
     }
 
@@ -617,6 +621,9 @@ public sealed partial class PreviewWindow : Window
         if (outputs.Count == 0)
         {
             _activeOutput = null;
+            _lastRenderedTransfer = null;
+            _lastRenderedSar = 1.0;
+            UpdateContextualControls();
             StatusText.Text = L.T("脚本求值完成，但没有视频输出。", "Script evaluated with 0 video outputs.");
             return;
         }
@@ -624,6 +631,8 @@ public sealed partial class PreviewWindow : Window
         _activeOutput = outputs.FirstOrDefault(o => o.Index == preferredOutputIndex) ?? outputs[0];
         _lastRenderedWidth = _activeOutput.Width;
         _lastRenderedHeight = _activeOutput.Height;
+        _lastRenderedTransfer = _activeOutput.InitialColor.Transfer;
+        _lastRenderedSar = VideoMetrics.ComputeSarRatio(_activeOutput.InitialColor.SarNum, _activeOutput.InitialColor.SarDen);
         _currentFrame = preferredFrame;
         if (sessionChanged && _sessionScriptPath is not null)
         {
@@ -718,15 +727,18 @@ public sealed partial class PreviewWindow : Window
         HdrSuggestBannerBorder.IsVisible = false;
         _activeOutput = null;
         _hasPinnedSnapshot = false;
+        _lastRenderedTransfer = null;
+        _lastRenderedSar = 1.0;
         _compareShiftX = 0;
         _compareShiftY = 0;
         SyncCompareShiftBoxes();
         CompareResetShiftButton.IsVisible = false;
         WorstFramesListPanel.Children.Clear();
         WorstFramesScroll.IsVisible = false;
+        UpdateContextualControls();
         PreviewHost.ResetSurface();
         ViewportPlaceholder.IsVisible = true;
-        StatusText.Text = L.T("正在重启 Worker...", "Worker restarting...");
+        StatusText.Text = L.T("正在重启预览引擎...", "Preview engine restarting...");
     }
 
     public void SeekToFrame(uint frame) => SeekToFrameCore(frame, fromPlayback: false);
@@ -1290,6 +1302,7 @@ public sealed partial class PreviewWindow : Window
         {
             _suppressUiEvents = false;
         }
+        UpdateContextualControls();
         ScheduleActiveFrameRender();
     }
 
@@ -1550,6 +1563,8 @@ public sealed partial class PreviewWindow : Window
         var found = _outputs.FirstOrDefault(o => o.Index == outputIndex);
         if (found is null) return false;
         _activeOutput = found;
+        _lastRenderedTransfer = found.InitialColor.Transfer;
+        _lastRenderedSar = VideoMetrics.ComputeSarRatio(found.InitialColor.SarNum, found.InitialColor.SarDen);
         _hdrSuggestDismissed = false;
         HdrSuggestBannerBorder.IsVisible = false;
         ActiveOutputChanged?.Invoke(found.Index);
@@ -1557,12 +1572,6 @@ public sealed partial class PreviewWindow : Window
         if (!found.HasAlpha)
         {
             SetAlphaMode("none");
-            if (Equals((PlaneComboBox.SelectedItem as ComboBoxItem)?.Tag, "alpha"))
-            {
-                _suppressUiEvents = true;
-                try { PlaneComboBox.SelectedIndex = 0; }
-                finally { _suppressUiEvents = false; }
-            }
         }
         SetCropBoxes(_canonicalCrop);
         ClampToolCoordinates(found.Width, found.Height);
@@ -1579,6 +1588,7 @@ public sealed partial class PreviewWindow : Window
         }
 
         ConfigureTimelineBounds(found);
+        UpdateContextualControls();
         UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
         ScheduleActiveFrameRender();
         return true;
@@ -1964,7 +1974,19 @@ public sealed partial class PreviewWindow : Window
         }
 
         ChapterTrack.UpdateState(_chapters, _sceneRanges, maxFrame, _currentFrame);
+        UpdateChapterButtonsEnabled();
         UpdateChaptersButtonLabel();
+    }
+
+    private void UpdateChapterButtonsEnabled()
+    {
+        var hasChapters = _chapters.Count > 0;
+        ChapterComboBox.IsEnabled = hasChapters;
+        ChapterPrevBtn.IsEnabled = hasChapters;
+        ChapterNextBtn.IsEnabled = hasChapters;
+        ChapterExportBtn.IsEnabled = hasChapters;
+        ChapterRenameBtn.IsEnabled = hasChapters;
+        ChapterDeleteBtn.IsEnabled = hasChapters;
     }
 
     private void UpdateChapterTrackOnly()
@@ -3511,6 +3533,7 @@ public sealed partial class PreviewWindow : Window
         {
             _suppressUiEvents = false;
         }
+        UpdateContextualControls();
         ScheduleActiveFrameRender();
     }
 
@@ -3518,7 +3541,7 @@ public sealed partial class PreviewWindow : Window
     {
         if (NitsPanel is null) return;
         var mode = (ToneMapComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "passthrough";
-        NitsPanel.IsVisible = mode is "bt2390" or "mobius" or "reinhard" or "clip";
+        NitsPanel.IsVisible = HdrModeRow.IsVisible && mode is "bt2390" or "mobius" or "reinhard" or "clip";
     }
 
     private void UpdateFilterGainVisibility()
@@ -3530,7 +3553,9 @@ public sealed partial class PreviewWindow : Window
 
     private RenderViewParams CurrentViewParams()
     {
-        var toneMap = (ToneMapComboBox?.SelectedItem as ComboBoxItem)?.Tag as string ?? "passthrough";
+        var toneMap = HdrModeRow?.IsVisible == true
+            ? ((ToneMapComboBox?.SelectedItem as ComboBoxItem)?.Tag as string ?? "passthrough")
+            : "passthrough";
         var plane = (PlaneComboBox?.SelectedItem as ComboBoxItem)?.Tag as string ?? "color";
         var filter = (FilterComboBox?.SelectedItem as ComboBoxItem)?.Tag as string ?? "none";
         var kernel = (ChromaKernelComboBox?.SelectedItem as ComboBoxItem)?.Tag as string ?? "bicubic";
@@ -3580,6 +3605,12 @@ public sealed partial class PreviewWindow : Window
     {
         if (sender is ToggleButton { Tag: string mode })
         {
+            if (mode != "single" && _outputs.Count < 2 && !_hasPinnedSnapshot)
+            {
+                SetCompareMode("single");
+                StatusText.Text = L.T("需要至少 2 路输出，或先点击图钉锁定当前帧作为对比 A。", "Need at least 2 outputs, or pin current frame as Slot A first.");
+                return;
+            }
             SetCompareMode(mode);
             if (_compareMode != "blink")
             {
@@ -3636,6 +3667,7 @@ public sealed partial class PreviewWindow : Window
     {
         if (_suppressUiEvents) return;
         UpdateSwapButtonState();
+        UpdateContextualControls();
         ScheduleActiveFrameRender();
     }
 
@@ -3652,10 +3684,12 @@ public sealed partial class PreviewWindow : Window
         {
             SelectComboByTag(ToneMapComboBox, "bt2390", fallbackIndex: 1);
             if (_compareMode != "single"
+                && CompareSlotAHdrComboBox.IsVisible
                 && (CompareSlotAHdrComboBox.SelectedItem as ComboBoxItem)?.Tag as string == "passthrough")
             {
                 SelectComboByTag(CompareSlotAHdrComboBox, "bt2390", fallbackIndex: 2);
             }
+            UpdateNitsVisibility();
         }
         finally
         {
@@ -3844,6 +3878,7 @@ public sealed partial class PreviewWindow : Window
         {
             _suppressUiEvents = false;
         }
+        UpdateContextualControls();
         ScheduleActiveFrameRender();
     }
 
@@ -3918,7 +3953,125 @@ public sealed partial class PreviewWindow : Window
         DiffControlsPanel.IsVisible = _compareMode == "difference";
         BlinkControlsPanel.IsVisible = _compareMode == "blink";
         UpdateSwapButtonState();
+        UpdateContextualControls();
         UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
+    }
+
+    private static bool IsHdrTransfer(int? transfer) => transfer is 16 or 18;
+
+    private void UpdateContextualControls(FrameColorProps? renderedColor = null)
+    {
+        var comparing = _compareMode != "single";
+        var canCompare = _outputs.Count >= 2 || _hasPinnedSnapshot;
+        var hasMultiOutputs = _outputs.Count >= 2;
+
+        // 1. Compare segment buttons, Save-All-Outputs menu item, and Worst-Frame Scan card
+        SegCompareWipe.IsEnabled = canCompare;
+        SegCompareSbs.IsEnabled = canCompare;
+        SegCompareDiff.IsEnabled = canCompare;
+        SegCompareBlink.IsEnabled = canCompare;
+        if (canCompare)
+        {
+            ToolTip.SetTip(SegCompareWipe, L.T("卷帘对比 (C 循环)", "Wipe compare (C to cycle)"));
+            ToolTip.SetTip(SegCompareSbs, L.T("并排对比 (C 循环)", "Side-by-side compare (C to cycle)"));
+            ToolTip.SetTip(SegCompareDiff, L.T("差异热图对比 (C 循环)", "Difference compare (C to cycle)"));
+            ToolTip.SetTip(SegCompareBlink, L.T("闪烁对比 (C 循环 / Tab 瞬切)", "Blink compare (C to cycle / hold Tab)"));
+        }
+        else
+        {
+            var needCompareTip = L.T("需至少 2 路输出，或先点击右侧图钉锁定当前帧", "Requires ≥2 outputs, or pin current frame first");
+            ToolTip.SetTip(SegCompareWipe, needCompareTip);
+            ToolTip.SetTip(SegCompareSbs, needCompareTip);
+            ToolTip.SetTip(SegCompareDiff, needCompareTip);
+            ToolTip.SetTip(SegCompareBlink, needCompareTip);
+        }
+
+        MenuSaveAllOutputsPngItem.IsVisible = hasMultiOutputs;
+        WorstScanCardBorder.IsVisible = hasMultiOutputs;
+        if (!hasMultiOutputs && WorstScanBodyPanel.IsVisible)
+        {
+            WorstScanBodyPanel.IsVisible = false;
+            WorstScanChevron.Text = "▸";
+        }
+
+        // Resolve Slot A / Slot B descriptors when comparing
+        var tagA = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag;
+        var slotAPinned = comparing && Equals(tagA, "pinned") && _hasPinnedSnapshot;
+        var outA = comparing && !slotAPinned
+            ? (_outputs.FirstOrDefault(o => tagA is int ia && o.Index == ia) ?? _activeOutput)
+            : null;
+        var tagB = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag;
+        var outB = comparing
+            ? (_outputs.FirstOrDefault(o => tagB is int ib && o.Index == ib) ?? _activeOutput)
+            : _activeOutput;
+
+        // 2. Compare Size Fit row (only meaningful when A and B dimensions differ)
+        var aW = slotAPinned ? _pinnedWidth : (outA?.Width ?? 0);
+        var aH = slotAPinned ? _pinnedHeight : (outA?.Height ?? 0);
+        var bW = outB?.Width ?? 0;
+        var bH = outB?.Height ?? 0;
+        CompareSizeAlignRow.IsVisible = comparing && aW > 0 && bW > 0 && (aW != bW || aH != bH);
+
+        // 3. HDR controls (PQ=16 / HLG=18 only — completely no-op on SDR or pinned FP16 snapshot)
+        var activeTransfer = renderedColor?.Transfer ?? _lastRenderedTransfer ?? outB?.InitialColor.Transfer;
+        var slotAIsHdr = comparing && !slotAPinned && IsHdrTransfer(outA?.InitialColor.Transfer);
+        var slotBIsHdr = IsHdrTransfer(activeTransfer);
+        var anyHdr = slotAIsHdr || slotBIsHdr;
+
+        var prevSuppress = _suppressUiEvents;
+        _suppressUiEvents = true;
+        try
+        {
+            HdrModeRow.IsVisible = anyHdr;
+            if (!anyHdr && ToneMapComboBox.SelectedIndex != 0)
+            {
+                ToneMapComboBox.SelectedIndex = 0;
+            }
+            UpdateNitsVisibility();
+
+            CompareSlotAHdrComboBox.IsVisible = comparing && slotAIsHdr;
+            if (!CompareSlotAHdrComboBox.IsVisible && CompareSlotAHdrComboBox.SelectedIndex != 0)
+            {
+                CompareSlotAHdrComboBox.SelectedIndex = 0;
+            }
+
+            // 4. Plane View options (hide U/G & V/B on GRAY; hide Alpha when no alpha plane exists)
+            var isGray = _activeOutput is not null
+                && _activeOutput.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase)
+                && (!comparing || slotAPinned || outA is null || outA.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase));
+            var hasAlpha = _activeOutput?.HasAlpha == true
+                || (comparing && !slotAPinned && outA?.HasAlpha == true)
+                || (comparing && outB?.HasAlpha == true);
+            Plane1Item.IsVisible = !isGray;
+            Plane2Item.IsVisible = !isGray;
+            PlaneAlphaItem.IsVisible = hasAlpha;
+            if (PlaneComboBox.SelectedItem is ComboBoxItem { IsVisible: false })
+            {
+                PlaneComboBox.SelectedIndex = 0;
+            }
+
+            // 5. Chroma Upsampling (only applies to chroma-subsampled YUV, no-op for RGB / GRAY / YUV444)
+            var hasSubsampling = (_activeOutput is { } ao && (ao.SubsamplingW > 0 || ao.SubsamplingH > 0))
+                || (comparing && !slotAPinned && outA is { } a && (a.SubsamplingW > 0 || a.SubsamplingH > 0))
+                || (comparing && outB is { } b && (b.SubsamplingW > 0 || b.SubsamplingH > 0));
+            ChromaRow.IsVisible = hasSubsampling;
+
+            // 6. SAR Display Aspect Ratio (only meaningful when SAR != 1:1)
+            var sar = renderedColor is not null
+                ? VideoMetrics.ComputeSarRatio(renderedColor.SarNum, renderedColor.SarDen)
+                : _lastRenderedSar;
+            var hasNonSquareSar = Math.Abs(sar - 1.0) >= 0.001;
+            SarToggleButton.IsVisible = hasNonSquareSar;
+            if (!hasNonSquareSar && SarToggleButton.IsChecked == true)
+            {
+                SarToggleButton.IsChecked = false;
+                PreviewHost.SetSar(false, 1.0);
+            }
+        }
+        finally
+        {
+            _suppressUiEvents = prevSuppress;
+        }
     }
 
     private void UpdateWipeHandlePosition(Rect displayRect)
@@ -3956,7 +4109,9 @@ public sealed partial class PreviewWindow : Window
         var offsetB = CompareOffsetBBox.Value is { } ob ? (long)ob : 0L;
         var frameB = (uint)Math.Clamp((long)_currentFrame + offsetB, 0, Math.Max(0, (long)outB.NumFrames - 1));
 
-        var slotAHdr = (CompareSlotAHdrComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "inherit";
+        var slotAHdr = CompareSlotAHdrComboBox.IsVisible
+            ? ((CompareSlotAHdrComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "inherit")
+            : "inherit";
         var viewA = slotAHdr == "inherit" ? baseView : baseView with { ToneMapMode = slotAHdr };
         var viewB = Math.Abs(_compareShiftX) > 0.001f || Math.Abs(_compareShiftY) > 0.001f
             ? baseView with { SubpixelOffsetX = _compareShiftX, SubpixelOffsetY = _compareShiftY }
@@ -4093,7 +4248,10 @@ public sealed partial class PreviewWindow : Window
     private void UpdatePreviewMetrics(OutputDescriptor output, FrameRenderResult rendered, RenderViewParams view, CompareRenderSpec? compare)
     {
         var sar = VideoMetrics.ComputeSarRatio(rendered.Color.SarNum, rendered.Color.SarDen);
-        PreviewHost.SetSar(SarToggleButton.IsChecked == true, sar);
+        _lastRenderedTransfer = rendered.Color.Transfer;
+        _lastRenderedSar = sar;
+        UpdateContextualControls(rendered.Color);
+        PreviewHost.SetSar(SarToggleButton.IsVisible && SarToggleButton.IsChecked == true, sar);
 
         var isRgb = output.FormatName.StartsWith("RGB", StringComparison.OrdinalIgnoreCase);
         var colorSummary = VideoMetrics.FormatColorSummary(rendered.Color, rendered.Width, rendered.Height, isRgb);
@@ -4111,12 +4269,12 @@ public sealed partial class PreviewWindow : Window
 
         var badges = new List<string>(6);
         var hasResettable = false;
-        if (view.ToneMapMode != "passthrough")
+        if (HdrModeRow.IsVisible && view.ToneMapMode != "passthrough")
         {
             badges.Add($"HDR:{FormatToneMapBadge(view.ToneMapMode)}({view.TargetPeakNits:0}nit)");
             hasResettable = true;
         }
-        if (compare is { } cmp && cmp.ViewA.ToneMapMode != "passthrough" && cmp.ViewA.ToneMapMode != view.ToneMapMode)
+        if (CompareSlotAHdrComboBox.IsVisible && compare is { } cmp && cmp.ViewA.ToneMapMode != "passthrough" && cmp.ViewA.ToneMapMode != view.ToneMapMode)
         {
             badges.Add($"A:HDR:{FormatToneMapBadge(cmp.ViewA.ToneMapMode)}({cmp.ViewA.TargetPeakNits:0}nit)");
             hasResettable = true;

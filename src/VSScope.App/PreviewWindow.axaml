@@ -305,12 +305,14 @@
               <Button x:Name="BasketClearBtn" Grid.Column="2" Classes="subtle" Content="Clear" Click="OnBasketClearClicked" />
             </Grid>
 
-            <!-- Collapsible Worst-Frame Scan Section (keeps Basket spacious by default) -->
-            <Border Grid.Row="1"
+            <!-- Collapsible Worst-Frame Scan Section (shown only when >= 2 outputs exist) -->
+            <Border x:Name="WorstScanCardBorder"
+                    Grid.Row="1"
                     Background="{DynamicResource CardAltBrush}"
                     BorderBrush="{DynamicResource CardBorderBrush}"
                     BorderThickness="1"
-                    CornerRadius="4">
+                    CornerRadius="4"
+                    IsVisible="False">
               <StackPanel>
                 <Button x:Name="WorstScanToggleBtn"
                         Classes="subtle"
@@ -515,7 +517,7 @@
                     <NumericUpDown x:Name="CompareShiftYBox" Grid.Column="4" Classes="compact" Minimum="-16" Maximum="16" Value="0" Increment="0.25" FormatString="0.##" ShowButtonSpinner="False" ValueChanged="OnCompareShiftBoxChanged" />
                   </Grid>
 
-                  <Grid ColumnDefinitions="64,*" ColumnSpacing="4">
+                  <Grid x:Name="CompareSizeAlignRow" ColumnDefinitions="64,*" ColumnSpacing="4" IsVisible="False">
                     <TextBlock x:Name="LblSizeAlign" Text="Size Fit" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
                     <ComboBox x:Name="CompareSizeAlignComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnCompareOptionChanged">
                       <ComboBoxItem x:Name="CompareAlignUniformItem" Content="Fit Aspect" Tag="uniform_fit" />
@@ -767,7 +769,7 @@
                     <StackPanel Width="290" Spacing="8" Margin="4">
                       <TextBlock x:Name="LblViewHeader" Text="View &amp; Diagnostics" FontWeight="SemiBold" FontSize="13" />
 
-                      <Grid ColumnDefinitions="92,*">
+                      <Grid x:Name="HdrModeRow" ColumnDefinitions="92,*" IsVisible="False">
                         <TextBlock x:Name="LblHdrMode" Text="HDR Mode" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <ComboBox x:Name="ToneMapComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnViewOptionChanged">
                           <ComboBoxItem x:Name="HdrRawItem" Content="Direct" Tag="passthrough" />
@@ -824,7 +826,7 @@
                         </ComboBox>
                       </Grid>
 
-                      <Grid ColumnDefinitions="92,*">
+                      <Grid x:Name="ChromaRow" ColumnDefinitions="92,*">
                         <TextBlock x:Name="LblChroma" Text="Chroma" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <ComboBox x:Name="ChromaKernelComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="2" SelectionChanged="OnViewOptionChanged">
                           <ComboBoxItem Content="Point" Tag="point" />
