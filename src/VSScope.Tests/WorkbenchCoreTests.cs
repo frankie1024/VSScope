@@ -380,6 +380,7 @@ public sealed class WorkbenchCoreTests
                 Theme = "dark",
                 Language = "zh",
                 EditorFontSize = 99,
+                DisplayScalingMode = "nearest",
                 ChromaKernel = "spline36",
                 DitherMode = "none",
                 DefaultTargetPeakNits = 400,
@@ -402,6 +403,7 @@ public sealed class WorkbenchCoreTests
             Assert.Equal(@"C:\scripts\ep05.vpy", loaded.RecentFiles[0]);
             Assert.Equal(1, loaded.RecentFiles.Count(p => p.EndsWith("ep05.vpy", StringComparison.OrdinalIgnoreCase)));
             Assert.Equal(24.0, loaded.EditorFontSize);
+            Assert.Equal("nearest", loaded.DisplayScalingMode);
             Assert.Equal("spline36", loaded.ChromaKernel);
             Assert.Equal("none", loaded.DitherMode);
             Assert.Equal(400.0f, loaded.DefaultTargetPeakNits);
@@ -410,8 +412,9 @@ public sealed class WorkbenchCoreTests
             Assert.Equal("FE.Custom", loaded.FePipeName);
             Assert.True(loaded.AutoReloadPreviewOnSave);
 
-            var invalidLang = AppSettingsStore.Normalize(loaded with { Language = "fr" });
+            var invalidLang = AppSettingsStore.Normalize(loaded with { Language = "fr", DisplayScalingMode = "bogus" });
             Assert.Equal("system", invalidLang.Language);
+            Assert.Equal("auto", invalidLang.DisplayScalingMode);
         }
         finally
         {

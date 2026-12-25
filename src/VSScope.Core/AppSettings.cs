@@ -23,6 +23,9 @@ public sealed record AppSettings
     [JsonPropertyName("auto_reload_preview_on_save")]
     public bool AutoReloadPreviewOnSave { get; init; } = true;
 
+    [JsonPropertyName("display_scaling_mode")]
+    public string DisplayScalingMode { get; init; } = "auto";
+
     [JsonPropertyName("chroma_kernel")]
     public string ChromaKernel { get; init; } = "bicubic";
 
@@ -157,6 +160,7 @@ public static class AppSettingsStore
         Theme = s.Theme is "dark" or "light" or "system" ? s.Theme : "system",
         Language = s.Language is "zh" or "en" or "system" ? s.Language : "system",
         EditorFontSize = double.IsFinite(s.EditorFontSize) ? Math.Clamp(s.EditorFontSize, 10.0, 24.0) : 13.0,
+        DisplayScalingMode = s.DisplayScalingMode is "auto" or "nearest" or "bilinear" ? s.DisplayScalingMode : "auto",
         ChromaKernel = s.ChromaKernel is "point" or "bilinear" or "bicubic" or "spline36" ? s.ChromaKernel : "bicubic",
         DitherMode = s.DitherMode is "ordered" or "none" ? s.DitherMode : "ordered",
         DefaultTargetPeakNits = float.IsFinite(s.DefaultTargetPeakNits) ? Math.Clamp(s.DefaultTargetPeakNits, 50.0f, 1000.0f) : 203.0f,

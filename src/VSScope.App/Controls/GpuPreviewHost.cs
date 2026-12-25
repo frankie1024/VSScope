@@ -35,6 +35,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     private Vector _panOffset;
     private bool _isPanning;
     private Point _lastPointerPos;
+    private string _displayScalingMode = "auto";
     private BitmapInterpolationMode? _lastAppliedInterp;
     private Rect _lastEmittedDisplayRect;
     private (uint X, uint Y)? _lastEmittedHoverPixel;
@@ -160,6 +161,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
                 _surface = compositor.CreateDrawingSurface();
                 _surfaceVisual = compositor.CreateSurfaceVisual();
                 _surfaceVisual.Surface = _surface;
+                _surfaceVisual.RenderOptions = new RenderOptions { BitmapInterpolationMode = ResolveInterpolationMode() };
                 ElementComposition.SetElementChildVisual(this, _surfaceVisual);
                 SupportsZeroCopy = true;
                 UpdateLayoutAndRedraw();
@@ -201,6 +203,36 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         _useSar = enabled;
         _sarRatio = safeRatio;
         UpdateLayoutAndRedraw();
+    }
+
+    public void SetDisplayScalingMode(string? mode)
+    {
+        var normalized = mode is "nearest" or "bilinear" or "auto" ? mode : "auto";
+        if (string.Equals(_displayScalingMode, normalized, StringComparison.Ordinal)) return;
+        _displayScalingMode = normalized;
+        UpdateLayoutAndRedraw();
+    }
+
+    private BitmapInterpolationMode ResolveInterpolationMode() => _displayScalingMode switch
+    {
+        "nearest" => BitmapInterpolationMode.None,
+        "bilinear" => BitmapInterpolationMode.LowQuality,
+        _ => EffectiveZoomFactor >= 0.999
+            ? BitmapInterpolationMode.None
+            : BitmapInterpolationMode.MediumQuality
+    };
+
+    private void ApplyInterpolationMode(BitmapInterpolationMode interp)
+    {
+        if (_lastAppliedInterp != interp)
+        {
+            _lastAppliedInterp = interp;
+            RenderOptions.SetBitmapInterpolationMode(this, interp);
+            if (_surfaceVisual is not null)
+            {
+                _surfaceVisual.RenderOptions = new RenderOptions { BitmapInterpolationMode = interp };
+            }
+        }
     }
 
     public void DisableZeroCopyFallback()
@@ -327,14 +359,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
 
     private void UpdateLayoutAndRedraw()
     {
-        var interp = EffectiveZoomFactor >= 0.999
-            ? BitmapInterpolationMode.None
-            : BitmapInterpolationMode.MediumQuality;
-        if (_lastAppliedInterp != interp)
-        {
-            _lastAppliedInterp = interp;
-            RenderOptions.SetBitmapInterpolationMode(this, interp);
-        }
+        ApplyInterpolationMode(ResolveInterpolationMode());
         UpdateSurfaceVisualLayout(Bounds.Size);
         if (!_usingGpuSurface)
         {
@@ -351,14 +376,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     protected override Size ArrangeOverride(Size finalSize)
     {
         var arranged = base.ArrangeOverride(finalSize);
-        var interp = EffectiveZoomFactor >= 0.999
-            ? BitmapInterpolationMode.None
-            : BitmapInterpolationMode.MediumQuality;
-        if (_lastAppliedInterp != interp)
-        {
-            _lastAppliedInterp = interp;
-            RenderOptions.SetBitmapInterpolationMode(this, interp);
-        }
+        ApplyInterpolationMode(ResolveInterpolationMode());
         UpdateSurfaceVisualLayout(arranged);
         var rect = ComputeDisplayRect(arranged);
         if (rect != _lastEmittedDisplayRect)
@@ -381,9 +399,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         }
 
         var dst = ComputeDisplayRect(Bounds.Size);
-        var interp = EffectiveZoomFactor >= 0.999
-            ? BitmapInterpolationMode.None
-            : BitmapInterpolationMode.MediumQuality;
+        var interp = ResolveInterpolationMode();
         using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = interp }))
         {
             context.DrawImage(_fallbackBitmap, new Rect(0, 0, _frameWidth, _frameHeight), dst);

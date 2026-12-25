@@ -155,6 +155,7 @@ public sealed partial class PreviewWindow : Window
     private double _lastRenderedSar = 1.0;
     private int? _lastRenderedSlotAOutputIndex;
     private int? _lastRenderedSlotATransfer;
+    private string _activePlaneFamily = "yuv";
     private uint? _renamingChapterFrame;
     private CancellationTokenSource? _opCts;
 
@@ -553,9 +554,7 @@ public sealed partial class PreviewWindow : Window
         LblTargetPeak.Text = L.T("目标峰值", "Target Peak");
         LblPlane.Text = L.T("平面视图", "Plane");
         PlaneColorItem.Content = L.T("彩色", "Color");
-        Plane0Item.Content = L.T("平面 0 (Y/R)", "Plane 0");
-        Plane1Item.Content = L.T("平面 1 (U/G)", "Plane 1");
-        Plane2Item.Content = L.T("平面 2 (V/B)", "Plane 2");
+        UpdatePlaneLabels(_activePlaneFamily);
         PlaneAlphaItem.Content = L.T("Alpha 通道", "Alpha");
         LblFilter.Text = L.T("诊断滤镜", "Filter");
         FilterOffItem.Content = L.T("关闭（直出）", "Off (Direct)");
@@ -582,6 +581,7 @@ public sealed partial class PreviewWindow : Window
     public void ApplySettings(AppSettings settings)
     {
         _ditherMode = settings.DitherMode;
+        PreviewHost.SetDisplayScalingMode(settings.DisplayScalingMode);
         _namingOptions = new ComparisonNamingOptions(
             settings.ComparisonNameTemplate,
             settings.ComparisonNamePattern,
@@ -4338,12 +4338,10 @@ public sealed partial class PreviewWindow : Window
             }
 
             // 4. Plane View options & Alpha banner (strictly scoped to currently displayed slot(s))
-            var isGray = comparing
-                ? outB is not null
-                    && outB.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase)
-                    && (slotAPinned || outA is null || outA.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase))
-                : _activeOutput is not null
-                    && _activeOutput.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase);
+            var prevFamily = _activePlaneFamily;
+            var planeFamily = ResolveActivePlaneFamily(comparing, slotAPinned, outA, outB);
+            UpdatePlaneLabels(planeFamily);
+            var isGray = planeFamily == "gray";
             var hasAlpha = comparing
                 ? (!slotAPinned && outA?.HasAlpha == true) || outB?.HasAlpha == true
                 : _activeOutput?.HasAlpha == true;
@@ -4353,6 +4351,10 @@ public sealed partial class PreviewWindow : Window
             if (PlaneComboBox.SelectedItem is ComboBoxItem { IsVisible: false })
             {
                 PlaneComboBox.SelectedIndex = 0;
+            }
+            if (!string.Equals(prevFamily, planeFamily, StringComparison.Ordinal))
+            {
+                RefreshDiagnosticBadgeFromLastState();
             }
             AlphaBannerBorder.IsVisible = hasAlpha;
             if (!hasAlpha && _alphaMode != "none")
@@ -4680,7 +4682,7 @@ public sealed partial class PreviewWindow : Window
         }
         if (view.PlaneMode != "color")
         {
-            badges.Add($"Plane:{FormatPlaneBadge(view.PlaneMode)}");
+            badges.Add(L.T($"平面: {FormatPlaneBadge(view.PlaneMode)}", $"Plane: {FormatPlaneBadge(view.PlaneMode)}"));
             hasResettable = true;
         }
         if (view.AlphaMode != "none")
@@ -4727,12 +4729,77 @@ public sealed partial class PreviewWindow : Window
         _ => mode
     };
 
-    private static string FormatPlaneBadge(string mode) => mode switch
+    private string ResolveActivePlaneFamily(bool comparing, bool slotAPinned, OutputDescriptor? outA, OutputDescriptor? outB)
     {
-        "plane0" => "Plane0",
-        "plane1" => "Plane1",
-        "plane2" => "Plane2",
-        "alpha" => "Alpha",
+        var hasYuv = false;
+        var hasRgb = false;
+        var hasGray = false;
+
+        void Classify(OutputDescriptor? desc)
+        {
+            if (desc is null) return;
+            if (desc.FormatName.StartsWith("RGB", StringComparison.OrdinalIgnoreCase)) hasRgb = true;
+            else if (desc.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase)) hasGray = true;
+            else hasYuv = true;
+        }
+
+        if (comparing)
+        {
+            if (!slotAPinned) Classify(outA);
+            Classify(outB);
+        }
+        else
+        {
+            Classify(_activeOutput);
+        }
+
+        if (hasRgb && hasYuv) return "mixed";
+        if (hasRgb) return "rgb";
+        if (hasYuv) return "yuv";
+        if (hasGray) return "gray";
+        return "yuv";
+    }
+
+    private void UpdatePlaneLabels(string family)
+    {
+        _activePlaneFamily = family;
+        switch (family)
+        {
+            case "rgb":
+                Plane0Item.Content = L.T("R 通道", "R Channel");
+                Plane1Item.Content = L.T("G 通道", "G Channel");
+                Plane2Item.Content = L.T("B 通道", "B Channel");
+                break;
+            case "gray":
+                Plane0Item.Content = L.T("Y (灰度)", "Y (Gray)");
+                Plane1Item.Content = L.T("U (色度 Cb)", "U (Chroma Cb)");
+                Plane2Item.Content = L.T("V (色度 Cr)", "V (Chroma Cr)");
+                break;
+            case "mixed":
+                Plane0Item.Content = "Y / R";
+                Plane1Item.Content = "U / G";
+                Plane2Item.Content = "V / B";
+                break;
+            default:
+                Plane0Item.Content = L.T("Y (亮度)", "Y (Luma)");
+                Plane1Item.Content = L.T("U (色度 Cb)", "U (Chroma Cb)");
+                Plane2Item.Content = L.T("V (色度 Cr)", "V (Chroma Cr)");
+                break;
+        }
+    }
+
+    private string FormatPlaneBadge(string mode) => (mode, _activePlaneFamily) switch
+    {
+        ("plane0", "rgb") => "R",
+        ("plane1", "rgb") => "G",
+        ("plane2", "rgb") => "B",
+        ("plane0", "mixed") => "Y/R",
+        ("plane1", "mixed") => "U/G",
+        ("plane2", "mixed") => "V/B",
+        ("plane0", _) => "Y",
+        ("plane1", _) => "U",
+        ("plane2", _) => "V",
+        ("alpha", _) => "Alpha",
         _ => mode
     };
 

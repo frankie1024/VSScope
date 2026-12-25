@@ -48,6 +48,10 @@ public sealed partial class SettingsWindow : Window
         AutoReloadOnSaveCheck.Content = L.T("保存脚本 (Ctrl+S) 时自动刷新预览", "Auto-reload open preview window on Save (Ctrl+S)");
 
         SecPreviewText.Text = L.T("预览与渲染", "Preview & Rendering");
+        LblDisplayScaling.Text = L.T("显示缩放算法", "Display Scaling Kernel");
+        DisplayScalingAutoItem.Content = L.T("自动（放大最近邻 / 缩小双线性）", "Auto (Nearest ≥100%, Bilinear <100%)");
+        DisplayScalingNearestItem.Content = L.T("Nearest Neighbor（最近邻）", "Nearest Neighbor");
+        DisplayScalingBilinearItem.Content = L.T("Bilinear（双线性）", "Bilinear");
         LblChroma.Text = L.T("色度升采样算法", "Chroma Upsampling Kernel");
         LblDither.Text = L.T("8-bit 输出抖动", "8-bit Output Dithering");
         DitherOrderedItem.Content = L.T("有序 4×4 抖动（推荐）", "Ordered 4×4 (Recommended)");
@@ -84,6 +88,7 @@ public sealed partial class SettingsWindow : Window
         LineNumbersCheck.IsChecked = s.ShowLineNumbers;
         AutoDiagnosticsCheck.IsChecked = s.AutoDiagnostics;
         AutoReloadOnSaveCheck.IsChecked = s.AutoReloadPreviewOnSave;
+        SelectByTag(DisplayScalingBox, s.DisplayScalingMode, 0);
         SelectByTag(ChromaKernelBox, s.ChromaKernel, 2);
         SelectByTag(DitherModeBox, s.DitherMode, 0);
         TargetNitsBox.Value = (decimal)Math.Round(s.DefaultTargetPeakNits);
@@ -215,6 +220,7 @@ public sealed partial class SettingsWindow : Window
             ShowLineNumbers = LineNumbersCheck.IsChecked == true,
             AutoDiagnostics = AutoDiagnosticsCheck.IsChecked == true,
             AutoReloadPreviewOnSave = AutoReloadOnSaveCheck.IsChecked == true,
+            DisplayScalingMode = (DisplayScalingBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto",
             ChromaKernel = (ChromaKernelBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "bicubic",
             DitherMode = (DitherModeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "ordered",
             DefaultTargetPeakNits = (float)(TargetNitsBox.Value ?? 203m),

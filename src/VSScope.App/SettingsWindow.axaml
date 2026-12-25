@@ -62,7 +62,16 @@
           <StackPanel Spacing="10">
             <TextBlock x:Name="SecPreviewText" FontWeight="SemiBold" FontSize="13.5" />
 
-            <Grid ColumnDefinitions="*,180">
+            <Grid ColumnDefinitions="*,220">
+              <TextBlock x:Name="LblDisplayScaling" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <ComboBox x:Name="DisplayScalingBox" Grid.Column="1" HorizontalAlignment="Stretch">
+                <ComboBoxItem x:Name="DisplayScalingAutoItem" Tag="auto" />
+                <ComboBoxItem x:Name="DisplayScalingNearestItem" Tag="nearest" />
+                <ComboBoxItem x:Name="DisplayScalingBilinearItem" Tag="bilinear" />
+              </ComboBox>
+            </Grid>
+
+            <Grid ColumnDefinitions="*,220">
               <TextBlock x:Name="LblChroma" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <ComboBox x:Name="ChromaKernelBox" Grid.Column="1" HorizontalAlignment="Stretch">
                 <ComboBoxItem Content="Point (Nearest)" Tag="point" />
@@ -72,7 +81,7 @@
               </ComboBox>
             </Grid>
 
-            <Grid ColumnDefinitions="*,180">
+            <Grid ColumnDefinitions="*,220">
               <TextBlock x:Name="LblDither" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <ComboBox x:Name="DitherModeBox" Grid.Column="1" HorizontalAlignment="Stretch">
                 <ComboBoxItem x:Name="DitherOrderedItem" Tag="ordered" />
@@ -80,12 +89,12 @@
               </ComboBox>
             </Grid>
 
-            <Grid ColumnDefinitions="*,180">
+            <Grid ColumnDefinitions="*,220">
               <TextBlock x:Name="LblTargetNits" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <NumericUpDown x:Name="TargetNitsBox" Grid.Column="1" Minimum="50" Maximum="1000" Increment="10" FormatString="0" />
             </Grid>
 
-            <Grid ColumnDefinitions="*,180">
+            <Grid ColumnDefinitions="*,220">
               <TextBlock x:Name="LblCacheBudget" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <NumericUpDown x:Name="CacheBudgetBox" Grid.Column="1" Minimum="128" Maximum="8192" Increment="128" FormatString="0" />
             </Grid>
