@@ -246,6 +246,9 @@ public sealed partial class PreviewWindow : Window
         AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Bubble, handledEventsToo: true);
         KeyDown += OnWindowKeyDown;
         KeyUp += OnWindowKeyUp;
+        AddHandler(InputElement.KeyDownEvent, OnPreviewInputEnterKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(Button.ClickEvent, OnPreviewControlButtonClicked, RoutingStrategies.Bubble, handledEventsToo: true);
+        WirePreviewFocusReturnHandlers();
         Activated += (_, _) => UpdateWindowImeState();
         Deactivated += (_, _) => CancelHoldStates();
         PropsSearchBox.AddHandler(InputElement.GotFocusEvent, (_, _) => PlatformWindowHelper.SetImeEnabled(this, true), RoutingStrategies.Tunnel);
@@ -938,21 +941,7 @@ public sealed partial class PreviewWindow : Window
             return;
         }
 
-        if (FrameNumberBox.IsKeyboardFocusWithin
-            || StepSizeBox.IsKeyboardFocusWithin
-            || CompareOffsetBBox.IsKeyboardFocusWithin
-            || CompareShiftXBox.IsKeyboardFocusWithin
-            || CompareShiftYBox.IsKeyboardFocusWithin
-            || WorstSkipIntroBox.IsKeyboardFocusWithin
-            || WorstSkipOutroBox.IsKeyboardFocusWithin
-            || CropLeftBox.IsKeyboardFocusWithin
-            || CropRightBox.IsKeyboardFocusWithin
-            || CropTopBox.IsKeyboardFocusWithin
-            || CropBottomBox.IsKeyboardFocusWithin
-            || ChapterRenameBox.IsKeyboardFocusWithin
-            || PropsSearchBox.IsKeyboardFocusWithin
-            || PipetteDetailBox.IsKeyboardFocusWithin
-            || e.Source is TextBox)
+        if (IsEditableTextFocused() || e.Source is TextBox)
         {
             return;
         }
@@ -1175,21 +1164,9 @@ public sealed partial class PreviewWindow : Window
             CancelChapterRename();
             return;
         }
-        if (FrameNumberBox.IsKeyboardFocusWithin
-            || StepSizeBox.IsKeyboardFocusWithin
-            || CompareOffsetBBox.IsKeyboardFocusWithin
-            || CompareShiftXBox.IsKeyboardFocusWithin
-            || CompareShiftYBox.IsKeyboardFocusWithin
-            || WorstSkipIntroBox.IsKeyboardFocusWithin
-            || WorstSkipOutroBox.IsKeyboardFocusWithin
-            || CropLeftBox.IsKeyboardFocusWithin
-            || CropRightBox.IsKeyboardFocusWithin
-            || CropTopBox.IsKeyboardFocusWithin
-            || CropBottomBox.IsKeyboardFocusWithin
-            || PropsSearchBox.IsKeyboardFocusWithin
-            || PipetteDetailBox.IsKeyboardFocusWithin)
+        if (IsEditableTextFocused())
         {
-            PreviewHost.Focus();
+            RequestPreviewFocus();
             return;
         }
         if (_lockedPipettePixel.HasValue)
@@ -1415,6 +1392,132 @@ public sealed partial class PreviewWindow : Window
     {
         var allowIme = PropsSearchBox.IsKeyboardFocusWithin || ChapterRenameBox.IsKeyboardFocusWithin;
         PlatformWindowHelper.SetImeEnabled(this, allowIme);
+    }
+
+    private bool IsEditableTextFocused() =>
+        FrameNumberBox.IsKeyboardFocusWithin
+        || StepSizeBox.IsKeyboardFocusWithin
+        || CompareOffsetBBox.IsKeyboardFocusWithin
+        || CompareShiftXBox.IsKeyboardFocusWithin
+        || CompareShiftYBox.IsKeyboardFocusWithin
+        || WorstSkipIntroBox.IsKeyboardFocusWithin
+        || WorstSkipOutroBox.IsKeyboardFocusWithin
+        || CropLeftBox.IsKeyboardFocusWithin
+        || CropRightBox.IsKeyboardFocusWithin
+        || CropTopBox.IsKeyboardFocusWithin
+        || CropBottomBox.IsKeyboardFocusWithin
+        || ChapterRenameBox.IsKeyboardFocusWithin
+        || PropsSearchBox.IsKeyboardFocusWithin
+        || PipetteDetailBox.IsKeyboardFocusWithin;
+
+    private bool IsAnyFlyoutOpen() =>
+        CropMoreDropDown.Flyout?.IsOpen == true
+        || CompareAlignPopoverBtn.Flyout?.IsOpen == true
+        || PlaybackSpeedDropDown.Flyout?.IsOpen == true
+        || ChaptersDropDownBtn.Flyout?.IsOpen == true
+        || ViewMenuDropDown.Flyout?.IsOpen == true
+        || ZoomDropDownButton.Flyout?.IsOpen == true
+        || SaveExportSplitBtn.Flyout?.IsOpen == true;
+
+    private void RequestPreviewFocus()
+    {
+        if (_isClosing || !IsActive) return;
+        PreviewHost.Focus();
+        UpdateWindowImeState();
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_isClosing && IsActive && !ChapterRenamePanel.IsVisible && !IsAnyFlyoutOpen())
+            {
+                PreviewHost.Focus();
+                UpdateWindowImeState();
+            }
+        }, DispatcherPriority.Input);
+    }
+
+    private void WirePreviewFocusReturnHandlers()
+    {
+        // Return focus to the preview canvas when any toolbar flyout/menu closes (matching FlowEncode UX).
+        Avalonia.Controls.Primitives.FlyoutBase?[] flyouts =
+        [
+            CropMoreDropDown.Flyout,
+            CompareAlignPopoverBtn.Flyout,
+            PlaybackSpeedDropDown.Flyout,
+            ChaptersDropDownBtn.Flyout,
+            ViewMenuDropDown.Flyout,
+            ZoomDropDownButton.Flyout,
+            SaveExportSplitBtn.Flyout
+        ];
+        foreach (var flyout in flyouts)
+        {
+            if (flyout is not null)
+            {
+                flyout.Closed += (_, _) =>
+                {
+                    if (!ChapterRenamePanel.IsVisible)
+                    {
+                        RequestPreviewFocus();
+                    }
+                };
+            }
+        }
+
+        // Return focus immediately after choosing from any inline ComboBox on the console / compare / crop bars.
+        ComboBox[] inlineCombos =
+        [
+            OutputSelectorComboBox,
+            CompareOutputAComboBox,
+            CompareOutputBComboBox,
+            CompareSlotAHdrComboBox,
+            DiffStyleComboBox,
+            DiffGainComboBox,
+            BlinkIntervalComboBox,
+            CropModeComboBox,
+            WorstMetricComboBox
+        ];
+        foreach (var combo in inlineCombos)
+        {
+            combo.DropDownClosed += (_, _) => RequestPreviewFocus();
+        }
+
+        // Return focus after timeline scrubbing so Space / Left / Right keep controlling playback & step size.
+        FrameSlider.AddHandler(InputElement.PointerReleasedEvent, (_, _) => RequestPreviewFocus(), RoutingStrategies.Bubble, handledEventsToo: true);
+        FrameSlider.AddHandler(InputElement.PointerCaptureLostEvent, (_, _) => RequestPreviewFocus(), RoutingStrategies.Bubble, handledEventsToo: true);
+    }
+
+    private void OnPreviewInputEnterKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || IsAnyFlyoutOpen()) return;
+        if (PropsSearchBox.IsKeyboardFocusWithin)
+        {
+            RequestPreviewFocus();
+            return;
+        }
+        if (e.Source is Visual src && (src is NumericUpDown || src.FindAncestorOfType<NumericUpDown>() is not null))
+        {
+            RequestPreviewFocus();
+        }
+    }
+
+    private void OnPreviewControlButtonClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_isClosing || !IsActive || ChapterRenamePanel.IsVisible || IsAnyFlyoutOpen()) return;
+        if (e.Source is not Control ctrl) return;
+        if (ctrl is DropDownButton or SplitButton || ctrl.FindAncestorOfType<SplitButton>() is not null) return;
+        if (ReferenceEquals(ctrl, FocusEditorBtn)
+            || ReferenceEquals(ctrl, SettingsBtn)
+            || ReferenceEquals(ctrl, ShortcutsBtn)
+            || ReferenceEquals(ctrl, ExitPreviewBtn)
+            || ReferenceEquals(ctrl, ExportBasketButton)
+            || ReferenceEquals(ctrl, SmartSampleButton)
+            || ReferenceEquals(ctrl, ChapterRenameBtn)
+            || ReferenceEquals(ctrl, ChapterImportBtn)
+            || ReferenceEquals(ctrl, ChapterExportBtn))
+        {
+            return;
+        }
+        if (ctrl.FindAncestorOfType<NumericUpDown>() is not null) return;
+        if (IsEditableTextFocused()) return;
+        RequestPreviewFocus();
     }
 
     private void ApplyFullscreenPresentation(bool fullscreen, bool recordRestoreState)
@@ -1990,8 +2093,7 @@ public sealed partial class PreviewWindow : Window
     {
         _renamingChapterFrame = null;
         ChapterRenamePanel.IsVisible = false;
-        PreviewHost.Focus();
-        UpdateWindowImeState();
+        RequestPreviewFocus();
     }
 
     private void OnImportChaptersClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
@@ -3526,7 +3628,7 @@ public sealed partial class PreviewWindow : Window
     private void OnFrameInfoHudToggled(object? sender, RoutedEventArgs e)
     {
         UpdateFrameInfoHud();
-        PreviewHost.Focus();
+        RequestPreviewFocus();
     }
 
     private void UpdateFrameInfoHud()
