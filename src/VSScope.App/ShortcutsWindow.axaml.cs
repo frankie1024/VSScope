@@ -43,7 +43,7 @@ public sealed partial class ShortcutsWindow : Window
             ("Shift+0–9", L.T("对比模式下切换 Slot B 输出", "Select Slot B output in compare mode")),
             ("C / Shift+C", L.T("正向 / 反向循环切换对比模式", "Cycle compare mode forward / backward")),
             ("X", L.T("交换 Slot A ↔ Slot B", "Swap Slot A ↔ Slot B")),
-            ("Tab（按住）", L.T("按住瞬切查看 Slot B，松开恢复", "Hold to flip to Slot B, release to restore")),
+            ("Tab（按住）", L.T("多路输出时按住瞬切查看对比输出，松开恢复", "Hold to flip to alternate output, release to restore")),
             ("Alt+, / Alt+.", L.T("微调 Slot B 帧偏移 ΔB (-1 / +1)", "Nudge Slot B frame offset ΔB (-1 / +1)"))
         ]);
 
@@ -55,7 +55,7 @@ public sealed partial class ShortcutsWindow : Window
             ("Alt+F", L.T("一键还原原始直出画面", "Reset to direct original view")),
             ("A / Shift+A", L.T("循环切换 Alpha 叠加模式", "Cycle Alpha overlay mode")),
             ("Z（按住） / Shift+Z", L.T("临时按住放大镜 / 持久开关放大镜", "Hold temporary loupe / toggle persistent loupe")),
-            ("Z + 滚轮 / M", L.T("调整放大镜倍率 (2×–16×) / 切换双画面 A|B 放大镜", "Adjust loupe zoom (2×–16×) / toggle Dual A|B loupe")),
+            ("Z + 滚轮 / [ ] / M", L.T("调整放大镜倍率 (2×–16×) / 切换双画面 A|B 放大镜", "Adjust loupe zoom (2×–16×) / toggle Dual A|B loupe")),
             ("左键 / 右键", L.T("吸管或放大镜激活时：锁定/钉选坐标 · 右键解锁（中键或 Shift+拖拽平移）", "With Pipette/Loupe active: Left-click locks/pins · Right-click unlocks (Middle or Shift+Drag pans)"))
         ]);
 
@@ -63,7 +63,7 @@ public sealed partial class ShortcutsWindow : Window
         [
             ("S / Ctrl+S", L.T("保存无损 PNG", "Save lossless PNG")),
             ("Ctrl+C", L.T("复制当前帧 PNG 到剪贴板", "Copy current frame PNG to clipboard")),
-            ("B", L.T("收藏当前帧到对比篮", "Bookmark current frame to Basket")),
+            ("B", L.T("收藏 / 取消收藏当前帧到对比篮", "Toggle bookmark for current frame in Basket")),
             ("I / O", L.T("标记区间起点 In / 终点 Out", "Mark Scene In / Out"))
         ]);
     }

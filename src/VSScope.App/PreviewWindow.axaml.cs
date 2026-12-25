@@ -820,6 +820,11 @@ public sealed partial class PreviewWindow : Window
             e.Handled = true;
             if (_deckState == 2) ApplyDeckState(1);
             FrameNumberBox.Focus();
+            if (FrameNumberBox.FindDescendantOfType<TextBox>() is { } frameInput)
+            {
+                frameInput.Focus();
+                frameInput.SelectAll();
+            }
             return;
         }
         if (ctrl && e.Key == Key.S)
@@ -919,7 +924,7 @@ public sealed partial class PreviewWindow : Window
                 break;
             case Key.B when noMods:
                 e.Handled = true;
-                BookmarkCurrentFrame();
+                ToggleBookmarkCurrentFrame();
                 break;
             case Key.I when noMods:
                 e.Handled = true;
@@ -940,8 +945,11 @@ public sealed partial class PreviewWindow : Window
                 OnSwapCompareClicked(null, new RoutedEventArgs());
                 break;
             case Key.Tab when noMods:
-                e.Handled = true;
-                if (_compareMode != "single") BeginTabHoldFlip();
+                if (_compareMode != "single" || _outputs.Count >= 2 || _hasPinnedSnapshot)
+                {
+                    e.Handled = true;
+                    BeginTabHoldFlip();
+                }
                 break;
             case Key.OemComma when alt && !ctrl && !shift && _compareMode != "single":
                 e.Handled = true;
@@ -994,14 +1002,29 @@ public sealed partial class PreviewWindow : Window
                 break;
             case Key.OemOpenBrackets when noMods:
                 e.Handled = true;
-                JumpToPreviousChapter();
+                if (LoupeToggleButton.IsChecked == true || _zKeyHeld)
+                {
+                    OnLoupeZoomWheelDelta(-1);
+                }
+                else
+                {
+                    JumpToPreviousChapter();
+                }
                 break;
             case Key.OemCloseBrackets when noMods:
                 e.Handled = true;
-                JumpToNextChapter();
+                if (LoupeToggleButton.IsChecked == true || _zKeyHeld)
+                {
+                    OnLoupeZoomWheelDelta(1);
+                }
+                else
+                {
+                    JumpToNextChapter();
+                }
                 break;
             case >= Key.D0 and <= Key.D9 when !ctrl && !alt:
-                var digit = e.Key - Key.D0;
+            case >= Key.NumPad0 and <= Key.NumPad9 when !ctrl && !alt:
+                var digit = e.Key >= Key.NumPad0 ? e.Key - Key.NumPad0 : e.Key - Key.D0;
                 if (_compareMode == "single" && !shift)
                 {
                     if (SelectOutputByIndex(digit)) e.Handled = true;
@@ -1154,15 +1177,53 @@ public sealed partial class PreviewWindow : Window
 
     private void BeginTabHoldFlip()
     {
-        if (_tabHoldActive || _compareMode == "single") return;
+        if (_tabHoldActive) return;
+        if (_compareMode == "single" && _outputs.Count < 2 && !_hasPinnedSnapshot) return;
+
         _tabHoldActive = true;
         _tabHoldPrevMode = _compareMode;
         _tabHoldPrevBlinkB = _blinkShowB;
         _blinkTimer.Stop();
         WipeDividerHandle.IsVisible = false;
-        _compareMode = "blink";
-        _blinkShowB = !_tabHoldPrevBlinkB;
-        if (_tabHoldPrevMode != "blink") _blinkShowB = true;
+
+        if (_compareMode == "single")
+        {
+            var curIdx = _activeOutput?.Index ?? 0;
+            var curBTag = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag;
+            var alt = curBTag is int bi && bi != curIdx && _outputs.Any(o => o.Index == bi)
+                ? bi
+                : _outputs.FirstOrDefault(o => o.Index != curIdx)?.Index;
+            _suppressUiEvents = true;
+            try
+            {
+                if (_hasPinnedSnapshot && alt is null)
+                {
+                    SelectComboByTag(CompareOutputAComboBox, "pinned", 0);
+                    SelectComboByTag(CompareOutputBComboBox, curIdx, 0);
+                    _blinkShowB = false;
+                }
+                else if (alt is { } altIdx)
+                {
+                    SelectComboByTag(CompareOutputAComboBox, curIdx, 0);
+                    SelectComboByTag(CompareOutputBComboBox, altIdx, 0);
+                    _blinkShowB = true;
+                }
+                else
+                {
+                    _blinkShowB = true;
+                }
+            }
+            finally
+            {
+                _suppressUiEvents = false;
+            }
+            _compareMode = "blink";
+        }
+        else
+        {
+            _compareMode = "blink";
+            _blinkShowB = _tabHoldPrevMode == "blink" ? !_tabHoldPrevBlinkB : true;
+        }
         ScheduleActiveFrameRender();
     }
 
@@ -2480,6 +2541,20 @@ public sealed partial class PreviewWindow : Window
     }
 
     private void OnBasketAddClicked(object? sender, RoutedEventArgs e) => BookmarkCurrentFrame();
+
+    private void ToggleBookmarkCurrentFrame()
+    {
+        if (_activeOutput is null) return;
+        if (_basket.Remove(_currentFrame))
+        {
+            RebuildBasketList();
+            PersistCurrentSession();
+            BasketStatusText.Text = L.T($"已取消收藏帧 #{_currentFrame}（剩余 {_basket.Items.Count} 帧）。", $"Removed bookmark #{_currentFrame} ({_basket.Items.Count} total).");
+            StatusText.Text = BasketStatusText.Text;
+            return;
+        }
+        BookmarkCurrentFrame();
+    }
 
     private void BookmarkCurrentFrame()
     {
