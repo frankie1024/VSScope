@@ -146,7 +146,7 @@ public static partial class FeBridgeClient
                 .ToList();
             for (var i = 0; i < files.Count; i++)
             {
-                if (i >= keepNewest || files[i].LastWriteTimeUtc < cutoff)
+                if (i >= keepNewest || (i > 0 && files[i].LastWriteTimeUtc < cutoff))
                 {
                     try { files[i].Delete(); } catch { }
                 }

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 __all__ = ["__version__", "is_preview", "set_output"]
 
 
