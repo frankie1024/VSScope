@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sty="using:FluentAvalonia.Styling">
   <FontFamily x:Key="AppMonoFont">Cascadia Code, Cascadia Mono, JetBrains Mono, Fira Code, Noto Sans Mono, DejaVu Sans Mono, Consolas, monospace</FontFamily>
   <CornerRadius x:Key="AppCardCornerRadius">8</CornerRadius>
   <CornerRadius x:Key="AppControlCornerRadius">4</CornerRadius>
@@ -82,7 +83,7 @@
       <SolidColorBrush x:Key="EditorSelectionBrush" Color="#40EF8451" />
     </ResourceDictionary>
 
-    <ResourceDictionary x:Key="HighContrast">
+    <ResourceDictionary x:Key="{x:Static sty:FluentAvaloniaTheme.HighContrastTheme}">
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{DynamicResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="CardBrush" Color="{DynamicResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="CardAltBrush" Color="{DynamicResource SystemColorWindowColor}" />
