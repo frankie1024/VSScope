@@ -12,6 +12,7 @@ public sealed partial class RepairWizardWindow : Window
     private readonly uint _subH;
     private readonly Func<CancellationToken, Task<DirtyEdgeReport?>>? _deepScanCallback;
     private CancellationTokenSource? _deepScanCts;
+    private bool _suppressUiEvents = true;
 
     public RepairWizardOptions? Result { get; private set; }
 
@@ -85,6 +86,7 @@ public sealed partial class RepairWizardWindow : Window
             else EdgeModeComboBox.SelectedIndex = 2;
         }
 
+        _suppressUiEvents = false;
         UpdateSummaryAndPreview();
     }
 
@@ -118,7 +120,11 @@ public sealed partial class RepairWizardWindow : Window
         return new RepairWizardOptions(_report, edgeMode, aa, deband, deint, _subW, _subH);
     }
 
-    private void OnOptionChanged(object? sender, SelectionChangedEventArgs e) => UpdateSummaryAndPreview();
+    private void OnOptionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        UpdateSummaryAndPreview();
+    }
 
     private void UpdateSummaryAndPreview()
     {

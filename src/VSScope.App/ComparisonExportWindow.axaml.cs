@@ -36,6 +36,7 @@ public sealed partial class ComparisonExportWindow : Window
     private readonly string? _sourceName;
     private readonly string? _encodeName;
     private readonly List<(OutputDescriptor Output, CheckBox Box)> _outputChecks = [];
+    private bool _suppressUiEvents = true;
 
     public ComparisonExportRequest? Result { get; private set; }
     public ComparisonNamingOptions UpdatedNaming { get; private set; }
@@ -133,6 +134,7 @@ public sealed partial class ComparisonExportWindow : Window
         PatternBox.Text = initialNaming.Pattern;
         ParamsBox.Text = initialNaming.Parameters;
         CollectionNameBox.Text = Path.GetFileNameWithoutExtension(documentName);
+        _suppressUiEvents = false;
         UpdatePreview();
     }
 
@@ -141,7 +143,11 @@ public sealed partial class ComparisonExportWindow : Window
         PatternBox.Text ?? string.Empty,
         ParamsBox.Text ?? string.Empty);
 
-    private void OnNamingInputChanged(object? sender, TextChangedEventArgs e) => UpdatePreview();
+    private void OnNamingInputChanged(object? sender, TextChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        UpdatePreview();
+    }
 
     private void UpdatePreview()
     {

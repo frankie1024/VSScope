@@ -75,6 +75,7 @@ public sealed partial class PreviewWindow : Window
     private readonly DispatcherTimer _playbackTimer = new();
     private readonly Stopwatch _playbackClock = new();
     private readonly DispatcherTimer _blinkTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly DispatcherTimer _sessionSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
     private readonly ComparisonBasket _basket = new();
     private readonly List<SceneRange> _sceneRanges = [];
     private readonly List<ChapterEntry> _chapters = [];
@@ -98,7 +99,13 @@ public sealed partial class PreviewWindow : Window
     private bool _isFullscreen = true;
     private int _deckState; // 0 = Full console, 1 = Compact timeline, 2 = Pure direct frame
     private WindowState _restoreWindowState = WindowState.Maximized;
-    private bool _interopInitialized;
+    private volatile bool _interopInitialized;
+    private Task? _interopInitTask;
+    private bool _hasScheduledRender;
+    private int _lastDeckBreakpoint = -1;
+    private RenderViewParams? _lastRenderedView;
+    private CompareRenderSpec? _lastRenderedCompare;
+    private FrameColorProps? _lastRenderedColorProps;
     private bool _tabHoldActive;
     private string? _tabHoldPrevMode;
     private bool _tabHoldPrevBlinkB;
@@ -201,18 +208,23 @@ public sealed partial class PreviewWindow : Window
         PreviewHost.LoupeZoomWheelDelta += OnLoupeZoomWheelDelta;
         PreviewHost.DisplayRectChanged += rect =>
         {
-            UpdateWipeHandlePosition(rect);
-            UpdateCropOverlayVisual(rect);
-            UpdateGridOverlayVisual(rect);
-            UpdatePipetteReticleVisual(rect);
+            if (_compareMode == "wipe") UpdateWipeHandlePosition(rect);
+            if (CropOverlay.IsVisible) UpdateCropOverlayVisual(rect);
+            if (_gridSize > 0 || GridOverlay.IsVisible) UpdateGridOverlayVisual(rect);
+            if (_lockedPipettePixel.HasValue || PipetteReticle.IsVisible) UpdatePipetteReticleVisual(rect);
             UpdateZoomButtonText();
         };
         TimelineTrackGrid.AddHandler(InputElement.PointerPressedEvent, OnTimelineTrackPointerPressed, RoutingStrategies.Tunnel);
+        _sessionSaveTimer.Tick += (_, _) =>
+        {
+            _sessionSaveTimer.Stop();
+            PersistCurrentSession();
+        };
         CropOverlay.CropDragged += crop =>
         {
             SetCropBoxes(crop);
             UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
-            PersistCurrentSession();
+            SchedulePersistCurrentSession();
         };
 
         _playbackTimer.Tick += OnPlaybackTick;
@@ -242,7 +254,7 @@ public sealed partial class PreviewWindow : Window
             UpdateResponsiveDeckLayout();
             PreviewHost.Focus();
             await EnsureGpuInteropReadyAsync();
-            if (_activeOutput is not null)
+            if (_activeOutput is not null && !_hasScheduledRender)
             {
                 ScheduleActiveFrameRender();
             }
@@ -250,6 +262,7 @@ public sealed partial class PreviewWindow : Window
         Closed += (_, _) =>
         {
             _isClosing = true;
+            _sessionSaveTimer.Stop();
             PersistCurrentSession();
             L.LanguageChanged -= OnLanguageChanged;
             if (!_isFullscreen && WindowState == WindowState.Normal)
@@ -556,11 +569,24 @@ public sealed partial class PreviewWindow : Window
         ScheduleActiveFrameRender();
     }
 
-    public async Task EnsureGpuInteropReadyAsync()
+    public Task EnsureGpuInteropReadyAsync()
     {
-        if (_interopInitialized) return;
-        await PreviewHost.InitializeGpuInteropAsync();
-        _interopInitialized = true;
+        if (_interopInitialized) return Task.CompletedTask;
+        return _interopInitTask ??= EnsureGpuInteropReadyCoreAsync();
+    }
+
+    private async Task EnsureGpuInteropReadyCoreAsync()
+    {
+        try
+        {
+            await PreviewHost.InitializeGpuInteropAsync();
+            _interopInitialized = true;
+        }
+        catch
+        {
+            _interopInitTask = null;
+            throw;
+        }
     }
 
     public void SetLoadedPluginsProvider(Func<IReadOnlySet<string>> provider) => _loadedPluginsProvider = provider;
@@ -1378,14 +1404,19 @@ public sealed partial class PreviewWindow : Window
 
     private void UpdatePureRestoreLabel()
     {
+        if (_deckState != 2) return;
         PureModeRestoreBtn.Content = L.T($"#{_currentFrame} · H 展开控制台", $"#{_currentFrame} · H Show Controls");
     }
 
     private void UpdateResponsiveDeckLayout()
     {
         var w = Bounds.Width > 0 ? Bounds.Width : Width;
-        var narrow = w < 1160;
-        var ultraNarrow = w < 1000;
+        var breakpoint = w < 1000 ? 2 : (w < 1160 ? 1 : 0);
+        if (breakpoint == _lastDeckBreakpoint) return;
+        _lastDeckBreakpoint = breakpoint;
+
+        var narrow = breakpoint >= 1;
+        var ultraNarrow = breakpoint == 2;
 
         FirstFrameBtn.IsVisible = !narrow;
         LastFrameBtn.IsVisible = !narrow;
@@ -1395,11 +1426,11 @@ public sealed partial class PreviewWindow : Window
 
         var segPad = narrow ? new Thickness(5, 2) : new Thickness(8, 2);
         var segMinW = ultraNarrow ? 36.0 : (narrow ? 40.0 : 44.0);
-        foreach (var seg in new[] { SegCompareSingle, SegCompareWipe, SegCompareSbs, SegCompareDiff, SegCompareBlink })
-        {
-            seg.Padding = segPad;
-            seg.MinWidth = segMinW;
-        }
+        SegCompareSingle.Padding = segPad; SegCompareSingle.MinWidth = segMinW;
+        SegCompareWipe.Padding = segPad; SegCompareWipe.MinWidth = segMinW;
+        SegCompareSbs.Padding = segPad; SegCompareSbs.MinWidth = segMinW;
+        SegCompareDiff.Padding = segPad; SegCompareDiff.MinWidth = segMinW;
+        SegCompareBlink.Padding = segPad; SegCompareBlink.MinWidth = segMinW;
     }
 
     private void OnCollapseDeckClicked(object? sender, RoutedEventArgs e) => ApplyDeckState(1);
@@ -1768,8 +1799,16 @@ public sealed partial class PreviewWindow : Window
         }
     }
 
+    private void SchedulePersistCurrentSession()
+    {
+        if (string.IsNullOrWhiteSpace(_sessionScriptPath)) return;
+        _sessionSaveTimer.Stop();
+        _sessionSaveTimer.Start();
+    }
+
     private void PersistCurrentSession()
     {
+        _sessionSaveTimer.Stop();
         if (string.IsNullOrWhiteSpace(_sessionScriptPath)) return;
         try
         {
@@ -3108,7 +3147,7 @@ public sealed partial class PreviewWindow : Window
             finally
             {
                 EndOperation(cts);
-                try { Directory.Delete(tmpDir, recursive: true); } catch { }
+                _ = Task.Run(() => { try { Directory.Delete(tmpDir, recursive: true); } catch { } });
             }
         }
         else
@@ -3207,7 +3246,7 @@ public sealed partial class PreviewWindow : Window
         {
             EndOperation(cts);
             ExportBasketButton.IsEnabled = true;
-            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+            _ = Task.Run(() => { try { Directory.Delete(tmpDir, recursive: true); } catch { } });
         }
     }
 
@@ -3459,7 +3498,7 @@ public sealed partial class PreviewWindow : Window
         var tag = (GridOverlayComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
         _gridSize = int.TryParse(tag, out var g) ? g : 0;
         UpdateGridOverlayVisual(PreviewHost.CurrentDisplayRect);
-        ScheduleActiveFrameRender();
+        RefreshDiagnosticBadgeFromLastState();
     }
 
     private void UpdateGridOverlayVisual(Rect displayRect)
@@ -4113,7 +4152,9 @@ public sealed partial class PreviewWindow : Window
     private void ScheduleActiveFrameRender()
     {
         if (_activeOutput is null || !_worker.IsRunning || _isClosing) return;
+        _hasScheduledRender = true;
         var baseView = CurrentViewParams();
+        var wantProps = PropsToggleButton.IsChecked == true && TabPropsButton.IsChecked == true;
 
         if (_compareMode == "single")
         {
@@ -4121,7 +4162,7 @@ public sealed partial class PreviewWindow : Window
                 _activeOutput,
                 _currentFrame,
                 baseView,
-                PropsToggleButton.IsChecked == true));
+                wantProps));
             return;
         }
 
@@ -4165,7 +4206,7 @@ public sealed partial class PreviewWindow : Window
             outB,
             frameB,
             viewB,
-            IncludeAllProps: PropsToggleButton.IsChecked == true,
+            IncludeAllProps: wantProps,
             Compare: new CompareRenderSpec(
                 slotAPinned, outA.Index, frameA, viewA,
                 outB, frameB, viewB, cmpParams,
@@ -4179,12 +4220,22 @@ public sealed partial class PreviewWindow : Window
             var output = req.Output;
             if (!_worker.IsRunning) return;
 
-            var (useZeroCopy, resetExt) = await Dispatcher.UIThread.InvokeAsync(async () =>
+            bool useZeroCopy;
+            bool resetExt;
+            if (_interopInitialized)
             {
-                await EnsureGpuInteropReadyAsync();
-                var zc = _workerSupportsZeroCopy() && PreviewHost.SupportsZeroCopy;
-                return (zc, zc && PreviewHost.NeedsExternalSurfaceReset);
-            });
+                useZeroCopy = _workerSupportsZeroCopy() && PreviewHost.SupportsZeroCopy;
+                resetExt = useZeroCopy && PreviewHost.NeedsExternalSurfaceReset;
+            }
+            else
+            {
+                (useZeroCopy, resetExt) = await Dispatcher.UIThread.InvokeAsync(async () =>
+                {
+                    await EnsureGpuInteropReadyAsync();
+                    var zc = _workerSupportsZeroCopy() && PreviewHost.SupportsZeroCopy;
+                    return (zc, zc && PreviewHost.NeedsExternalSurfaceReset);
+                });
+            }
 
             SharedFrameBuffer? shmArg = null;
             if (!useZeroCopy)
@@ -4258,11 +4309,18 @@ public sealed partial class PreviewWindow : Window
                 {
                     CompareBadgeAText.Text = c.LabelA;
                     CompareBadgeBText.Text = c.LabelB;
-                    UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
+                    if (dimsChanged && _compareMode == "wipe")
+                    {
+                        UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
+                    }
                 }
-                UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
-                UpdateGridOverlayVisual(PreviewHost.CurrentDisplayRect);
-                UpdatePipetteReticleVisual(PreviewHost.CurrentDisplayRect);
+                if (dimsChanged)
+                {
+                    var rect = PreviewHost.CurrentDisplayRect;
+                    if (CropOverlay.IsVisible) UpdateCropOverlayVisual(rect);
+                    if (_gridSize > 0) UpdateGridOverlayVisual(rect);
+                    if (_lockedPipettePixel.HasValue) UpdatePipetteReticleVisual(rect);
+                }
                 UpdatePreviewMetrics(output, rendered, req.View, req.Compare);
                 RefreshLockedPipette();
                 RefreshPinnedLoupe();
@@ -4277,10 +4335,19 @@ public sealed partial class PreviewWindow : Window
     private void UpdatePreviewMetrics(OutputDescriptor output, FrameRenderResult rendered, RenderViewParams view, CompareRenderSpec? compare)
     {
         var sar = VideoMetrics.ComputeSarRatio(rendered.Color.SarNum, rendered.Color.SarDen);
+        var contextualChanged = _lastRenderedOutputIndex != output.Index
+            || _lastRenderedTransfer != rendered.Color.Transfer
+            || Math.Abs(_lastRenderedSar - sar) >= 0.0005;
         _lastRenderedOutputIndex = output.Index;
         _lastRenderedTransfer = rendered.Color.Transfer;
         _lastRenderedSar = sar;
-        UpdateContextualControls(rendered.Color);
+        _lastRenderedView = view;
+        _lastRenderedCompare = compare;
+        _lastRenderedColorProps = rendered.Color;
+        if (contextualChanged)
+        {
+            UpdateContextualControls(rendered.Color);
+        }
         PreviewHost.SetSar(SarToggleButton.IsVisible && SarToggleButton.IsChecked == true, sar);
 
         var isRgb = output.FormatName.StartsWith("RGB", StringComparison.OrdinalIgnoreCase);
@@ -4295,8 +4362,54 @@ public sealed partial class PreviewWindow : Window
         FormatText.Text = $"{output.FormatName} ({output.BitsPerSample}b)";
         FpsText.Text = VideoMetrics.FormatFps(output.FpsNum, output.FpsDen);
         ToolTip.SetTip(ResolutionText, $"{rendered.Width}×{rendered.Height} · {rendered.GpuRenderMs:F2} ms / {rendered.TotalMs:F2} ms");
-        UpdatePureRestoreLabel();
+        if (_deckState == 2) UpdatePureRestoreLabel();
 
+        UpdateDiagnosticBadge(view, compare, rendered.Color);
+
+        int? detectedHdrTransfer = null;
+        if (view.ToneMapMode == "passthrough" && rendered.Color.Transfer is 16 or 18)
+        {
+            detectedHdrTransfer = rendered.Color.Transfer;
+        }
+        else if (compare is { } hdrCmp && !hdrCmp.SlotAPinned && hdrCmp.ViewA.ToneMapMode == "passthrough")
+        {
+            var outA = _outputs.FirstOrDefault(o => o.Index == hdrCmp.OutputA);
+            if (outA?.InitialColor.Transfer is 16 or 18)
+            {
+                detectedHdrTransfer = outA.InitialColor.Transfer;
+            }
+        }
+
+        if (detectedHdrTransfer is { } hdrTr && !_hdrSuggestDismissed)
+        {
+            var hdrKind = hdrTr == 16 ? "HDR10 (PQ)" : "HDR (HLG)";
+            HdrSuggestText.Text = L.T(
+                $"检测到 {hdrKind} 信号（当前为直通模式）",
+                $"Detected {hdrKind} transfer (currently Raw passthrough)");
+            HdrSuggestBannerBorder.IsVisible = true;
+        }
+        else
+        {
+            HdrSuggestBannerBorder.IsVisible = false;
+        }
+
+        if (PropsToggleButton.IsChecked == true && TabPropsButton.IsChecked == true)
+        {
+            InspectorColorSummary.Text = colorSummary;
+            _lastPropsB = rendered.Properties;
+            _lastPropsA = rendered.PropertiesA ?? [];
+            RefreshPropsDisplay();
+        }
+    }
+
+    private void RefreshDiagnosticBadgeFromLastState()
+    {
+        var view = _lastRenderedView ?? CurrentViewParams();
+        UpdateDiagnosticBadge(view, _lastRenderedCompare, _lastRenderedColorProps);
+    }
+
+    private void UpdateDiagnosticBadge(RenderViewParams view, CompareRenderSpec? compare, FrameColorProps? colorProps)
+    {
         var badges = new List<string>(6);
         var hasResettable = false;
         if (HdrModeRow.IsVisible && view.ToneMapMode != "passthrough")
@@ -4337,7 +4450,7 @@ public sealed partial class PreviewWindow : Window
             badges.Add(L.T("隔行分场", "SeparateFields"));
             hasResettable = true;
         }
-        if (VideoMetrics.IsDolbyVisionProfile5Likely(rendered.Color))
+        if (colorProps is { } cp && VideoMetrics.IsDolbyVisionProfile5Likely(cp))
         {
             badges.Add("DV Profile 5 (IPTPQc2)");
         }
@@ -4346,41 +4459,6 @@ public sealed partial class PreviewWindow : Window
         DiagnosticBadgeText.Text = string.Join(" · ", badges);
         ResetWysiwygBannerBtn.IsVisible = hasResettable;
         ViewActiveDot.IsVisible = hasResettable;
-
-        int? detectedHdrTransfer = null;
-        if (view.ToneMapMode == "passthrough" && rendered.Color.Transfer is 16 or 18)
-        {
-            detectedHdrTransfer = rendered.Color.Transfer;
-        }
-        else if (compare is { } hdrCmp && !hdrCmp.SlotAPinned && hdrCmp.ViewA.ToneMapMode == "passthrough")
-        {
-            var outA = _outputs.FirstOrDefault(o => o.Index == hdrCmp.OutputA);
-            if (outA?.InitialColor.Transfer is 16 or 18)
-            {
-                detectedHdrTransfer = outA.InitialColor.Transfer;
-            }
-        }
-
-        if (detectedHdrTransfer is { } hdrTr && !_hdrSuggestDismissed)
-        {
-            var hdrKind = hdrTr == 16 ? "HDR10 (PQ)" : "HDR (HLG)";
-            HdrSuggestText.Text = L.T(
-                $"检测到 {hdrKind} 信号（当前为直通模式）",
-                $"Detected {hdrKind} transfer (currently Raw passthrough)");
-            HdrSuggestBannerBorder.IsVisible = true;
-        }
-        else
-        {
-            HdrSuggestBannerBorder.IsVisible = false;
-        }
-
-        if (PropsToggleButton.IsChecked == true)
-        {
-            InspectorColorSummary.Text = colorSummary;
-            _lastPropsB = rendered.Properties;
-            _lastPropsA = rendered.PropertiesA ?? [];
-            RefreshPropsDisplay();
-        }
     }
 
     private static string FormatToneMapBadge(string mode) => mode switch
@@ -4588,6 +4666,11 @@ public sealed partial class PreviewWindow : Window
     {
         var wantPipette = PipetteToggleButton.IsChecked == true;
         var wantLoupe = LoupeToggleButton.IsChecked == true;
+        if (!wantPipette && !wantLoupe)
+        {
+            _lastHoveredPixel = x.HasValue && y.HasValue ? (x.Value, y.Value) : null;
+            return;
+        }
         if (_activeOutput is null || x is null || y is null)
         {
             _lastHoveredPixel = null;

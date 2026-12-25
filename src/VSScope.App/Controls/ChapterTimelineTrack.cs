@@ -16,19 +16,42 @@ public sealed class ChapterTimelineTrack : Control
     private IReadOnlyList<SceneRange> _sceneRanges = [];
     private uint _maxFrame;
     private uint _currentFrame;
+    private bool _hadMarkers;
+    private IBrush _normalChapterBrush = Brushes.Goldenrod;
+    private IBrush _activeChapterBrush = Brushes.Orange;
 
     public ChapterTimelineTrack()
     {
         IsHitTestVisible = false;
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            RefreshThemeBrushes();
+            if (_hadMarkers) InvalidateVisual();
+        };
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        RefreshThemeBrushes();
+    }
+
+    private void RefreshThemeBrushes()
+    {
+        _normalChapterBrush = this.FindResource("ChapterTickBrush") as IBrush ?? Brushes.Goldenrod;
+        _activeChapterBrush = this.FindResource("ChapterTickActiveBrush") as IBrush ?? Brushes.Orange;
     }
 
     public void UpdateState(IReadOnlyList<ChapterEntry> chapters, IReadOnlyList<SceneRange> sceneRanges, uint maxFrame, uint currentFrame)
     {
+        var hasMarkers = maxFrame > 0 && (chapters.Count > 0 || sceneRanges.Count > 0);
+        var wasEmpty = !_hadMarkers;
         _chapters = chapters;
         _sceneRanges = sceneRanges;
         _maxFrame = maxFrame;
         _currentFrame = currentFrame;
+        _hadMarkers = hasMarkers;
+        if (!hasMarkers && wasEmpty) return;
         InvalidateVisual();
     }
 
@@ -82,8 +105,8 @@ public sealed class ChapterTimelineTrack : Control
 
         // 2. Gold Chapter ticks on top
         if (_chapters.Count == 0) return;
-        var normalBrush = this.FindResource("ChapterTickBrush") as IBrush ?? Brushes.Goldenrod;
-        var activeBrush = this.FindResource("ChapterTickActiveBrush") as IBrush ?? Brushes.Orange;
+        var normalBrush = _normalChapterBrush;
+        var activeBrush = _activeChapterBrush;
 
         ChapterEntry? activeChapter = null;
         foreach (var ch in _chapters)

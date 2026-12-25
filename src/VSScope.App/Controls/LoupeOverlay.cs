@@ -24,6 +24,8 @@ public sealed class LoupeOverlay : Control, IDisposable
     private static readonly IBrush BadgeABrush = new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7));
     private static readonly IBrush BadgeBBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xB7, 0x4D));
     private static readonly Typeface BadgeTypeface = new(FontFamily.Default, FontStyle.Normal, FontWeight.Bold);
+    private static readonly FormattedText BadgeTextA = new("A", System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, BadgeTypeface, 10.5, BadgeABrush);
+    private static readonly FormattedText BadgeTextB = new("B", System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, BadgeTypeface, 10.5, BadgeBBrush);
 
     private WriteableBitmap? _bitmapA;
     private WriteableBitmap? _bitmapB;
@@ -181,13 +183,15 @@ public sealed class LoupeOverlay : Control, IDisposable
         {
             var badgeRect = new Rect(dst.X + 4, dst.Y + 4, 18, 16);
             context.FillRectangle(BadgeBgBrush, badgeRect, 3);
-            var ft = new FormattedText(
-                badgeText,
-                System.Globalization.CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight,
-                BadgeTypeface,
-                10.5,
-                badgeBrush);
+            var ft = badgeText == "A" ? BadgeTextA
+                : badgeText == "B" ? BadgeTextB
+                : new FormattedText(
+                    badgeText,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,
+                    BadgeTypeface,
+                    10.5,
+                    badgeBrush);
             context.DrawText(ft, new Point(badgeRect.X + (badgeRect.Width - ft.Width) * 0.5, badgeRect.Y + (badgeRect.Height - ft.Height) * 0.5));
         }
     }

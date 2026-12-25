@@ -15,6 +15,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
     private ICompositionGpuInterop? _interop;
+    private Task? _interopInitTask;
     private CompositionDrawingSurface? _surface;
     private CompositionSurfaceVisual? _surfaceVisual;
     private ICompositionImportedGpuImage? _importedImage;
@@ -33,10 +34,20 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     private Vector _panOffset;
     private bool _isPanning;
     private Point _lastPointerPos;
+    private BitmapInterpolationMode? _lastAppliedInterp;
+    private Rect _lastEmittedDisplayRect;
+    private (uint X, uint Y)? _lastEmittedHoverPixel;
+    private bool _lastEmittedHoverWasValid;
+    private TopLevel? _cachedTopLevel;
+    private volatile bool _supportsZeroCopy;
 
     public byte[]? CompositorLuid => _interop?.DeviceLuid;
-    public bool SupportsZeroCopy { get; private set; }
-    public bool NeedsExternalSurfaceReset => SupportsZeroCopy && _importedSurfaceId == 0;
+    public bool SupportsZeroCopy
+    {
+        get => _supportsZeroCopy;
+        private set => _supportsZeroCopy = value;
+    }
+    public bool NeedsExternalSurfaceReset => _supportsZeroCopy && Volatile.Read(ref _importedSurfaceId) == 0;
     public string ActiveTransportLabel => _usingGpuSurface
         ? L.T("零拷贝 GPU", "Zero-Copy GPU")
         : L.T("共享内存回退", "SHM Fallback");
@@ -81,7 +92,15 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
                 Cursor = Cursor.Default;
             }
         };
-        PointerExited += (_, _) => PixelHovered?.Invoke(null, null);
+        PointerExited += (_, _) =>
+        {
+            if (_lastEmittedHoverWasValid)
+            {
+                _lastEmittedHoverWasValid = false;
+                _lastEmittedHoverPixel = null;
+                PixelHovered?.Invoke(null, null);
+            }
+        };
         DoubleTapped += (_, _) =>
         {
             if (InterceptLeftClickForTool) return;
@@ -96,25 +115,59 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         };
     }
 
-    public async Task InitializeGpuInteropAsync()
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        if (_interop is not null) return;
-        var visual = ElementComposition.GetElementVisual(this);
-        if (visual is null) return;
+        base.OnAttachedToVisualTree(e);
+        _cachedTopLevel = TopLevel.GetTopLevel(this);
+    }
 
-        var compositor = visual.Compositor;
-        _interop = await compositor.TryGetCompositionGpuInterop();
-        if (_interop is null) return;
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        _cachedTopLevel = null;
+        base.OnDetachedFromVisualTree(e);
+    }
 
-        if (OperatingSystem.IsWindows()
-            && _interop.SupportedImageHandleTypes.Contains(KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureNtHandle))
+    public Task InitializeGpuInteropAsync()
+    {
+        if (_interop is not null) return Task.CompletedTask;
+        return _interopInitTask ??= InitializeGpuInteropCoreAsync();
+    }
+
+    private async Task InitializeGpuInteropCoreAsync()
+    {
+        try
         {
-            _surface = compositor.CreateDrawingSurface();
-            _surfaceVisual = compositor.CreateSurfaceVisual();
-            _surfaceVisual.Surface = _surface;
-            ElementComposition.SetElementChildVisual(this, _surfaceVisual);
-            SupportsZeroCopy = true;
-            UpdateLayoutAndRedraw();
+            var visual = ElementComposition.GetElementVisual(this);
+            if (visual is null)
+            {
+                _interopInitTask = null;
+                return;
+            }
+
+            var compositor = visual.Compositor;
+            var interop = await compositor.TryGetCompositionGpuInterop();
+            if (interop is null)
+            {
+                _interopInitTask = null;
+                return;
+            }
+            _interop = interop;
+
+            if (OperatingSystem.IsWindows()
+                && _interop.SupportedImageHandleTypes.Contains(KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureNtHandle))
+            {
+                _surface = compositor.CreateDrawingSurface();
+                _surfaceVisual = compositor.CreateSurfaceVisual();
+                _surfaceVisual.Surface = _surface;
+                ElementComposition.SetElementChildVisual(this, _surfaceVisual);
+                SupportsZeroCopy = true;
+                UpdateLayoutAndRedraw();
+            }
+        }
+        catch
+        {
+            _interopInitTask = null;
+            throw;
         }
     }
 
@@ -141,8 +194,10 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
 
     public void SetSar(bool enabled, double ratio)
     {
+        var safeRatio = ratio > 0.1 ? ratio : 1.0;
+        if (_useSar == enabled && Math.Abs(_sarRatio - safeRatio) < 0.0001) return;
         _useSar = enabled;
-        _sarRatio = ratio > 0.1 ? ratio : 1.0;
+        _sarRatio = safeRatio;
         UpdateLayoutAndRedraw();
     }
 
@@ -273,13 +328,22 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         var interp = EffectiveZoomFactor >= 0.999
             ? BitmapInterpolationMode.None
             : BitmapInterpolationMode.MediumQuality;
-        RenderOptions.SetBitmapInterpolationMode(this, interp);
+        if (_lastAppliedInterp != interp)
+        {
+            _lastAppliedInterp = interp;
+            RenderOptions.SetBitmapInterpolationMode(this, interp);
+        }
         UpdateSurfaceVisualLayout(Bounds.Size);
         if (!_usingGpuSurface)
         {
             InvalidateVisual();
         }
-        DisplayRectChanged?.Invoke(ComputeDisplayRect(Bounds.Size));
+        var rect = ComputeDisplayRect(Bounds.Size);
+        if (rect != _lastEmittedDisplayRect)
+        {
+            _lastEmittedDisplayRect = rect;
+            DisplayRectChanged?.Invoke(rect);
+        }
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -288,9 +352,18 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         var interp = EffectiveZoomFactor >= 0.999
             ? BitmapInterpolationMode.None
             : BitmapInterpolationMode.MediumQuality;
-        RenderOptions.SetBitmapInterpolationMode(this, interp);
+        if (_lastAppliedInterp != interp)
+        {
+            _lastAppliedInterp = interp;
+            RenderOptions.SetBitmapInterpolationMode(this, interp);
+        }
         UpdateSurfaceVisualLayout(arranged);
-        DisplayRectChanged?.Invoke(ComputeDisplayRect(arranged));
+        var rect = ComputeDisplayRect(arranged);
+        if (rect != _lastEmittedDisplayRect)
+        {
+            _lastEmittedDisplayRect = rect;
+            DisplayRectChanged?.Invoke(rect);
+        }
         return arranged;
     }
 
@@ -404,12 +477,23 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
             UpdateLayoutAndRedraw();
         }
 
+        if (PixelHovered is null) return;
         if (TryMapPointToPixel(pos, out var px, out var py))
         {
-            PixelHovered?.Invoke(px, py);
+            if (!_lastEmittedHoverWasValid || _lastEmittedHoverPixel != (px, py))
+            {
+                _lastEmittedHoverWasValid = true;
+                _lastEmittedHoverPixel = (px, py);
+                PixelHovered.Invoke(px, py);
+            }
             return;
         }
-        PixelHovered?.Invoke(null, null);
+        if (_lastEmittedHoverWasValid)
+        {
+            _lastEmittedHoverWasValid = false;
+            _lastEmittedHoverPixel = null;
+            PixelHovered.Invoke(null, null);
+        }
     }
 
     private bool TryMapPointToPixel(Point pos, out uint px, out uint py)
@@ -437,7 +521,11 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
 
     private double EffectiveSar() => _useSar ? _sarRatio : 1.0;
 
-    private double GetRenderScaling() => TopLevel.GetTopLevel(this)?.RenderScaling is > 0 and var s ? s : 1.0;
+    private double GetRenderScaling()
+    {
+        var tl = _cachedTopLevel ??= TopLevel.GetTopLevel(this);
+        return tl?.RenderScaling is > 0 and var s ? s : 1.0;
+    }
 
     private Rect ComputeDisplayRect(Size bounds)
     {
