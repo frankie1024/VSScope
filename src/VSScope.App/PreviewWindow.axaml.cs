@@ -507,7 +507,7 @@ public sealed partial class PreviewWindow : Window
         ToolTip.SetTip(PipetteToggleButton, L.T("原位深像素吸管", "Bit-exact pixel pipette"));
         ToolTip.SetTip(CropToggleButton, L.T("裁切与脏边检测", "Crop & dirty-edge inspection"));
         ToolTip.SetTip(PinSnapshotButton, L.T("锁定当前帧为对比 A", "Pin current frame as Slot A"));
-        ToolTip.SetTip(PropsToggleButton, L.T("切换右侧面板 (帧属性 / 对比篮 / 区间)", "Toggle Inspector (Props / Basket / Scenes)"));
+        ToolTip.SetTip(PropsToggleButton, L.T("切换右侧面板 (对比篮 / 区间 / 帧属性)", "Toggle Inspector (Basket / Scenes / Props)"));
         ToolTip.SetTip(FrameInfoHudToggleButton, L.T("临时帧信息叠加（不修改脚本）", "Temporary FrameInfo HUD overlay (does not edit script)"));
         ToolTip.SetTip(FullscreenBtn, L.T("切换全屏 / 窗口模式 (F11)", "Toggle Fullscreen / Windowed (F11)"));
         ToolTip.SetTip(CollapseDeckBtn, L.T("收起控制台 (H)", "Collapse control bar (H)"));
@@ -3622,7 +3622,7 @@ public sealed partial class PreviewWindow : Window
         InspectorBorder.IsVisible = show;
         PreviewContentGrid.ColumnDefinitions[1].Width = show ? new GridLength(4) : new GridLength(0);
         PreviewContentGrid.ColumnDefinitions[2].Width = show ? new GridLength(304) : new GridLength(0);
-        if (show) ScheduleActiveFrameRender();
+        if (show && TabPropsButton.IsChecked == true) ScheduleActiveFrameRender();
     }
 
     private void OnFrameInfoHudToggled(object? sender, RoutedEventArgs e)

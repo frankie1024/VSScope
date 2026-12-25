@@ -249,14 +249,14 @@
                     Background="{DynamicResource CardBorderBrush}"
                     IsVisible="False" />
 
-      <!-- Collapsible Right Inspector Drawer (Props / Basket + Collapsible Worst Scan / Scenes) -->
+      <!-- Collapsible Right Inspector Drawer (Basket + Collapsible Worst Scan / Scenes / Props) -->
       <Border x:Name="InspectorBorder"
               Grid.Column="2"
               Background="{DynamicResource CardBrush}"
               BorderBrush="{DynamicResource CardBorderBrush}"
               BorderThickness="1,0,0,0"
               IsVisible="False">
-        <Grid RowDefinitions="Auto,*">
+        <Grid RowDefinitions="Auto,Auto,*">
           <Border Grid.Row="0"
                   Background="{DynamicResource CardAltBrush}"
                   BorderBrush="{DynamicResource CardBorderBrush}"
@@ -264,15 +264,41 @@
                   Padding="8,6">
             <Border Classes="segTrack">
               <UniformGrid Columns="3">
-                <ToggleButton x:Name="TabPropsButton" Classes="segItem" Content="Props" IsChecked="True" HorizontalAlignment="Stretch" Click="OnInspectorTabClicked" />
-                <ToggleButton x:Name="TabBasketButton" Classes="segItem" Content="Basket" HorizontalAlignment="Stretch" Click="OnInspectorTabClicked" />
+                <ToggleButton x:Name="TabBasketButton" Classes="segItem" Content="Basket" IsChecked="True" HorizontalAlignment="Stretch" Click="OnInspectorTabClicked" />
                 <ToggleButton x:Name="TabScenesButton" Classes="segItem" Content="Scenes" HorizontalAlignment="Stretch" Click="OnInspectorTabClicked" />
+                <ToggleButton x:Name="TabPropsButton" Classes="segItem" Content="Props" HorizontalAlignment="Stretch" Click="OnInspectorTabClicked" />
               </UniformGrid>
             </Border>
           </Border>
 
-          <!-- Props Panel -->
-          <Grid x:Name="InspectorPropsPanel" Grid.Row="1" RowDefinitions="Auto,Auto,Auto,*">
+          <!-- Shared Pipette Readout Strip (visible whenever Pipette tool is active, regardless of active tab) -->
+          <Border x:Name="PipetteInspectorBorder"
+                  Grid.Row="1"
+                  Padding="8,6"
+                  Background="{DynamicResource CardAltBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="0,0,0,1"
+                  IsVisible="False">
+            <StackPanel Spacing="4">
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                <TextBlock x:Name="PipetteInspectorHeader" Text="Pipette" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource CompareSlotABrush}" VerticalAlignment="Center" />
+                <Button x:Name="PipetteUnlockBtn" Grid.Column="1" Classes="subtle" MinHeight="22" Content="Unlock" Padding="5,1" FontSize="10.5" IsVisible="False" Click="OnUnlockPipetteClicked" />
+                <Button x:Name="PipetteCopyDetailBtn" Grid.Column="2" Classes="subtle" MinHeight="22" Content="Copy" Padding="5,1" FontSize="10.5" Click="OnCopyPipetteDetailClicked" />
+              </Grid>
+              <TextBox x:Name="PipetteDetailBox"
+                       IsReadOnly="True"
+                       AcceptsReturn="True"
+                       TextWrapping="Wrap"
+                       FontFamily="{StaticResource AppMonoFont}"
+                       FontSize="11"
+                       Padding="6,4"
+                       MinHeight="44"
+                       MaxHeight="96" />
+            </StackPanel>
+          </Border>
+
+          <!-- Props Panel (Last tab, matching FE layout) -->
+          <Grid x:Name="InspectorPropsPanel" Grid.Row="2" RowDefinitions="Auto,Auto,*" IsVisible="False">
             <Border Grid.Row="0"
                     Padding="10,7"
                     BorderBrush="{DynamicResource CardBorderBrush}"
@@ -283,45 +309,21 @@
                          Foreground="{DynamicResource SubtleTextBrush}"
                          TextWrapping="Wrap" />
             </Border>
-            <Border x:Name="PipetteInspectorBorder"
-                    Grid.Row="1"
-                    Padding="8,6"
-                    Background="{DynamicResource CardAltBrush}"
-                    BorderBrush="{DynamicResource CardBorderBrush}"
-                    BorderThickness="0,0,0,1"
-                    IsVisible="False">
-              <StackPanel Spacing="4">
-                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                  <TextBlock x:Name="PipetteInspectorHeader" Text="Pipette" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource CompareSlotABrush}" VerticalAlignment="Center" />
-                  <Button x:Name="PipetteUnlockBtn" Grid.Column="1" Classes="subtle" MinHeight="22" Content="Unlock" Padding="5,1" FontSize="10.5" IsVisible="False" Click="OnUnlockPipetteClicked" />
-                  <Button x:Name="PipetteCopyDetailBtn" Grid.Column="2" Classes="subtle" MinHeight="22" Content="Copy" Padding="5,1" FontSize="10.5" Click="OnCopyPipetteDetailClicked" />
-                </Grid>
-                <TextBox x:Name="PipetteDetailBox"
-                         IsReadOnly="True"
-                         AcceptsReturn="True"
-                         TextWrapping="Wrap"
-                         FontFamily="{StaticResource AppMonoFont}"
-                         FontSize="11"
-                         Padding="6,4"
-                         MinHeight="44"
-                         MaxHeight="96" />
-              </StackPanel>
-            </Border>
-            <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" Margin="8,6,8,4" ColumnSpacing="4">
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" Margin="8,6,8,4" ColumnSpacing="4">
               <TextBox x:Name="PropsSearchBox" InputMethod.IsInputMethodEnabled="True" Watermark="Filter props..." FontSize="11.5" TextChanged="OnPropsFilterChanged" />
               <ToggleButton x:Name="PropsOnlyDiffsToggle" Grid.Column="1" Classes="subtle" Content="Diffs" Padding="6,3" FontSize="11" IsVisible="False" Click="OnPropsOnlyDiffsToggled" />
               <Button x:Name="PropsCopyBtn" Grid.Column="2" Classes="subtle" Content="Copy" Padding="6,3" FontSize="11" Click="OnCopyFramePropsClicked" />
             </Grid>
             <ListBox x:Name="FramePropsList"
-                     Grid.Row="3"
+                     Grid.Row="2"
                      Background="Transparent"
                      BorderThickness="0"
                      FontFamily="{StaticResource AppMonoFont}"
                      FontSize="11.5" />
           </Grid>
 
-          <!-- Comparison Basket & Collapsible Worst-Frame Scan Panel -->
-          <Grid x:Name="InspectorBasketPanel" Grid.Row="1" RowDefinitions="Auto,Auto,*,Auto,Auto,Auto" Margin="8" RowSpacing="6" IsVisible="False">
+          <!-- Comparison Basket & Collapsible Worst-Frame Scan Panel (Default primary tab) -->
+          <Grid x:Name="InspectorBasketPanel" Grid.Row="2" RowDefinitions="Auto,Auto,*,Auto,Auto,Auto" Margin="8" RowSpacing="6" IsVisible="True">
             <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
               <Button x:Name="BasketAddBtn" Content="+ Bookmark (B)" HorizontalAlignment="Stretch" Click="OnBasketAddClicked" />
               <Button x:Name="SmartSampleButton" Grid.Column="1" Classes="subtle" Content="Sample..." Click="OnSmartSampleClicked" />
@@ -390,7 +392,7 @@
           </Grid>
 
           <!-- Scening / Ranges Panel -->
-          <Grid x:Name="InspectorScenesPanel" Grid.Row="1" RowDefinitions="Auto,Auto,*,Auto" Margin="8" RowSpacing="6" IsVisible="False">
+          <Grid x:Name="InspectorScenesPanel" Grid.Row="2" RowDefinitions="Auto,Auto,*,Auto" Margin="8" RowSpacing="6" IsVisible="False">
             <Grid Grid.Row="0" ColumnDefinitions="*,*,Auto" ColumnSpacing="4">
               <Button x:Name="SceneMarkInBtn" Content="Mark In" HorizontalAlignment="Stretch" Padding="4,4" Click="OnSceneMarkInClicked" />
               <Button x:Name="SceneMarkOutBtn" Grid.Column="1" Content="Mark Out" HorizontalAlignment="Stretch" Padding="4,4" Click="OnSceneMarkOutClicked" />
