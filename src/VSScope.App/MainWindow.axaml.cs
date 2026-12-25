@@ -959,6 +959,20 @@ public sealed partial class MainWindow : AppWindow
         return _previewWindow;
     }
 
+    private static string ResolveSessionKey(ScriptDocument doc)
+    {
+        if (!string.IsNullOrWhiteSpace(doc.FilePath))
+        {
+            return doc.FilePath;
+        }
+        var mediaPath = ScriptPipeline.ExtractPrimarySourceMediaPath(doc.Content, null);
+        if (!string.IsNullOrWhiteSpace(mediaPath))
+        {
+            return $"media:{mediaPath}";
+        }
+        return $"tab:{doc.Id}";
+    }
+
     private void UpdatePreviewStateText()
     {
         if (_previewWindow is null)
@@ -2156,6 +2170,7 @@ public sealed partial class MainWindow : AppWindow
 
     private async Task<bool> SaveDocumentAsync(ScriptDocument doc, bool forceSaveAs)
     {
+        var oldSessionKey = ResolveSessionKey(doc);
         await _saveGate.WaitAsync();
         var shouldReloadPreview = false;
         try
@@ -2183,6 +2198,14 @@ public sealed partial class MainWindow : AppWindow
             await File.WriteAllTextAsync(targetPath, doc.Content);
             doc.MarkSaved(targetPath);
             PersistRecentFile(targetPath);
+            if (!string.Equals(oldSessionKey, targetPath, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            {
+                ScriptSessionStore.MigrateKey(oldSessionKey, targetPath);
+                if (ReferenceEquals(doc, _previewBoundDoc))
+                {
+                    _previewWindow?.UpdateSessionKey(targetPath);
+                }
+            }
             if (ReferenceEquals(doc, _activeDoc))
             {
                 // Preserve caret, scroll position, and Undo stack when saving the active document.
@@ -2632,7 +2655,7 @@ public sealed partial class MainWindow : AppWindow
             doc.ActiveOutputIndex,
             doc.CurrentFrame,
             doc.DisplayTitle,
-            sessionScriptPath: doc.FilePath,
+            sessionScriptPath: ResolveSessionKey(doc),
             sourceMediaPath: ScriptPipeline.ExtractPrimarySourceMediaPath(doc.Content, doc.FilePath));
         UpdatePreviewStateText();
     }
@@ -3395,7 +3418,7 @@ public sealed partial class MainWindow : AppWindow
                 doc.CurrentFrame,
                 bannerLabel ?? doc.DisplayTitle,
                 enableCompareWipe,
-                sessionScriptPath: doc.FilePath,
+                sessionScriptPath: ResolveSessionKey(doc),
                 preserveSessionBinding: _stickyPreviewTarget is not null,
                 sourceMediaPath: ScriptPipeline.ExtractPrimarySourceMediaPath(doc.Content, doc.FilePath));
             UpdatePreviewStateText();

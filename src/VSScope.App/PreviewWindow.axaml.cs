@@ -2056,6 +2056,20 @@ public sealed partial class PreviewWindow : Window
         }
     }
 
+    public void UpdateSessionKey(string newSessionKey)
+    {
+        if (string.IsNullOrWhiteSpace(newSessionKey)) return;
+        _sessionScriptPath = newSessionKey;
+        PersistCurrentSession();
+    }
+
+    private string? ResolveRealScriptFilePath() =>
+        !string.IsNullOrWhiteSpace(_sessionScriptPath)
+        && !_sessionScriptPath.StartsWith("tab:", StringComparison.OrdinalIgnoreCase)
+        && !_sessionScriptPath.StartsWith("media:", StringComparison.OrdinalIgnoreCase)
+            ? _sessionScriptPath
+            : null;
+
     private void SchedulePersistCurrentSession()
     {
         if (string.IsNullOrWhiteSpace(_sessionScriptPath)) return;
@@ -3363,7 +3377,7 @@ public sealed partial class PreviewWindow : Window
         {
             path = SnapshotPathHelper.ResolveSilentSavePath(
                 _snapshotTemplate,
-                _sessionScriptPath,
+                ResolveRealScriptFilePath(),
                 _documentTitle,
                 _activeOutput.Name,
                 _activeOutput.Index,
@@ -3374,7 +3388,7 @@ public sealed partial class PreviewWindow : Window
         {
             var suggested = Path.GetFileName(SnapshotPathHelper.BuildSuggestedFileName(
                 _snapshotTemplate,
-                _sessionScriptPath,
+                ResolveRealScriptFilePath(),
                 _documentTitle,
                 _activeOutput.Name,
                 _activeOutput.Index,

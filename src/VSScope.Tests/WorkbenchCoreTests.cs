@@ -1554,6 +1554,23 @@ public sealed class WorkbenchCoreTests
             Assert.EndsWith(".vpy", staged);
             Assert.NotEqual(savedVpy, staged);
             Assert.Contains("src = 2", await File.ReadAllTextAsync(staged!));
+
+            // 6. ScriptSessionStore supports tab:/media: synthetic keys & migrates bookmarks on Save without loss
+            var sessPath = Path.Combine(tmpDir, "sessions.json");
+            var draftKey = "tab:draft-1234";
+            ScriptSessionStore.Save(new ScriptSessionState(
+                draftKey,
+                LastFrame: 120,
+                Bookmarks: [new PersistedBasketItem(42, "00:00:01.750"), new PersistedBasketItem(120, "00:00:05.000")]), sessPath);
+            var loadedDraft = ScriptSessionStore.Load(draftKey, sessPath);
+            Assert.NotNull(loadedDraft);
+            Assert.Equal(2, loadedDraft!.Bookmarks!.Count);
+
+            ScriptSessionStore.MigrateKey(draftKey, savedVpy, sessPath);
+            Assert.Null(ScriptSessionStore.Load(draftKey, sessPath));
+            var migratedSess = ScriptSessionStore.Load(savedVpy, sessPath);
+            Assert.NotNull(migratedSess);
+            Assert.Equal([42u, 120u], migratedSess!.Bookmarks!.Select(static b => b.FrameNumber).ToArray());
         }
         finally
         {
