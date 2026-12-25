@@ -72,6 +72,21 @@
             </Grid>
 
             <Grid ColumnDefinitions="*,220">
+              <TextBlock x:Name="LblOutputSyncMode" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <ComboBox x:Name="OutputSyncModeBox" Grid.Column="1" HorizontalAlignment="Stretch">
+                <ComboBoxItem x:Name="OutputSyncFrameItem" Tag="frame" />
+                <ComboBoxItem x:Name="OutputSyncTimeItem" Tag="time" />
+                <ComboBoxItem x:Name="OutputSyncIndependentItem" Tag="independent" />
+              </ComboBox>
+            </Grid>
+
+            <CheckBox x:Name="SilentSnapshotCheck" Click="OnSilentSnapshotToggled" />
+            <Grid ColumnDefinitions="*,220">
+              <TextBlock x:Name="LblSnapshotTemplate" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <TextBox x:Name="SnapshotTemplateBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
+            </Grid>
+
+            <Grid ColumnDefinitions="*,220">
               <TextBlock x:Name="LblChroma" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <ComboBox x:Name="ChromaKernelBox" Grid.Column="1" HorizontalAlignment="Stretch">
                 <ComboBoxItem Content="Point (Nearest)" Tag="point" />

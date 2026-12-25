@@ -128,41 +128,66 @@ pub fn scan_worst_frames_cancellable(
     let mut psnr_sum = 0.0f64;
     let mut ssim_sum = 0.0f64;
 
-    for i in 0..count {
-        check_cancel(cancel)?;
-        let frame_a = if count == 1 {
-            eff_min + span / 2
-        } else {
-            eff_min + ((span as u64 * i as u64) / (count as u64 - 1)) as u32
-        };
-        let frame_b = (frame_a as i64 + offset_b as i64) as u32;
-        let fa = session.get_frame(output_a, frame_a)?;
-        let fb = session.get_frame(output_b, frame_b)?;
-        let (psnr_db, mae, max_diff, ssim) = compare_plane0_metrics(&fa, &fb);
-        psnr_sum += psnr_db;
-        ssim_sum += ssim;
-        entries.push(WorstFrameEntry {
-            frame_a,
-            frame_b,
-            psnr_db,
-            mae,
-            max_diff,
-            ssim,
-        });
-    }
-
-    if metric.eq_ignore_ascii_case("ssim") {
-        entries.sort_by(|a, b| {
-            a.ssim
-                .total_cmp(&b.ssim)
-                .then_with(|| a.psnr_db.total_cmp(&b.psnr_db))
-        });
+    if metric.eq_ignore_ascii_case("cambi") {
+        let cambi_node = session.open_cambi_node(output_b)?;
+        for i in 0..count {
+            check_cancel(cancel)?;
+            let frame_a = if count == 1 {
+                eff_min + span / 2
+            } else {
+                eff_min + ((span as u64 * i as u64) / (count as u64 - 1)) as u32
+            };
+            let frame_b = (frame_a as i64 + offset_b as i64) as u32;
+            let score = cambi_node.score_frame(frame_b)?;
+            psnr_sum += score;
+            entries.push(WorstFrameEntry {
+                frame_a,
+                frame_b,
+                psnr_db: score,
+                mae: score,
+                max_diff: score,
+                ssim: 0.0,
+            });
+        }
+        // Higher CAMBI = worse banding
+        entries.sort_by(|a, b| b.psnr_db.total_cmp(&a.psnr_db));
     } else {
-        entries.sort_by(|a, b| {
-            a.psnr_db
-                .total_cmp(&b.psnr_db)
-                .then_with(|| b.mae.total_cmp(&a.mae))
-        });
+        for i in 0..count {
+            check_cancel(cancel)?;
+            let frame_a = if count == 1 {
+                eff_min + span / 2
+            } else {
+                eff_min + ((span as u64 * i as u64) / (count as u64 - 1)) as u32
+            };
+            let frame_b = (frame_a as i64 + offset_b as i64) as u32;
+            let fa = session.get_frame(output_a, frame_a)?;
+            let fb = session.get_frame(output_b, frame_b)?;
+            let (psnr_db, mae, max_diff, ssim) = compare_plane0_metrics(&fa, &fb);
+            psnr_sum += psnr_db;
+            ssim_sum += ssim;
+            entries.push(WorstFrameEntry {
+                frame_a,
+                frame_b,
+                psnr_db,
+                mae,
+                max_diff,
+                ssim,
+            });
+        }
+
+        if metric.eq_ignore_ascii_case("ssim") {
+            entries.sort_by(|a, b| {
+                a.ssim
+                    .total_cmp(&b.ssim)
+                    .then_with(|| a.psnr_db.total_cmp(&b.psnr_db))
+            });
+        } else {
+            entries.sort_by(|a, b| {
+                a.psnr_db
+                    .total_cmp(&b.psnr_db)
+                    .then_with(|| b.mae.total_cmp(&a.mae))
+            });
+        }
     }
     entries.truncate(top_k.clamp(1, 30) as usize);
 

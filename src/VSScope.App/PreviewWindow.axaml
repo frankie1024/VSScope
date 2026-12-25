@@ -354,15 +354,24 @@
                 </Button>
 
                 <StackPanel x:Name="WorstScanBodyPanel" Margin="8,2,8,8" Spacing="6" IsVisible="False">
-                  <Grid ColumnDefinitions="Auto,*,Auto,44,Auto,44" ColumnSpacing="4">
-                    <ComboBox x:Name="WorstMetricComboBox" Classes="compact" Width="74" SelectedIndex="0" FontSize="11">
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                    <ComboBox x:Name="WorstMetricComboBox" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" FontSize="11" SelectionChanged="OnWorstMetricSelectionChanged">
                       <ComboBoxItem Content="PSNR" Tag="psnr" />
                       <ComboBoxItem Content="SSIM" Tag="ssim" />
+                      <ComboBoxItem Content="CAMBI" Tag="cambi" />
                     </ComboBox>
-                    <TextBlock x:Name="LblSkipOp" Grid.Column="2" Text="OP%" FontSize="10.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
-                    <NumericUpDown x:Name="WorstSkipIntroBox" Grid.Column="3" Classes="compact" Minimum="0" Maximum="40" Value="5" Increment="5" FormatString="0" ShowButtonSpinner="False" />
-                    <TextBlock x:Name="LblSkipEd" Grid.Column="4" Text="ED%" FontSize="10.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
-                    <NumericUpDown x:Name="WorstSkipOutroBox" Grid.Column="5" Classes="compact" Minimum="0" Maximum="40" Value="5" Increment="5" FormatString="0" ShowButtonSpinner="False" />
+                    <ComboBox x:Name="WorstSampleCountComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="1" FontSize="11">
+                      <ComboBoxItem Content="30f" Tag="30" />
+                      <ComboBoxItem Content="60f" Tag="60" />
+                      <ComboBoxItem Content="120f" Tag="120" />
+                      <ComboBoxItem Content="240f" Tag="240" />
+                    </ComboBox>
+                  </Grid>
+                  <Grid ColumnDefinitions="Auto,*,Auto,*" ColumnSpacing="4">
+                    <TextBlock x:Name="LblSkipOp" Text="OP%" FontSize="10.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+                    <NumericUpDown x:Name="WorstSkipIntroBox" Grid.Column="1" Classes="compact" Minimum="0" Maximum="40" Value="5" Increment="5" FormatString="0" ShowButtonSpinner="False" />
+                    <TextBlock x:Name="LblSkipEd" Grid.Column="2" Text="ED%" FontSize="10.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0,0,0" />
+                    <NumericUpDown x:Name="WorstSkipOutroBox" Grid.Column="3" Classes="compact" Minimum="0" Maximum="40" Value="5" Increment="5" FormatString="0" ShowButtonSpinner="False" />
                   </Grid>
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
                     <Button x:Name="ScanWorstButton" Content="Scan Worst (A vs B)" HorizontalAlignment="Stretch" Click="OnScanWorstFramesClicked" />
@@ -370,6 +379,7 @@
                       <ui:SymbolIcon Symbol="Clear" FontSize="12" />
                     </Button>
                   </Grid>
+                  <Button x:Name="PickCompareVideoForWorstBtn" Classes="subtle" Content="Pick Video to Compare..." HorizontalAlignment="Stretch" FontSize="11.5" Click="OnPickCompareVideoForWorstClicked" />
                   <ScrollViewer x:Name="WorstFramesScroll" MaxHeight="148" IsVisible="False">
                     <StackPanel x:Name="WorstFramesListPanel" Spacing="3" />
                   </ScrollViewer>
@@ -555,7 +565,10 @@
                     <Button x:Name="CompareResetShiftButton" Grid.Column="1" Content="Reset Shift" HorizontalAlignment="Stretch" IsVisible="False" Click="OnCompareResetShiftClicked" />
                   </Grid>
 
-                  <Button x:Name="CompareApplyShiftButton" Classes="accent" Content="Apply to Script" HorizontalAlignment="Stretch" IsVisible="False" Click="OnCompareApplyShiftClicked" />
+                  <Grid x:Name="CompareAlignActionsRow" ColumnDefinitions="*,*" ColumnSpacing="6" IsVisible="False">
+                    <Button x:Name="CompareApplyShiftButton" Classes="accent" Content="Apply to Script" HorizontalAlignment="Stretch" Click="OnCompareApplyShiftClicked" />
+                    <Button x:Name="CompareCopyShiftButton" Grid.Column="1" Content="Copy Code" HorizontalAlignment="Stretch" Click="OnCompareCopyShiftClicked" />
+                  </Grid>
                 </StackPanel>
               </Flyout>
             </DropDownButton.Flyout>
@@ -880,13 +893,21 @@
               <DropDownButton x:Name="ZoomDropDownButton" Classes="deckSurface" Width="98" Padding="9,0" FontFamily="{StaticResource AppMonoFont}" FontSize="12">
                 <TextBlock x:Name="ZoomDropDownLabel" Text="Fit" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 <DropDownButton.Flyout>
-                  <MenuFlyout Placement="TopEdgeAlignedRight">
-                    <MenuItem x:Name="ZoomFitMenuItem" Header="Fit (Ctrl+0)" Tag="fit" Click="OnZoomPresetClicked" />
-                    <MenuItem Header="50%" Tag="0.5" Click="OnZoomPresetClicked" />
-                    <MenuItem x:Name="Zoom100MenuItem" Header="100% 1:1 (Ctrl+1)" Tag="1.0" Click="OnZoomPresetClicked" />
-                    <MenuItem Header="200%" Tag="2.0" Click="OnZoomPresetClicked" />
-                    <MenuItem Header="400%" Tag="4.0" Click="OnZoomPresetClicked" />
-                  </MenuFlyout>
+                  <Flyout Placement="TopEdgeAlignedRight" Opening="OnZoomFlyoutOpening">
+                    <StackPanel Width="184" Spacing="4" Margin="2">
+                      <Button x:Name="ZoomFitMenuItem" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="Fit (Ctrl+0)" Tag="fit" Click="OnZoomPresetClicked" />
+                      <Button Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="50%" Tag="0.5" Click="OnZoomPresetClicked" />
+                      <Button x:Name="Zoom100MenuItem" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="100% 1:1 (Ctrl+1)" Tag="1.0" Click="OnZoomPresetClicked" />
+                      <Button Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="200%" Tag="2.0" Click="OnZoomPresetClicked" />
+                      <Button Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Content="400%" Tag="4.0" Click="OnZoomPresetClicked" />
+                      <Border Height="1" Margin="0,2" Background="{DynamicResource CardBorderBrush}" />
+                      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                        <NumericUpDown x:Name="CustomZoomBox" Classes="compact" Minimum="12" Maximum="3200" Value="100" Increment="10" FormatString="0" ShowButtonSpinner="False" FontFamily="{StaticResource AppMonoFont}" KeyDown="OnCustomZoomKeyDown" />
+                        <TextBlock Grid.Column="1" Text="%" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+                        <Button x:Name="ApplyCustomZoomBtn" Grid.Column="2" Classes="accentSubtle" Content="Set" Padding="8,2" Click="OnApplyCustomZoomClicked" />
+                      </Grid>
+                    </StackPanel>
+                  </Flyout>
                 </DropDownButton.Flyout>
               </DropDownButton>
 

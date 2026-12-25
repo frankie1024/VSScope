@@ -143,6 +143,10 @@ public sealed partial class PreviewWindow : Window
     private float _compareShiftX;
     private float _compareShiftY;
     private string _ditherMode = "ordered";
+    private string _outputSyncMode = "frame";
+    private bool _silentSnapshot;
+    private string _snapshotTemplate = SnapshotPathHelper.DefaultTemplate;
+    private readonly Dictionary<int, uint> _outputLastFrames = [];
     private string _documentTitle = "script.vpy";
     private ComparisonNamingOptions _namingOptions = new(ComparisonNamingRule.DefaultTemplate);
     private string? _lastSlowPicsUrl;
@@ -418,7 +422,9 @@ public sealed partial class PreviewWindow : Window
         BasketClearBtn.Content = L.T("清空", "Clear");
         WorstScanHeaderText.Text = L.T("最差帧扫描 (A vs B)", "Worst-Frame Scan (A vs B)");
         ScanWorstButton.Content = L.T("开始扫描", "Scan Worst");
-        ToolTip.SetTip(ScanWorstButton, L.T("在 Slot A 和 Slot B 之间采样定位画质差异最大的帧", "Sample frames between Slot A and Slot B to locate worst-quality frames"));
+        PickCompareVideoForWorstBtn.Content = L.T("选外部视频对比扫描...", "Pick Video to Compare...");
+        ToolTip.SetTip(WorstSampleCountComboBox, L.T("全片均匀采样帧数", "Number of evenly spaced frames to sample"));
+        ToolTip.SetTip(ScanWorstButton, L.T("按 PSNR / SSIM (A vs B) 或 CAMBI (单路色带) 定位最差帧", "Locate worst frames by PSNR / SSIM (A vs B) or CAMBI (banding)"));
         ToolTip.SetTip(ClearWorstFramesBtn, L.T("清空最差帧扫描列表", "Clear worst-frame scan list"));
         ExportBasketButton.Content = L.T("导出 / slow.pics...", "Export / slow.pics...");
         QuickPngsBtn.Content = "PNGs";
@@ -473,6 +479,8 @@ public sealed partial class PreviewWindow : Window
         ToolTip.SetTip(CompareAlignButton, L.T("自动检测时间偏移 ΔB 与亚像素位移", "Auto-detect temporal ΔB and subpixel spatial shift"));
         CompareApplyShiftButton.Content = L.T("写入脚本", "Apply to Script");
         ToolTip.SetTip(CompareApplyShiftButton, L.T("将时间偏移 ΔB 与亚像素位移写入 Slot B 脚本", "Write detected temporal ΔB and subpixel shift into Slot B in editor"));
+        CompareCopyShiftButton.Content = L.T("复制代码", "Copy Code");
+        ToolTip.SetTip(CompareCopyShiftButton, L.T("复制时间偏移 ΔB 与亚像素位移代码片段", "Copy temporal ΔB and subpixel alignment snippet"));
         ToolTip.SetTip(CompareResetShiftButton, L.T("重置空间对齐位移", "Reset spatial alignment shift"));
         ToolTip.SetTip(CloseCompareBarBtn, L.T("退出对比模式 (Esc)", "Exit compare mode (Esc)"));
         WipeCenterBtn.Content = L.T("居中", "Center");
@@ -489,8 +497,10 @@ public sealed partial class PreviewWindow : Window
         UpdateStepUnitButtonText();
         ToolTip.SetTip(FrameNumberBox, L.T("当前帧号，输入并回车跳转 (Ctrl+G)", "Current frame, type to seek (Ctrl+G)"));
         ToolTip.SetTip(StepSizeBox, L.T("方向键步进大小", "Arrow key step size"));
-        ZoomFitMenuItem.Header = L.T("适应窗口 (Ctrl+0)", "Fit (Ctrl+0)");
-        Zoom100MenuItem.Header = L.T("100% 物理 1:1 (Ctrl+1)", "100% 1:1 (Ctrl+1)");
+        ZoomFitMenuItem.Content = L.T("适应窗口 (Ctrl+0)", "Fit (Ctrl+0)");
+        Zoom100MenuItem.Content = L.T("100% 物理 1:1 (Ctrl+1)", "100% 1:1 (Ctrl+1)");
+        ApplyCustomZoomBtn.Content = L.T("应用", "Set");
+        ToolTip.SetTip(CustomZoomBox, L.T("自定义缩放百分比 (12%–3200%，回车应用)", "Custom zoom percentage (12%–3200%, Enter to apply)"));
         CancelOpButton.Content = L.T("取消", "Cancel");
 
         ToolTip.SetTip(FocusEditorBtn, L.T("回到脚本编辑器 (F6)", "Focus script editor (F6)"));
@@ -582,6 +592,9 @@ public sealed partial class PreviewWindow : Window
     public void ApplySettings(AppSettings settings)
     {
         _ditherMode = settings.DitherMode;
+        _outputSyncMode = settings.OutputSyncMode;
+        _silentSnapshot = settings.SilentSnapshot;
+        _snapshotTemplate = settings.SnapshotTemplate;
         PreviewHost.SetDisplayScalingMode(settings.DisplayScalingMode);
         _namingOptions = new ComparisonNamingOptions(
             settings.ComparisonNameTemplate,
@@ -715,6 +728,7 @@ public sealed partial class PreviewWindow : Window
         _currentFrame = preferredFrame;
         if (sessionChanged && _sessionScriptPath is not null)
         {
+            _outputLastFrames.Clear();
             _basketTimeSync = false;
             _basketPrimaryOutputIndex = null;
             _lockedPipettePixel = null;
@@ -922,7 +936,7 @@ public sealed partial class PreviewWindow : Window
         if (ctrl && e.Key == Key.S)
         {
             e.Handled = true;
-            RunSafe(ExportCurrentFramePngAsync, L.T("导出 PNG 失败", "PNG export failed"));
+            RunSafe(() => ExportCurrentFramePngAsync(allowSilent: false), L.T("导出 PNG 失败", "PNG export failed"));
             return;
         }
         if (ctrl && e.Key == Key.C && e.Source is not TextBox)
@@ -998,7 +1012,7 @@ public sealed partial class PreviewWindow : Window
                 break;
             case Key.S when noMods:
                 e.Handled = true;
-                RunSafe(ExportCurrentFramePngAsync, L.T("导出 PNG 失败", "PNG export failed"));
+                RunSafe(() => ExportCurrentFramePngAsync(allowSilent: true), L.T("导出 PNG 失败", "PNG export failed"));
                 break;
             case Key.B when noMods:
                 e.Handled = true;
@@ -1412,7 +1426,8 @@ public sealed partial class PreviewWindow : Window
         || CropBottomBox.IsKeyboardFocusWithin
         || ChapterRenameBox.IsKeyboardFocusWithin
         || PropsSearchBox.IsKeyboardFocusWithin
-        || PipetteDetailBox.IsKeyboardFocusWithin;
+        || PipetteDetailBox.IsKeyboardFocusWithin
+        || CustomZoomBox.IsKeyboardFocusWithin;
 
     private bool IsAnyFlyoutOpen() =>
         CropMoreDropDown.Flyout?.IsOpen == true
@@ -1476,7 +1491,8 @@ public sealed partial class PreviewWindow : Window
             DiffGainComboBox,
             BlinkIntervalComboBox,
             CropModeComboBox,
-            WorstMetricComboBox
+            WorstMetricComboBox,
+            WorstSampleCountComboBox
         ];
         foreach (var combo in inlineCombos)
         {
@@ -1515,7 +1531,8 @@ public sealed partial class PreviewWindow : Window
             || ReferenceEquals(ctrl, SmartSampleButton)
             || ReferenceEquals(ctrl, ChapterRenameBtn)
             || ReferenceEquals(ctrl, ChapterImportBtn)
-            || ReferenceEquals(ctrl, ChapterExportBtn))
+            || ReferenceEquals(ctrl, ChapterExportBtn)
+            || ReferenceEquals(ctrl, PickCompareVideoForWorstBtn))
         {
             return;
         }
@@ -1767,6 +1784,27 @@ public sealed partial class PreviewWindow : Window
     {
         var found = _outputs.FirstOrDefault(o => o.Index == outputIndex);
         if (found is null) return false;
+        var prev = _activeOutput;
+        if (prev is not null)
+        {
+            _outputLastFrames[prev.Index] = _currentFrame;
+        }
+
+        if (prev is not null && prev.Index != found.Index)
+        {
+            if (_outputSyncMode == "independent" && _outputLastFrames.TryGetValue(found.Index, out var remembered))
+            {
+                _currentFrame = remembered;
+            }
+            else if (_outputSyncMode == "time")
+            {
+                var prevFps = prev.FpsNum > 0 && prev.FpsDen > 0 ? (double)prev.FpsNum / prev.FpsDen : 24.0;
+                var nextFps = found.FpsNum > 0 && found.FpsDen > 0 ? (double)found.FpsNum / found.FpsDen : prevFps;
+                var seconds = _currentFrame / prevFps;
+                _currentFrame = (uint)Math.Max(0, Math.Round(seconds * nextFps));
+            }
+        }
+
         _activeOutput = found;
         _lastRenderedOutputIndex = null;
         _lastRenderedTransfer = null;
@@ -2330,9 +2368,15 @@ public sealed partial class PreviewWindow : Window
         SeekToFrameCore(next, fromPlayback: true);
     }
 
+    private void OnZoomFlyoutOpening(object? sender, EventArgs e)
+    {
+        var pct = Math.Clamp((int)Math.Round(PreviewHost.EffectiveZoomFactor * 100.0), 12, 3200);
+        CustomZoomBox.Value = pct;
+    }
+
     private void OnZoomPresetClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is not MenuItem { Tag: string tag }) return;
+        if (sender is not Control { Tag: string tag }) return;
         if (tag == "fit")
         {
             PreviewHost.SetZoom(fit: true, factor: 1.0);
@@ -2341,6 +2385,26 @@ public sealed partial class PreviewWindow : Window
         {
             PreviewHost.SetZoom(fit: false, factor: factor);
         }
+        ZoomDropDownButton.Flyout?.Hide();
+    }
+
+    private void OnApplyCustomZoomClicked(object? sender, RoutedEventArgs e) => ApplyCustomZoomFromBox();
+
+    private void OnCustomZoomKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            ApplyCustomZoomFromBox();
+        }
+    }
+
+    private void ApplyCustomZoomFromBox()
+    {
+        if (CustomZoomBox.Value is not { } val) return;
+        var pct = Math.Clamp((double)val, 12.0, 3200.0);
+        PreviewHost.SetZoom(fit: false, factor: pct / 100.0);
+        ZoomDropDownButton.Flyout?.Hide();
     }
 
     private void OnViewportZoomChanged(bool fit, double factor) => UpdateZoomButtonText();
@@ -2588,15 +2652,52 @@ public sealed partial class PreviewWindow : Window
         }
     }, L.T("黑边检测失败", "Auto-crop failed"));
 
-    private void OnScanDirtyEdgesClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
+    public Task RunDirtyEdgeScanAsync(uint sampleCount = 12, uint maxEdgeLines = 4)
+    {
+        if (_deckState != 0) ApplyDeckState(0);
+        if (CropToggleButton.IsChecked != true)
+        {
+            CropToggleButton.IsChecked = true;
+            OnCropToggled(null, new RoutedEventArgs());
+        }
+        return RunDirtyEdgeScanCoreAsync(sampleCount, maxEdgeLines);
+    }
+
+    public void ApplyBluraySeamMarkers(string mplsName, BlurayPlaylistReport report)
+    {
+        if (report.Seams.Count == 0)
+        {
+            StatusText.Text = L.T(
+                $"{mplsName}（{report.PlayItemCount} 个分段）：未检测到 M2TS 接缝。",
+                $"{mplsName} ({report.PlayItemCount} PlayItems): no M2TS seams detected.");
+            return;
+        }
+        foreach (var seam in report.Seams)
+        {
+            ChapterHelper.Upsert(_chapters, seam.FrameNumber, $"Seam #{seam.PlayItemIndex} ({seam.ClipName})");
+        }
+        UpdateChapterUi();
+        PersistCurrentSession();
+        SeekToFrame(report.Seams[0].FrameNumber);
+        StatusText.Text = L.T(
+            $"已导入 {mplsName} 的 {report.Seams.Count} 处 M2TS 接缝为章节，已跳转至首处接缝 #{report.Seams[0].FrameNumber}。",
+            $"Imported {report.Seams.Count} M2TS seam(s) from {mplsName} as chapters; jumped to #{report.Seams[0].FrameNumber}.");
+    }
+
+    private void OnScanDirtyEdgesClicked(object? sender, RoutedEventArgs e) =>
+        RunSafe(() => RunDirtyEdgeScanCoreAsync(sampleCount: 12, maxEdgeLines: 4), L.T("脏边扫描失败", "Dirty-edge scan failed"));
+
+    private async Task RunDirtyEdgeScanCoreAsync(uint sampleCount, uint maxEdgeLines)
     {
         if (_activeOutput is null || !_worker.IsRunning) return;
         CropScanEdgesButton.IsEnabled = false;
         var cts = BeginOperation();
         try
         {
-            StatusText.Text = L.T("正在扫描黑边与 Y/U/V 脏边...", "Scanning black bars and Y/U/V dirty border lines...");
-            var res = await _worker.ScanDirtyEdgesAsync(_activeOutput.Index, sampleCount: 12, maxEdgeLines: 4, cts.Token);
+            StatusText.Text = sampleCount >= 24
+                ? L.T($"正在深度扫描黑边与 Y/U/V 脏边（{sampleCount} 帧采样）...", $"Deep-scanning black bars & Y/U/V dirty edges ({sampleCount} samples)...")
+                : L.T("正在扫描黑边与 Y/U/V 脏边...", "Scanning black bars and Y/U/V dirty border lines...");
+            var res = await _worker.ScanDirtyEdgesAsync(_activeOutput.Index, sampleCount: sampleCount, maxEdgeLines: maxEdgeLines, cts.Token);
             if (_isClosing) return;
             _lastDirtyEdgeReport = res.Report;
             if (!res.Report.Crop.IsEmpty)
@@ -2623,7 +2724,7 @@ public sealed partial class PreviewWindow : Window
             EndOperation(cts);
             CropScanEdgesButton.IsEnabled = true;
         }
-    }, L.T("脏边扫描失败", "Dirty-edge scan failed"));
+    }
 
     private void OnApplyDirtyEdgeRepairClicked(object? sender, RoutedEventArgs e)
     {
@@ -2959,23 +3060,68 @@ public sealed partial class PreviewWindow : Window
         WorstScanSummaryBadge.Text = string.Empty;
     }
 
+    private void OnWorstMetricSelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        UpdateContextualControls();
+    }
+
+    private void OnPickCompareVideoForWorstClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = L.T("选择外部视频与当前脚本对比扫描", "Select External Video for Comparison Scan"),
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType(L.T("视频文件", "Video Files")) { Patterns = ["*.mkv", "*.mp4", "*.mov", "*.m2ts", "*.ts", "*.avi", "*.ivf", "*.webm", "*.hevc", "*.h264", "*.avc", "*.265", "*.264", "*.vpy"] },
+                FilePickerFileTypes.All
+            ]
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            FilesDropRequested?.Invoke([path]);
+        }
+    }, L.T("选择对比视频失败", "Failed to pick comparison video"));
+
     private void OnScanWorstFramesClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
-        if (!_worker.IsRunning || _outputs.Count < 2)
+        var metric = (WorstMetricComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "psnr";
+        var isCambi = string.Equals(metric, "cambi", StringComparison.OrdinalIgnoreCase);
+
+        if (!_worker.IsRunning || _activeOutput is null)
         {
-            BasketStatusText.Text = L.T("需要至少 2 路输出才能扫描最差帧 (A vs B)。", "Need at least 2 outputs to scan worst frames (A vs B).");
             return;
         }
-        var outAIdx = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag is int ia ? ia : _outputs[0].Index;
-        var outBIdx = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : _outputs[1].Index;
-        if (outAIdx == outBIdx)
+        if (!isCambi && _outputs.Count < 2)
         {
-            outAIdx = _outputs[0].Index;
-            outBIdx = _outputs[1].Index;
+            BasketStatusText.Text = L.T(
+                "PSNR / SSIM 需要 2 路输出；请点击下方「选外部视频对比扫描」，或切换到 CAMBI 单路色带扫描。",
+                "PSNR / SSIM requires 2 outputs — pick a comparison video below or switch to CAMBI banding scan.");
+            return;
+        }
+
+        int outAIdx;
+        int outBIdx;
+        if (isCambi && _outputs.Count < 2)
+        {
+            outAIdx = _activeOutput.Index;
+            outBIdx = _activeOutput.Index;
+        }
+        else
+        {
+            outAIdx = (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag is int ia ? ia : _outputs[0].Index;
+            outBIdx = (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : _outputs[Math.Min(1, _outputs.Count - 1)].Index;
+            if (!isCambi && outAIdx == outBIdx && _outputs.Count >= 2)
+            {
+                outAIdx = _outputs[0].Index;
+                outBIdx = _outputs[1].Index;
+            }
         }
         var offsetB = _compareMode != "single" && CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
 
-        var metric = (WorstMetricComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "psnr";
+        var sampleCount = uint.TryParse((WorstSampleCountComboBox.SelectedItem as ComboBoxItem)?.Tag as string, out var sc) ? sc : 60u;
         var skipIntro = (float)(WorstSkipIntroBox.Value ?? 0m);
         var skipOutro = (float)(WorstSkipOutroBox.Value ?? 0m);
 
@@ -2983,8 +3129,10 @@ public sealed partial class PreviewWindow : Window
         var cts = BeginOperation();
         try
         {
-            BasketStatusText.Text = L.T($"正在按 {metric.ToUpperInvariant()} 扫描 [{outAIdx}] vs [{outBIdx}]...", $"Scanning [{outAIdx}] vs [{outBIdx}] by {metric.ToUpperInvariant()}...");
-            var res = await _worker.ScanWorstFramesAsync(outAIdx, outBIdx, offsetB, sampleCount: 60, topK: 10, skipIntro, skipOutro, metric, cts.Token);
+            BasketStatusText.Text = isCambi
+                ? L.T($"正在按 CAMBI 扫描输出 [{outBIdx}] 色带（{sampleCount} 帧）...", $"Scanning output [{outBIdx}] banding by CAMBI ({sampleCount}f)...")
+                : L.T($"正在按 {metric.ToUpperInvariant()} 扫描 [{outAIdx}] vs [{outBIdx}]（{sampleCount} 帧）...", $"Scanning [{outAIdx}] vs [{outBIdx}] by {metric.ToUpperInvariant()} ({sampleCount}f)...");
+            var res = await _worker.ScanWorstFramesAsync(outAIdx, outBIdx, offsetB, sampleCount: sampleCount, topK: 10, skipIntro, skipOutro, metric, cts.Token);
             if (_isClosing) return;
 
             WorstFramesListPanel.Children.Clear();
@@ -2993,16 +3141,18 @@ public sealed partial class PreviewWindow : Window
                 var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 4 };
                 var jumpBtn = new Button
                 {
-                    Content = metric == "ssim"
-                        ? $"#{entry.FrameA} · SSIM {entry.Ssim:F4} · {entry.PsnrDb:F1}dB"
-                        : $"#{entry.FrameA} · {entry.PsnrDb:F2}dB · SSIM {entry.Ssim:F3}",
+                    Content = isCambi
+                        ? $"#{entry.FrameB} · CAMBI {entry.PsnrDb:F2}"
+                        : metric == "ssim"
+                            ? $"#{entry.FrameA} · SSIM {entry.Ssim:F4} · {entry.PsnrDb:F1}dB"
+                            : $"#{entry.FrameA} · {entry.PsnrDb:F2}dB · SSIM {entry.Ssim:F3}",
                     HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left,
                     Padding = new Thickness(6, 2),
                     FontFamily = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default,
                     FontSize = 11
                 };
-                var frameNum = entry.FrameA;
+                var frameNum = isCambi ? entry.FrameB : entry.FrameA;
                 jumpBtn.Click += (_, _) => SeekToFrame(frameNum);
                 var addBtn = new Button { Content = "+", Padding = new Thickness(6, 2) };
                 ToolTip.SetTip(addBtn, L.T("加入对比篮", "Add frame to Basket"));
@@ -3028,9 +3178,9 @@ public sealed partial class PreviewWindow : Window
                 WorstScanChevron.Text = "▾";
                 WorstScanSummaryBadge.Text = $"{res.Worst.Count}";
             }
-            BasketStatusText.Text = L.T(
-                $"扫描 {res.SampledFrames} 帧 ({res.ElapsedMs:F1} ms) · PSNR {res.AvgPsnrDb:F2} dB · SSIM {res.AvgSsim:F4}",
-                $"Scanned {res.SampledFrames}f in {res.ElapsedMs:F1} ms · PSNR {res.AvgPsnrDb:F2} dB · SSIM {res.AvgSsim:F4}");
+            BasketStatusText.Text = isCambi
+                ? L.T($"扫描 {res.SampledFrames} 帧 ({res.ElapsedMs:F1} ms) · 平均 CAMBI {res.AvgPsnrDb:F2}", $"Scanned {res.SampledFrames}f in {res.ElapsedMs:F1} ms · Avg CAMBI {res.AvgPsnrDb:F2}")
+                : L.T($"扫描 {res.SampledFrames} 帧 ({res.ElapsedMs:F1} ms) · PSNR {res.AvgPsnrDb:F2} dB · SSIM {res.AvgSsim:F4}", $"Scanned {res.SampledFrames}f in {res.ElapsedMs:F1} ms · PSNR {res.AvgPsnrDb:F2} dB · SSIM {res.AvgSsim:F4}");
             StatusText.Text = BasketStatusText.Text;
         }
         catch (OperationCanceledException)
@@ -3045,7 +3195,7 @@ public sealed partial class PreviewWindow : Window
         finally
         {
             EndOperation(cts);
-            ScanWorstButton.IsEnabled = true;
+            UpdateContextualControls();
         }
     }, L.T("最差帧扫描失败", "Worst-frame scan failed"));
 
@@ -3080,7 +3230,7 @@ public sealed partial class PreviewWindow : Window
         UpdateInspectorTabTitles();
     }
 
-    private void OnSavePngClicked(object? sender, RoutedEventArgs e) => RunSafe(ExportCurrentFramePngAsync, L.T("导出 PNG 失败", "PNG export failed"));
+    private void OnSavePngClicked(object? sender, RoutedEventArgs e) => RunSafe(() => ExportCurrentFramePngAsync(allowSilent: true), L.T("导出 PNG 失败", "PNG export failed"));
     private void OnSaveCompositePngClicked(object? sender, RoutedEventArgs e) => RunSafe(ExportCompositeViewPngAsync, L.T("导出合成视图 PNG 失败", "Composite PNG export failed"));
     private void OnSaveAllOutputsPngClicked(object? sender, RoutedEventArgs e) => RunSafe(ExportAllOutputsCurrentFramePngAsync, L.T("导出全部输出 PNG 失败", "Export all outputs PNG failed"));
     private void OnCopyFrameImageClicked(object? sender, RoutedEventArgs e) => RunSafe(CopyCurrentFrameImageToClipboardAsync, L.T("复制帧图像失败", "Copy frame failed"));
@@ -3124,27 +3274,50 @@ public sealed partial class PreviewWindow : Window
         }
     }
 
-    private async Task ExportCurrentFramePngAsync()
+    private async Task ExportCurrentFramePngAsync(bool allowSilent = true)
     {
         if (_activeOutput is null || !_worker.IsRunning) return;
-        var suggested = $"{SanitizeFileName(_activeOutput.Name)}_f{_currentFrame:000000}.png";
-        var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        var tc = VideoMetrics.FormatTimecode(_currentFrame, _activeOutput.FpsNum, _activeOutput.FpsDen);
+        string? path;
+        if (allowSilent && _silentSnapshot)
         {
-            Title = L.T("导出参考 PNG (zimg)", "Export Reference PNG (zimg)"),
-            SuggestedFileName = suggested,
-            DefaultExtension = "png",
-            FileTypeChoices = [new FilePickerFileType(L.T("PNG 图像", "PNG Image")) { Patterns = ["*.png"] }]
-        });
-        var path = picked?.TryGetLocalPath();
+            path = SnapshotPathHelper.ResolveSilentSavePath(
+                _snapshotTemplate,
+                _sessionScriptPath,
+                _documentTitle,
+                _activeOutput.Name,
+                _activeOutput.Index,
+                _currentFrame,
+                tc);
+        }
+        else
+        {
+            var suggested = Path.GetFileName(SnapshotPathHelper.BuildSuggestedFileName(
+                _snapshotTemplate,
+                _sessionScriptPath,
+                _documentTitle,
+                _activeOutput.Name,
+                _activeOutput.Index,
+                _currentFrame,
+                tc));
+            var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = L.T("导出参考 PNG (zimg)", "Export Reference PNG (zimg)"),
+                SuggestedFileName = suggested,
+                DefaultExtension = "png",
+                FileTypeChoices = [new FilePickerFileType(L.T("PNG 图像", "PNG Image")) { Patterns = ["*.png"] }]
+            });
+            path = picked?.TryGetLocalPath();
+        }
         if (string.IsNullOrWhiteSpace(path)) return;
 
         try
         {
             CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
             var res = await _worker.ExportPngAsync(_activeOutput.Index, _currentFrame, path, crop);
-            StatusText.Text = L.T(
-                $"已导出 zimg 参考 PNG ({res.Width}×{res.Height}，{res.ElapsedMs:F1} ms) -> {res.Path}",
-                $"Exported zimg reference PNG ({res.Width}×{res.Height}) in {res.ElapsedMs:F1} ms -> {res.Path}");
+            StatusText.Text = allowSilent && _silentSnapshot
+                ? L.T($"已静默保存 PNG ({res.Width}×{res.Height}，{res.ElapsedMs:F1} ms) -> {res.Path}", $"Silent saved PNG ({res.Width}×{res.Height}, {res.ElapsedMs:F1} ms) -> {res.Path}")
+                : L.T($"已导出参考 PNG ({res.Width}×{res.Height}，{res.ElapsedMs:F1} ms) -> {res.Path}", $"Exported reference PNG ({res.Width}×{res.Height}) in {res.ElapsedMs:F1} ms -> {res.Path}");
         }
         catch (Exception ex)
         {
@@ -4057,7 +4230,10 @@ public sealed partial class PreviewWindow : Window
     {
         var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
         var hasShift = Math.Abs(_compareShiftX) > 0.01f || Math.Abs(_compareShiftY) > 0.01f;
-        CompareApplyShiftButton.IsVisible = !_isQuickCompareActive && (offsetB != 0 || hasShift);
+        var hasAny = offsetB != 0 || hasShift;
+        CompareAlignActionsRow.IsVisible = hasAny;
+        CompareApplyShiftButton.IsVisible = !_isQuickCompareActive && hasAny;
+        CompareCopyShiftButton.IsVisible = hasAny;
         UpdateCompareAlignBadge();
     }
 
@@ -4091,6 +4267,7 @@ public sealed partial class PreviewWindow : Window
         _compareShiftY = 0;
         SyncCompareShiftBoxes();
         CompareResetShiftButton.IsVisible = false;
+        CompareAlignActionsRow.IsVisible = false;
         CompareApplyShiftButton.IsVisible = false;
 
         SmartAlignmentRequested?.Invoke(outBIdx, offsetB, sx, sy);
@@ -4098,6 +4275,35 @@ public sealed partial class PreviewWindow : Window
             $"已向输出 [{outBIdx}] 应用对齐 (ΔB={offsetB}, shift={sx:0.##},{sy:0.##}) 并归零实时偏移。",
             $"Applied alignment (ΔB={offsetB}, shift={sx:0.##},{sy:0.##}) to output [{outBIdx}] and reset live offset.");
     }
+
+    private void OnCompareCopyShiftClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
+    {
+        var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
+        var sx = _compareShiftX;
+        var sy = _compareShiftY;
+        var lines = new List<string>(2);
+        var cur = "clip";
+        if (offsetB > 0)
+        {
+            lines.Add($"aligned = {cur}[{offsetB}:]");
+            cur = "aligned";
+        }
+        else if (offsetB < 0)
+        {
+            lines.Add($"aligned = {cur}[0] * {-offsetB} + {cur}");
+            cur = "aligned";
+        }
+        if (Math.Abs(sx) >= 0.001f || Math.Abs(sy) >= 0.001f)
+        {
+            lines.Add(string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"aligned = {cur}.resize.Spline36(src_left={sx:0.###}, src_top={sy:0.###})"));
+        }
+        if (lines.Count == 0 || Clipboard is null) return;
+        var snippet = string.Join(Environment.NewLine, lines);
+        await Clipboard.SetTextAsync(snippet);
+        StatusText.Text = L.T("已复制对齐代码片段到剪贴板。", "Copied alignment snippet to clipboard.");
+    }, L.T("复制对齐代码失败", "Failed to copy alignment snippet"));
 
     private void OnCompareAlignClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
@@ -4291,11 +4497,15 @@ public sealed partial class PreviewWindow : Window
         }
 
         MenuSaveAllOutputsPngItem.IsVisible = hasMultiOutputs;
-        WorstScanCardBorder.IsVisible = hasMultiOutputs;
-        if (!hasMultiOutputs && WorstScanBodyPanel.IsVisible)
+        WorstScanCardBorder.IsVisible = _outputs.Count > 0;
+        var worstMetric = (WorstMetricComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "psnr";
+        var isCambiMetric = string.Equals(worstMetric, "cambi", StringComparison.OrdinalIgnoreCase);
+        WorstScanHeaderText.Text = hasMultiOutputs
+            ? L.T("最差帧扫描 (A vs B)", "Worst-Frame Scan (A vs B)")
+            : L.T("最差帧 / 色带扫描", "Worst-Frame / Banding Scan");
+        if (_opCts is null)
         {
-            WorstScanBodyPanel.IsVisible = false;
-            WorstScanChevron.Text = "▸";
+            ScanWorstButton.IsEnabled = hasMultiOutputs || isCambiMetric;
         }
 
         // Resolve Slot A / Slot B descriptors when comparing

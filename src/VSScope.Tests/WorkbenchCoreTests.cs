@@ -381,6 +381,9 @@ public sealed class WorkbenchCoreTests
                 Language = "zh",
                 EditorFontSize = 99,
                 DisplayScalingMode = "nearest",
+                OutputSyncMode = "time",
+                SilentSnapshot = true,
+                SnapshotTemplate = "{scriptName}_f{frame}.{ext}",
                 ChromaKernel = "spline36",
                 DitherMode = "none",
                 DefaultTargetPeakNits = 400,
@@ -404,6 +407,9 @@ public sealed class WorkbenchCoreTests
             Assert.Equal(1, loaded.RecentFiles.Count(p => p.EndsWith("ep05.vpy", StringComparison.OrdinalIgnoreCase)));
             Assert.Equal(24.0, loaded.EditorFontSize);
             Assert.Equal("nearest", loaded.DisplayScalingMode);
+            Assert.Equal("time", loaded.OutputSyncMode);
+            Assert.True(loaded.SilentSnapshot);
+            Assert.Equal("{scriptName}_f{frame}.{ext}", loaded.SnapshotTemplate);
             Assert.Equal("spline36", loaded.ChromaKernel);
             Assert.Equal("none", loaded.DitherMode);
             Assert.Equal(400.0f, loaded.DefaultTargetPeakNits);
@@ -412,9 +418,10 @@ public sealed class WorkbenchCoreTests
             Assert.Equal("FE.Custom", loaded.FePipeName);
             Assert.True(loaded.AutoReloadPreviewOnSave);
 
-            var invalidLang = AppSettingsStore.Normalize(loaded with { Language = "fr", DisplayScalingMode = "bogus" });
+            var invalidLang = AppSettingsStore.Normalize(loaded with { Language = "fr", DisplayScalingMode = "bogus", OutputSyncMode = "bad" });
             Assert.Equal("system", invalidLang.Language);
             Assert.Equal("auto", invalidLang.DisplayScalingMode);
+            Assert.Equal("frame", invalidLang.OutputSyncMode);
         }
         finally
         {
@@ -1350,5 +1357,71 @@ public sealed class WorkbenchCoreTests
         var direct = SmartScriptEditor.ToggleFrameInfo(directImportScript);
         Assert.DoesNotContain("import awsmfunc as", direct.UpdatedScript);
         Assert.Contains("frameinfo = FrameInfo(src, title=\"src\")", direct.UpdatedScript);
+    }
+
+    [Fact]
+    public void BlurayPlaylistParser_And_SnapshotPathHelper_WorkCorrectly()
+    {
+        // Build a valid minimal MPLS0200 buffer with 3 M2TS PlayItems: 10s, 20s, 15s at 45kHz
+        using var ms = new MemoryStream();
+        using var bw = new BinaryWriter(ms, System.Text.Encoding.ASCII, leaveOpen: true);
+        void WriteU32BE(uint v)
+        {
+            Span<byte> b = stackalloc byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(b, v);
+            bw.Write(b);
+        }
+        void WriteU16BE(ushort v)
+        {
+            Span<byte> b = stackalloc byte[2];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(b, v);
+            bw.Write(b);
+        }
+
+        bw.Write("MPLS0200"u8);
+        WriteU32BE(40); // PlayList section offset
+        bw.Write(new byte[28]); // padding to offset 40
+
+        // PlayList section: 4-byte size + 2-byte reserved + 2-byte playItemCount + 2-byte subPathCount + 3*(2+20)
+        WriteU32BE(6 + 3 * 22);
+        WriteU16BE(0);
+        WriteU16BE(3);
+        WriteU16BE(0);
+
+        (string Name, uint InTicks, uint OutTicks)[] items =
+        [
+            ("00001", 45000, 45000 + 10 * 45000),
+            ("00002", 45000, 45000 + 20 * 45000),
+            ("00003", 45000, 45000 + 15 * 45000),
+        ];
+        foreach (var (name, tIn, tOut) in items)
+        {
+            WriteU16BE(20);
+            bw.Write(System.Text.Encoding.ASCII.GetBytes(name));
+            bw.Write("M2TS"u8);
+            bw.Write(new byte[3]); // padding to offset 12
+            WriteU32BE(tIn);
+            WriteU32BE(tOut);
+        }
+
+        var report = BlurayPlaylistParser.ParseSeams(ms.ToArray(), fps: 24.0, clipNumFrames: 1200);
+        Assert.Equal(3, report.PlayItemCount);
+        Assert.Equal(45.0, report.TotalSeconds, precision: 3);
+        Assert.Equal(2, report.Seams.Count);
+        Assert.Equal(240u, report.Seams[0].FrameNumber);
+        Assert.Equal("00002.m2ts", report.Seams[0].ClipName);
+        Assert.Equal(720u, report.Seams[1].FrameNumber);
+        Assert.Equal("00003.m2ts", report.Seams[1].ClipName);
+        Assert.Throws<InvalidDataException>(() => BlurayPlaylistParser.ParseSeams("NOT_MPLS"u8, 24.0));
+
+        var fileName = SnapshotPathHelper.BuildSuggestedFileName(
+            "{scriptName}_{output}_f{frame}_{time}.{ext}",
+            @"F:\encode\ep01:test.vpy",
+            "ep01.vpy",
+            "Source/A",
+            0,
+            42,
+            "00:00:01.750");
+        Assert.Equal("ep01_test_Source_A_f000042_00-00-01.750.png", fileName);
     }
 }

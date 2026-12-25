@@ -162,6 +162,10 @@
                   <MenuItem x:Name="ToggleAbCompareMenuItem" Header="Before / After Compare (Cursor)" Click="OnToggleAbCompareClicked" />
                   <MenuItem x:Name="ToggleFrameInfoMenuItem" Header="FrameInfo Overlay" Click="OnToggleFrameInfoClicked" />
                   <Separator />
+                  <MenuItem x:Name="AnalyzeRepairsQuickMenuItem" Header="Quick Edge &amp; Border Scan" Click="OnAnalyzeRepairsQuickClicked" />
+                  <MenuItem x:Name="AnalyzeRepairsDeepMenuItem" Header="Deep Edge &amp; Border Scan (36f)" Click="OnAnalyzeRepairsDeepClicked" />
+                  <MenuItem x:Name="CheckBluraySeamsMenuItem" Header="Inspect Blu-ray MPLS Seams..." Click="OnCheckBluraySeamsClicked" />
+                  <Separator />
                   <MenuItem x:Name="ToggleWordWrapMenuItem" Header="Word Wrap" InputGesture="Alt+Z" Click="OnToggleWordWrapClicked" />
                   <MenuItem x:Name="ReloadFromDiskMenuItem" Header="Reload from Disk" Click="OnReloadFromDiskClicked" />
                   <Separator />

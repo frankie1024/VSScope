@@ -2843,6 +2843,9 @@ public sealed partial class MainWindow : AppWindow
         ToggleFrameInfoMenuItem.Header = SmartScriptEditor.IsFrameInfoEnabled(text)
             ? L.T("✓ 叠加帧信息 FrameInfo (已开启)", "✓ FrameInfo Overlay (Active)")
             : L.T("叠加帧信息 (FrameInfo)", "FrameInfo Overlay");
+        AnalyzeRepairsQuickMenuItem.Header = L.T("黑边与脏边快速分析", "Quick Edge & Border Scan");
+        AnalyzeRepairsDeepMenuItem.Header = L.T("全片深度脏边扫描 (36 帧)", "Deep Edge & Border Scan (36f)");
+        CheckBluraySeamsMenuItem.Header = L.T("蓝光 MPLS 接缝检查...", "Inspect Blu-ray MPLS Seams...");
         ToggleWordWrapMenuItem.Header = _wordWrap
             ? L.T("✓ 自动换行 (Alt+Z)", "✓ Word Wrap (Alt+Z)")
             : L.T("自动换行 (Alt+Z)", "Word Wrap (Alt+Z)");
@@ -2918,6 +2921,63 @@ public sealed partial class MainWindow : AppWindow
             : L.T("已关闭 FrameInfo 帧信息叠加。", "Disabled FrameInfo overlay."));
         if (_previewWindow is not null) await EvaluateAndRenderAsync();
     }, L.T("切换 FrameInfo 失败", "Failed to toggle FrameInfo"));
+
+    private void OnAnalyzeRepairsQuickClicked(object? sender, RoutedEventArgs e) =>
+        RunSafe(() => RunEditorRepairScanAsync(deep: false), L.T("脏边分析失败", "Edge scan failed"));
+
+    private void OnAnalyzeRepairsDeepClicked(object? sender, RoutedEventArgs e) =>
+        RunSafe(() => RunEditorRepairScanAsync(deep: true), L.T("深度扫描失败", "Deep scan failed"));
+
+    private async Task RunEditorRepairScanAsync(bool deep)
+    {
+        if (_previewWindow is null || !ReferenceEquals(_previewBoundDoc, _activeDoc) || _outputs.Count == 0)
+        {
+            await EvaluateAndRenderAsync();
+        }
+        if (_previewWindow is null || _outputs.Count == 0) return;
+        _previewWindow.RestoreFromMinimized();
+        await _previewWindow.RunDirtyEdgeScanAsync(sampleCount: deep ? 36u : 12u, maxEdgeLines: deep ? 6u : 4u);
+    }
+
+    private void OnCheckBluraySeamsClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = L.T("选择蓝光播放列表 (.mpls)", "Select Blu-ray Playlist (.mpls)"),
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType(L.T("蓝光播放列表", "Blu-ray Playlist")) { Patterns = ["*.mpls"] },
+                FilePickerFileTypes.All
+            ]
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        var activeOut = _outputs.FirstOrDefault();
+        var fps = activeOut is { FpsNum: > 0, FpsDen: > 0 } ? (double)activeOut.FpsNum / activeOut.FpsDen : 24000.0 / 1001.0;
+        uint? numFrames = activeOut is { NumFrames: > 0 } ? activeOut.NumFrames : null;
+
+        var report = BlurayPlaylistParser.ParseSeamsFromFile(path, fps, numFrames);
+        var name = Path.GetFileName(path);
+        AppendLog(L.T(
+            $"[MPLS] {name}: 共 {report.PlayItemCount} 个 PlayItem，总时长 {TimeSpan.FromSeconds(report.TotalSeconds):hh\\:mm\\:ss\\.fff}，检测到 {report.Seams.Count} 处接缝。",
+            $"[MPLS] {name}: {report.PlayItemCount} PlayItems, duration {TimeSpan.FromSeconds(report.TotalSeconds):hh\\:mm\\:ss\\.fff}, {report.Seams.Count} seam(s)."));
+        foreach (var seam in report.Seams)
+        {
+            AppendLog($"  - PlayItem #{seam.PlayItemIndex}: frame #{seam.FrameNumber} ({seam.ClipName} @ {TimeSpan.FromSeconds(seam.TimeSeconds):hh\\:mm\\:ss\\.fff})");
+        }
+        SetLogDrawerVisible(true);
+
+        if (report.Seams.Count > 0 && _previewWindow is not null)
+        {
+            _previewWindow.ApplyBluraySeamMarkers(name, report);
+            _previewWindow.RestoreFromMinimized();
+        }
+        StatusText.Text = report.Seams.Count > 0
+            ? L.T($"[MPLS] {name} 检测到 {report.Seams.Count} 处 M2TS 接缝（首处 #{report.Seams[0].FrameNumber}）。", $"[MPLS] {name}: found {report.Seams.Count} M2TS seam(s) (first at #{report.Seams[0].FrameNumber}).")
+            : L.T($"[MPLS] {name} 为单分段播放列表，无拼接接缝。", $"[MPLS] {name}: single PlayItem, no seams.");
+    }, L.T("蓝光 MPLS 接缝检查失败", "Blu-ray MPLS seam inspection failed"));
 
     private void OnShowFindClicked(object? sender, RoutedEventArgs e) => ShowFindBar(showReplace: false);
     private void OnShowReplaceClicked(object? sender, RoutedEventArgs e) => ShowFindBar(showReplace: true);

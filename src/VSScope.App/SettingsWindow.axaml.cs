@@ -52,6 +52,14 @@ public sealed partial class SettingsWindow : Window
         DisplayScalingAutoItem.Content = L.T("自动（放大最近邻 / 缩小双线性）", "Auto (Nearest ≥100%, Bilinear <100%)");
         DisplayScalingNearestItem.Content = L.T("Nearest Neighbor（最近邻）", "Nearest Neighbor");
         DisplayScalingBilinearItem.Content = L.T("Bilinear（双线性）", "Bilinear");
+        LblOutputSyncMode.Text = L.T("切换输出帧同步", "Output Switch Sync");
+        OutputSyncFrameItem.Content = L.T("按帧号同步", "Sync by Frame #");
+        OutputSyncTimeItem.Content = L.T("按时间戳同步", "Sync by Timestamp");
+        OutputSyncIndependentItem.Content = L.T("各路独立记住帧号", "Remember per Output");
+        SilentSnapshotCheck.Content = L.T("静默截图（按 S 不弹框，直接按模板保存）", "Silent snapshot (S saves directly using template)");
+        LblSnapshotTemplate.Text = L.T("截图命名模板", "Snapshot Template");
+        SnapshotTemplateBox.Watermark = SnapshotPathHelper.DefaultTemplate;
+        ToolTip.SetTip(SnapshotTemplateBox, L.T("可用变量：{scriptName} {output} {frame} {time} {ext}", "Tokens: {scriptName} {output} {frame} {time} {ext}"));
         LblChroma.Text = L.T("色度升采样算法", "Chroma Upsampling Kernel");
         LblDither.Text = L.T("8-bit 输出抖动", "8-bit Output Dithering");
         DitherOrderedItem.Content = L.T("有序 4×4 抖动（推荐）", "Ordered 4×4 (Recommended)");
@@ -89,6 +97,10 @@ public sealed partial class SettingsWindow : Window
         AutoDiagnosticsCheck.IsChecked = s.AutoDiagnostics;
         AutoReloadOnSaveCheck.IsChecked = s.AutoReloadPreviewOnSave;
         SelectByTag(DisplayScalingBox, s.DisplayScalingMode, 0);
+        SelectByTag(OutputSyncModeBox, s.OutputSyncMode, 0);
+        SilentSnapshotCheck.IsChecked = s.SilentSnapshot;
+        SnapshotTemplateBox.Text = s.SnapshotTemplate;
+        SnapshotTemplateBox.IsEnabled = s.SilentSnapshot;
         SelectByTag(ChromaKernelBox, s.ChromaKernel, 2);
         SelectByTag(DitherModeBox, s.DitherMode, 0);
         TargetNitsBox.Value = (decimal)Math.Round(s.DefaultTargetPeakNits);
@@ -113,6 +125,11 @@ public sealed partial class SettingsWindow : Window
     }
 
     private void OnShowSendToFeChanged(object? sender, RoutedEventArgs e) => UpdateFePipeRowVisibility();
+
+    private void OnSilentSnapshotToggled(object? sender, RoutedEventArgs e)
+    {
+        SnapshotTemplateBox.IsEnabled = SilentSnapshotCheck.IsChecked == true;
+    }
 
     private void UpdateFePipeRowVisibility()
     {
@@ -221,6 +238,9 @@ public sealed partial class SettingsWindow : Window
             AutoDiagnostics = AutoDiagnosticsCheck.IsChecked == true,
             AutoReloadPreviewOnSave = AutoReloadOnSaveCheck.IsChecked == true,
             DisplayScalingMode = (DisplayScalingBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto",
+            OutputSyncMode = (OutputSyncModeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "frame",
+            SilentSnapshot = SilentSnapshotCheck.IsChecked == true,
+            SnapshotTemplate = SnapshotTemplateBox.Text?.Trim() ?? SnapshotPathHelper.DefaultTemplate,
             ChromaKernel = (ChromaKernelBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "bicubic",
             DitherMode = (DitherModeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "ordered",
             DefaultTargetPeakNits = (float)(TargetNitsBox.Value ?? 203m),

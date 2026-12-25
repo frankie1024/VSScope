@@ -26,6 +26,15 @@ public sealed record AppSettings
     [JsonPropertyName("display_scaling_mode")]
     public string DisplayScalingMode { get; init; } = "auto";
 
+    [JsonPropertyName("output_sync_mode")]
+    public string OutputSyncMode { get; init; } = "frame";
+
+    [JsonPropertyName("silent_snapshot")]
+    public bool SilentSnapshot { get; init; }
+
+    [JsonPropertyName("snapshot_template")]
+    public string SnapshotTemplate { get; init; } = SnapshotPathHelper.DefaultTemplate;
+
     [JsonPropertyName("chroma_kernel")]
     public string ChromaKernel { get; init; } = "bicubic";
 
@@ -161,6 +170,8 @@ public static class AppSettingsStore
         Language = s.Language is "zh" or "en" or "system" ? s.Language : "system",
         EditorFontSize = double.IsFinite(s.EditorFontSize) ? Math.Clamp(s.EditorFontSize, 10.0, 24.0) : 13.0,
         DisplayScalingMode = s.DisplayScalingMode is "auto" or "nearest" or "bilinear" ? s.DisplayScalingMode : "auto",
+        OutputSyncMode = s.OutputSyncMode is "frame" or "time" or "independent" ? s.OutputSyncMode : "frame",
+        SnapshotTemplate = string.IsNullOrWhiteSpace(s.SnapshotTemplate) ? SnapshotPathHelper.DefaultTemplate : s.SnapshotTemplate.Trim(),
         ChromaKernel = s.ChromaKernel is "point" or "bilinear" or "bicubic" or "spline36" ? s.ChromaKernel : "bicubic",
         DitherMode = s.DitherMode is "ordered" or "none" ? s.DitherMode : "ordered",
         DefaultTargetPeakNits = float.IsFinite(s.DefaultTargetPeakNits) ? Math.Clamp(s.DefaultTargetPeakNits, 50.0f, 1000.0f) : 203.0f,

@@ -871,6 +871,192 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             ptr: f,
         })
     }
+
+    /// Builds a reusable `akarin.Cambi` banding-score node (10-bit GRAY10 luma input) for an output slot.
+    pub fn open_cambi_node(&self, output_index: i32) -> Result<VsCambiNode, VsError> {
+        let slot = self
+            .outputs
+            .iter()
+            .find(|s| s.index == output_index)
+            .ok_or(VsError::OutputNotFound(output_index))?;
+
+        if self.handle.is_null() {
+            return Err(VsError::EvalFailed("VapourSynth script session is not initialized".into()));
+        }
+        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(self.handle) };
+        if core.is_null() {
+            return Err(VsError::EvalFailed("VapourSynth core is unavailable".into()));
+        }
+        let akarin =
+            unsafe { (vsapi_fn!(&self.runtime, getPluginByNamespace))(c"akarin".as_ptr(), core) };
+        if akarin.is_null() {
+            return Err(VsError::EvalFailed(
+                "akarin.Cambi plugin is not installed in this VapourSynth environment".into(),
+            ));
+        }
+
+        let gray10_id = unsafe {
+            (vsapi_fn!(&self.runtime, queryVideoFormatID))(CF_GRAY, ST_INTEGER, 10, 0, 0, core)
+        };
+
+        let invoke_clip = |plugin: *mut VSPlugin, func: &CStr, args: *mut VSMap| -> Result<*mut VSNode, VsError> {
+            let ret = unsafe { (vsapi_fn!(&self.runtime, invoke))(plugin, func.as_ptr(), args) };
+            unsafe { (vsapi_fn!(&self.runtime, freeMap))(args) };
+            if ret.is_null() {
+                return Err(VsError::EvalFailed(format!(
+                    "VapourSynth filter {:?} returned null map",
+                    func
+                )));
+            }
+            let err_ptr = unsafe { (vsapi_fn!(&self.runtime, mapGetError))(ret) };
+            if !err_ptr.is_null() {
+                let msg = unsafe { CStr::from_ptr(err_ptr) }.to_string_lossy().into_owned();
+                unsafe { (vsapi_fn!(&self.runtime, freeMap))(ret) };
+                return Err(VsError::EvalFailed(msg));
+            }
+            let mut map_err: c_int = 0;
+            let node = unsafe { (vsapi_fn!(&self.runtime, mapGetNode))(ret, c"clip".as_ptr(), 0, &mut map_err) };
+            unsafe { (vsapi_fn!(&self.runtime, freeMap))(ret) };
+            if node.is_null() || map_err != PE_SUCCESS {
+                return Err(VsError::EvalFailed(format!(
+                    "VapourSynth filter {:?} did not return a clip node",
+                    func
+                )));
+            }
+            Ok(node)
+        };
+
+        let owned_intermediate: Option<*mut VSNode>;
+        let luma10_node: *mut VSNode = if slot.descriptor.color_family == CF_RGB {
+            let resize = unsafe { (vsapi_fn!(&self.runtime, getPluginByNamespace))(c"resize".as_ptr(), core) };
+            if resize.is_null() {
+                return Err(VsError::EvalFailed("VapourSynth resize plugin not available".into()));
+            }
+            let args = unsafe { (vsapi_fn!(&self.runtime, createMap))() };
+            unsafe {
+                (vsapi_fn!(&self.runtime, mapSetNode))(args, c"clip".as_ptr(), slot.node, 0);
+                (vsapi_fn!(&self.runtime, mapSetInt))(args, c"format".as_ptr(), gray10_id as i64, 0);
+                (vsapi_fn!(&self.runtime, mapSetInt))(args, c"matrix".as_ptr(), 1, 0);
+                (vsapi_fn!(&self.runtime, mapSetInt))(args, c"range_in".as_ptr(), 1, 0);
+                (vsapi_fn!(&self.runtime, mapSetInt))(args, c"range".as_ptr(), 0, 0);
+            }
+            let n = invoke_clip(resize, c"Bilinear", args)?;
+            owned_intermediate = Some(n);
+            n
+        } else {
+            let mut cur_node = slot.node;
+            let mut temp_y: Option<*mut VSNode> = None;
+            if slot.descriptor.color_family != CF_GRAY {
+                let std_p = unsafe { (vsapi_fn!(&self.runtime, getPluginByNamespace))(c"std".as_ptr(), core) };
+                if std_p.is_null() {
+                    return Err(VsError::EvalFailed("VapourSynth std plugin not available".into()));
+                }
+                let args = unsafe { (vsapi_fn!(&self.runtime, createMap))() };
+                unsafe {
+                    (vsapi_fn!(&self.runtime, mapSetNode))(args, c"clips".as_ptr(), cur_node, 0);
+                    (vsapi_fn!(&self.runtime, mapSetInt))(args, c"planes".as_ptr(), 0, 0);
+                    (vsapi_fn!(&self.runtime, mapSetInt))(args, c"colorfamily".as_ptr(), CF_GRAY as i64, 0);
+                }
+                let yn = invoke_clip(std_p, c"ShufflePlanes", args)?;
+                temp_y = Some(yn);
+                cur_node = yn;
+            }
+            if slot.descriptor.bits_per_sample != 10 || slot.descriptor.sample_type != ST_INTEGER {
+                let resize = unsafe { (vsapi_fn!(&self.runtime, getPluginByNamespace))(c"resize".as_ptr(), core) };
+                if resize.is_null() {
+                    if let Some(yn) = temp_y {
+                        unsafe { (vsapi_fn!(&self.runtime, freeNode))(yn) };
+                    }
+                    return Err(VsError::EvalFailed("VapourSynth resize plugin not available".into()));
+                }
+                let args = unsafe { (vsapi_fn!(&self.runtime, createMap))() };
+                unsafe {
+                    (vsapi_fn!(&self.runtime, mapSetNode))(args, c"clip".as_ptr(), cur_node, 0);
+                    (vsapi_fn!(&self.runtime, mapSetInt))(args, c"format".as_ptr(), gray10_id as i64, 0);
+                    (vsapi_fn!(&self.runtime, mapSetInt))(args, c"range_in".as_ptr(), 0, 0);
+                    (vsapi_fn!(&self.runtime, mapSetInt))(args, c"range".as_ptr(), 0, 0);
+                }
+                let res = invoke_clip(resize, c"Point", args);
+                if let Some(yn) = temp_y {
+                    unsafe { (vsapi_fn!(&self.runtime, freeNode))(yn) };
+                }
+                let gn = res?;
+                owned_intermediate = Some(gn);
+                gn
+            } else {
+                owned_intermediate = temp_y;
+                cur_node
+            }
+        };
+
+        let c_args = unsafe { (vsapi_fn!(&self.runtime, createMap))() };
+        unsafe {
+            (vsapi_fn!(&self.runtime, mapSetNode))(c_args, c"clip".as_ptr(), luma10_node, 0);
+        }
+        let cambi_res = invoke_clip(akarin, c"Cambi", c_args);
+        if let Some(inter) = owned_intermediate {
+            unsafe { (vsapi_fn!(&self.runtime, freeNode))(inter) };
+        }
+        let cambi_node = cambi_res?;
+
+        Ok(VsCambiNode {
+            runtime: Arc::clone(&self.runtime),
+            node: cambi_node,
+        })
+    }
+}
+
+pub struct VsCambiNode {
+    runtime: Arc<VsRuntime>,
+    node: *mut VSNode,
+}
+
+impl VsCambiNode {
+    pub fn score_frame(&self, frame_number: u32) -> Result<f64, VsError> {
+        let mut err_buf = [0 as c_char; 512];
+        let f = unsafe {
+            (vsapi_fn!(&self.runtime, getFrame))(
+                frame_number as c_int,
+                self.node,
+                err_buf.as_mut_ptr(),
+                err_buf.len() as c_int,
+            )
+        };
+        if f.is_null() {
+            let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }
+                .to_string_lossy()
+                .into_owned();
+            return Err(VsError::FrameFailed {
+                frame: frame_number,
+                message: msg,
+            });
+        }
+        let props = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(f) };
+        let mut err: c_int = 0;
+        let val = if !props.is_null() {
+            unsafe { (vsapi_fn!(&self.runtime, mapGetFloat))(props, c"CAMBI".as_ptr(), 0, &mut err) }
+        } else {
+            err = 1;
+            0.0
+        };
+        unsafe { (vsapi_fn!(&self.runtime, freeFrame))(f) };
+        if err != PE_SUCCESS || !val.is_finite() {
+            return Err(VsError::FrameFailed {
+                frame: frame_number,
+                message: "akarin.Cambi did not attach CAMBI score property".into(),
+            });
+        }
+        Ok(val)
+    }
+}
+
+impl Drop for VsCambiNode {
+    fn drop(&mut self) {
+        if !self.node.is_null() {
+            unsafe { (vsapi_fn!(&self.runtime, freeNode))(self.node) };
+            self.node = ptr::null_mut();
+        }
+    }
 }
 
 impl Drop for VsScriptSession {
