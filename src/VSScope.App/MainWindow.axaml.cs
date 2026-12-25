@@ -2106,7 +2106,7 @@ public sealed partial class MainWindow : AppWindow
         for (var i = 0; i < existing.Count; i++)
         {
             var isLast = i == existing.Count - 1;
-            await OpenLocalPathAsync(existing[i], autoEvaluateScript: autoEvaluateScripts && isLast, autoEvaluateMedia: isLast);
+            await OpenLocalPathAsync(existing[i], autoEvaluateScript: autoEvaluateScripts && isLast, autoEvaluateMedia: autoEvaluateScripts && isLast);
         }
     }
 
@@ -2129,7 +2129,16 @@ public sealed partial class MainWindow : AppWindow
                 : ScriptPipeline.BuildDraftForMediaFile(path, loadedNs);
             OpenOrCreateTab($"{Path.GetFileNameWithoutExtension(path)}.vpy", draft, null);
             if (initialFrameOverride is { } mediaFrame) _activeDoc.CurrentFrame = mediaFrame;
-            if (autoEvaluateMedia) await EvaluateAndRenderAsync();
+            if (autoEvaluateMedia)
+            {
+                await EvaluateAndRenderAsync();
+            }
+            else
+            {
+                StatusText.Text = L.T(
+                    $"已为 {Path.GetFileName(path)} 生成最小脚本（按 F5 或点击“预览”运行）。",
+                    $"Generated minimal script for {Path.GetFileName(path)} (press F5 or click Preview to run).");
+            }
             return;
         }
 
