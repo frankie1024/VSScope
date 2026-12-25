@@ -673,14 +673,39 @@ public static partial class SmartScriptEditor
             return new SmartScriptEditResult(updated, lineNo, existing.Groups["var"].Value, true, false);
         }
 
-        var names = CollectBoundIdentifiers(SplitLines(script, out _));
+        var lines = SplitLines(script, out _);
+        var names = CollectBoundIdentifiers(lines);
         var fiVar = ResolveUniqueVariableName("frameinfo", names, extraSuffix: "_enabled");
+
+        var hasDirectFrameInfoImport = lines.Any(static l =>
+        {
+            var m = FromImportRegex().Match(l);
+            return m.Success
+                && string.Equals(m.Groups["mod"].Value, "awsmfunc", StringComparison.Ordinal)
+                && m.Groups["names"].Value.Split(',', StringSplitOptions.TrimEntries).Contains("FrameInfo", StringComparer.Ordinal);
+        });
+
+        if (hasDirectFrameInfoImport)
+        {
+            var directTemplate = string.Join('\n',
+                $"{fiVar}_enabled = True  {FrameInfoMarker}",
+                "{target} = {var}",
+                $"if {fiVar}_enabled:",
+                "    {target} = FrameInfo({var}, title=\"{var}\")");
+            return ApplyFilterTemplate(script, 0, directTemplate, derivedVar: fiVar);
+        }
+
+        var alias = "awf";
+        for (var suffix = 2; names.Contains(alias); suffix++)
+        {
+            alias = $"awf{suffix}";
+        }
         var template = string.Join('\n',
             $"{fiVar}_enabled = True  {FrameInfoMarker}",
             "{target} = {var}",
             $"if {fiVar}_enabled:",
-            "    {target} = core.text.FrameProps({var})");
-        return ApplyFilterTemplate(script, 0, template, derivedVar: fiVar);
+            "    {target} = {alias}.FrameInfo({var}, title=\"{var}\")");
+        return ApplyFilterTemplate(script, 0, template, importLine: $"import awsmfunc as {alias}", derivedVar: fiVar);
     }
 
     public static bool IsBeforeAfterCompareEnabled(string script) =>

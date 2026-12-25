@@ -108,6 +108,8 @@ public sealed partial class PreviewWindow : Window
     private RenderViewParams? _lastRenderedView;
     private CompareRenderSpec? _lastRenderedCompare;
     private FrameColorProps? _lastRenderedColorProps;
+    private FrameColorProps? _lastRenderedColorPropsA;
+    private uint _lastRenderedFrameNumber;
     private bool _tabHoldActive;
     private string? _tabHoldPrevMode;
     private bool _tabHoldPrevBlinkB;
@@ -503,6 +505,7 @@ public sealed partial class PreviewWindow : Window
         ToolTip.SetTip(CropToggleButton, L.T("裁切与脏边检测", "Crop & dirty-edge inspection"));
         ToolTip.SetTip(PinSnapshotButton, L.T("锁定当前帧为对比 A", "Pin current frame as Slot A"));
         ToolTip.SetTip(PropsToggleButton, L.T("切换右侧面板 (帧属性 / 对比篮 / 区间)", "Toggle Inspector (Props / Basket / Scenes)"));
+        ToolTip.SetTip(FrameInfoHudToggleButton, L.T("临时帧信息叠加（不修改脚本）", "Temporary FrameInfo HUD overlay (does not edit script)"));
         ToolTip.SetTip(FullscreenBtn, L.T("切换全屏 / 窗口模式 (F11)", "Toggle Fullscreen / Windowed (F11)"));
         ToolTip.SetTip(CollapseDeckBtn, L.T("收起控制台 (H)", "Collapse control bar (H)"));
         ToolTip.SetTip(CompactExpandBtn, L.T("展开完整控制台 (H)", "Expand control bar (H)"));
@@ -686,7 +689,10 @@ public sealed partial class PreviewWindow : Window
             _lastRenderedSar = 1.0;
             _lastRenderedSlotAOutputIndex = null;
             _lastRenderedSlotATransfer = null;
+            _lastRenderedColorProps = null;
+            _lastRenderedColorPropsA = null;
             UpdateContextualControls();
+            UpdateFrameInfoHud();
             StatusText.Text = L.T("脚本求值完成，但没有视频输出。", "Script evaluated with 0 video outputs.");
             return;
         }
@@ -3517,6 +3523,92 @@ public sealed partial class PreviewWindow : Window
         if (show) ScheduleActiveFrameRender();
     }
 
+    private void OnFrameInfoHudToggled(object? sender, RoutedEventArgs e)
+    {
+        UpdateFrameInfoHud();
+        PreviewHost.Focus();
+    }
+
+    private void UpdateFrameInfoHud()
+    {
+        var showHud = FrameInfoHudToggleButton.IsChecked == true;
+        if (_compareMode == "single")
+        {
+            if (!showHud || _activeOutput is null)
+            {
+                SingleFrameInfoHudBorder.IsVisible = false;
+                return;
+            }
+            var frameNo = _lastRenderedOutputIndex == _activeOutput.Index ? _lastRenderedFrameNumber : _currentFrame;
+            SingleFrameInfoHudText.Text = BuildFrameInfoHudText(
+                slotTag: null,
+                output: _activeOutput,
+                fallbackTitle: _documentTitle,
+                frameNumber: frameNo,
+                color: _lastRenderedColorProps,
+                frameOffset: 0);
+            SingleFrameInfoHudBorder.IsVisible = true;
+            return;
+        }
+
+        SingleFrameInfoHudBorder.IsVisible = false;
+        if (_lastRenderedCompare is not { } cmp) return;
+
+        if (!showHud)
+        {
+            CompareBadgeAText.Text = cmp.LabelA;
+            CompareBadgeBText.Text = cmp.LabelB;
+            return;
+        }
+
+        if (cmp.SlotAPinned)
+        {
+            CompareBadgeAText.Text = $"A · {L.T("[锁定]", "[Pin]")} {_pinnedLabel}\n{_pinnedWidth}×{_pinnedHeight}";
+        }
+        else
+        {
+            var outA = _outputs.FirstOrDefault(o => o.Index == cmp.OutputA) ?? _activeOutput;
+            CompareBadgeAText.Text = outA is not null
+                ? BuildFrameInfoHudText("A", outA, outA.Name, cmp.FrameA, _lastRenderedColorPropsA, frameOffset: 0)
+                : cmp.LabelA;
+        }
+
+        var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
+        CompareBadgeBText.Text = BuildFrameInfoHudText("B", cmp.OutputB, cmp.OutputB.Name, cmp.FrameB, _lastRenderedColorProps, offsetB);
+    }
+
+    private static string BuildFrameInfoHudText(
+        string? slotTag,
+        OutputDescriptor output,
+        string fallbackTitle,
+        uint frameNumber,
+        FrameColorProps? color,
+        int frameOffset)
+    {
+        var name = !string.IsNullOrWhiteSpace(output.Name) && !string.Equals(output.Name, $"Output {output.Index}", StringComparison.Ordinal)
+            ? output.Name
+            : (!string.IsNullOrWhiteSpace(fallbackTitle) ? fallbackTitle : $"Output {output.Index}");
+        var header = slotTag is not null ? $"{slotTag} · [{output.Index}] {name}" : $"[{output.Index}] {name}";
+
+        var tc = VideoMetrics.FormatTimecode(frameNumber, output.FpsNum, output.FpsDen);
+        var pict = color?.PictType is { Length: > 0 } p ? $" · {p}" : string.Empty;
+        var offsetPart = frameOffset != 0 ? $" ({(frameOffset > 0 ? "+" : string.Empty)}{frameOffset}f)" : string.Empty;
+        var line2 = output.NumFrames > 0
+            ? $"#{frameNumber} / {output.NumFrames - 1} ({tc}){pict}{offsetPart}"
+            : $"#{frameNumber} ({tc}){pict}{offsetPart}";
+
+        var isRgb = output.FormatName.StartsWith("RGB", StringComparison.OrdinalIgnoreCase);
+        var fps = VideoMetrics.FormatFps(output.FpsNum, output.FpsDen);
+        var colorText = color is not null
+            ? VideoMetrics.FormatColorSummary(color, output.Width, output.Height, isRgb)
+            : string.Empty;
+        var line3 = string.IsNullOrWhiteSpace(colorText)
+            ? $"{output.Width}×{output.Height} · {output.FormatName} ({output.BitsPerSample}b) · {fps}"
+            : $"{output.Width}×{output.Height} · {output.FormatName} ({output.BitsPerSample}b) · {fps} · {colorText}";
+
+        return $"{header}\n{line2}\n{line3}";
+    }
+
     private void OnViewOptionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (_suppressUiEvents) return;
@@ -4047,6 +4139,7 @@ public sealed partial class PreviewWindow : Window
         BlinkControlsPanel.IsVisible = _compareMode == "blink";
         UpdateSwapButtonState();
         UpdateContextualControls();
+        UpdateFrameInfoHud();
         UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
     }
 
@@ -4402,10 +4495,13 @@ public sealed partial class PreviewWindow : Window
         _lastRenderedView = view;
         _lastRenderedCompare = compare;
         _lastRenderedColorProps = rendered.Color;
+        _lastRenderedColorPropsA = rendered.ColorA;
+        _lastRenderedFrameNumber = rendered.FrameNumber;
         if (contextualChanged)
         {
             UpdateContextualControls(rendered.Color, rendered.ColorA);
         }
+        UpdateFrameInfoHud();
         PreviewHost.SetSar(SarToggleButton.IsVisible && SarToggleButton.IsChecked == true, sar);
 
         var isRgb = output.FormatName.StartsWith("RGB", StringComparison.OrdinalIgnoreCase);

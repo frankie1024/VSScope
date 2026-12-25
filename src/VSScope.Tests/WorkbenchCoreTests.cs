@@ -1320,4 +1320,32 @@ public sealed class WorkbenchCoreTests
             }
         }
     }
+
+    [Fact]
+    public void SmartScriptEditor_ToggleFrameInfo_UsesAwsmfuncAndReusesExistingImport()
+    {
+        const string plainScript = "import vapoursynth as vs\ncore = vs.core\nsrc = core.std.BlankClip()\nsrc.set_output()\n";
+        var enabled = SmartScriptEditor.ToggleFrameInfo(plainScript);
+        Assert.True(SmartScriptEditor.IsFrameInfoEnabled(enabled.UpdatedScript));
+        Assert.Contains("import awsmfunc as awf", enabled.UpdatedScript);
+        Assert.Contains("frameinfo = awf.FrameInfo(src, title=\"src\")", enabled.UpdatedScript);
+        Assert.DoesNotContain("FrameProps", enabled.UpdatedScript);
+
+        var disabled = SmartScriptEditor.ToggleFrameInfo(enabled.UpdatedScript);
+        Assert.False(SmartScriptEditor.IsFrameInfoEnabled(disabled.UpdatedScript));
+        Assert.Contains("frameinfo_enabled = False", disabled.UpdatedScript);
+
+        var reenabled = SmartScriptEditor.ToggleFrameInfo(disabled.UpdatedScript);
+        Assert.True(SmartScriptEditor.IsFrameInfoEnabled(reenabled.UpdatedScript));
+
+        const string existingAwfScript = "import awsmfunc as af\nfrom vstools import core\nsrc10 = core.std.BlankClip()\nsrc10.set_output()\n";
+        var reused = SmartScriptEditor.ToggleFrameInfo(existingAwfScript);
+        Assert.Equal(1, reused.UpdatedScript.Split("import awsmfunc").Length - 1);
+        Assert.Contains("frameinfo = af.FrameInfo(src10, title=\"src10\")", reused.UpdatedScript);
+
+        const string directImportScript = "from awsmfunc import FrameInfo\nfrom vstools import core\nsrc = core.std.BlankClip()\nsrc.set_output()\n";
+        var direct = SmartScriptEditor.ToggleFrameInfo(directImportScript);
+        Assert.DoesNotContain("import awsmfunc as", direct.UpdatedScript);
+        Assert.Contains("frameinfo = FrameInfo(src, title=\"src\")", direct.UpdatedScript);
+    }
 }
