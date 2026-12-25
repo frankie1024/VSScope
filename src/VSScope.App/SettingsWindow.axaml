@@ -9,7 +9,7 @@
         MinHeight="460"
         CanResize="True"
         WindowStartupLocation="CenterOwner"
-        TransparencyLevelHint="Mica,AcrylicBlur,None"
+        TransparencyLevelHint="Mica,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
         Background="Transparent">
   <Grid RowDefinitions="*,Auto" Margin="14" RowSpacing="12">
@@ -137,7 +137,7 @@
           </StackPanel>
         </Border>
 
-        <!-- FlowEncode Integration -->
+        <!-- External Encoder Integration -->
         <Border Background="{DynamicResource CardBrush}"
                 BorderBrush="{DynamicResource CardBorderBrush}"
                 BorderThickness="{StaticResource AppCardBorderThickness}"
@@ -145,8 +145,8 @@
                 Padding="14,12">
           <StackPanel Spacing="10">
             <TextBlock x:Name="SecFeText" FontWeight="SemiBold" FontSize="13.5" />
-            <CheckBox x:Name="ShowSendToFeCheck" />
-            <Grid ColumnDefinitions="*,220">
+            <CheckBox x:Name="ShowSendToFeCheck" Click="OnShowSendToFeChanged" />
+            <Grid x:Name="FePipeRow" ColumnDefinitions="*,220" IsVisible="False">
               <TextBlock x:Name="LblFePipe" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="FePipeBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
             </Grid>

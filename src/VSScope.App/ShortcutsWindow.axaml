@@ -8,7 +8,9 @@
         MinHeight="420"
         CanResize="True"
         WindowStartupLocation="CenterOwner"
-        Background="{DynamicResource WindowBackgroundBrush}">
+        TransparencyLevelHint="Mica,None"
+        TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
+        Background="Transparent">
   <Grid RowDefinitions="*,Auto" Margin="16" RowSpacing="12">
     <ScrollViewer>
       <StackPanel x:Name="ContentPanel" Spacing="12" />

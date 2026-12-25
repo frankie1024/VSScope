@@ -55,15 +55,16 @@ public sealed partial class ComparisonExportWindow : Window
         _encodeName = encodeName;
         UpdatedNaming = initialNaming;
         InitializeComponent();
+        PlatformWindowHelper.ConfigureWindowSurface(this);
 
-        Title = L.T("对比导出与智能命名 — VSScope", "Comparison Export & Naming — VSScope");
+        Title = L.T("导出对比图 — VSScope", "Comparison Export — VSScope");
         SecOutputsText.Text = L.T("输出选择与渲染选项", "Output Selection & Render Options");
         ApplyCurrentViewCheck.Content = L.T("应用当前预览视图（HDR 色调映射 / 亚像素 / 分场）", "Apply active view (HDR ToneMap / subpixel / fields)");
         BurnFrameInfoCheck.Content = L.T("左上角烧录帧号与 _PictType 标签", "Burn FrameInfo & _PictType badge");
         TimeSyncExportCheck.Content = L.T("跨帧率按时间戳换算对应帧（TimeSync）", "Map cross-FPS outputs by timestamp (TimeSync)");
         TimeSyncExportCheck.IsChecked = initialTimeSync;
 
-        SecNamingText.Text = L.T("智能文件命名规则", "Smart File Naming Rule");
+        SecNamingText.Text = L.T("文件命名规则", "File Naming Rule");
         LblTemplate.Text = L.T("命名模板", "Template");
         LblPattern.Text = L.T("正则提取", "Regex Pattern");
         LblParams.Text = L.T("参数覆盖", "Params");

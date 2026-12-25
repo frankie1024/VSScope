@@ -11,20 +11,15 @@ using Avalonia.Rendering.Composition;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using AvaloniaEdit.CodeCompletion;
+using FluentAvalonia.UI.Controls;
+using FluentAvalonia.UI.Windowing;
 using VSScope.App.Resources;
 using VSScope.Core;
 
 namespace VSScope.App;
 
-public sealed partial class MainWindow : Window
+public sealed partial class MainWindow : AppWindow
 {
-    private readonly record struct PluginFunctionItem(string Namespace, string Name, string Arguments)
-    {
-        public string Display => string.IsNullOrEmpty(Arguments)
-            ? $"{Namespace}.{Name}()"
-            : $"{Namespace}.{Name}({Arguments})";
-        public override string ToString() => Display;
-    }
 
     private sealed record StickyPreviewTarget(
         ScriptDocument Document,
@@ -65,7 +60,6 @@ public sealed partial class MainWindow : Window
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private readonly List<ScriptDocument> _documents = [];
     private readonly Dictionary<ScriptDocument, AvaloniaEdit.Document.TextDocument> _tabDocuments = [];
-    private readonly List<PluginFunctionItem> _allPluginFunctions = [];
     private readonly CliRequest? _initialRequest;
 
     private ScriptDocument _activeDoc;
@@ -153,6 +147,7 @@ public sealed partial class MainWindow : Window
         L.SetLanguage(_settings.Language);
         _fePipeName = initialRequest?.FePipeName ?? Environment.GetEnvironmentVariable("VSSCOPE_FE_PIPE");
         InitializeComponent();
+        ConfigureWindowChrome();
         _suppressUiEvents = false;
         RestoreEditorGeometry(_settings);
         ApplySettings(_settings, persist: false);
@@ -177,7 +172,11 @@ public sealed partial class MainWindow : Window
         ConfigureEditorOptions(SecondaryEditor);
 
         ApplyEditorThemeHighlighting();
-        ActualThemeVariantChanged += (_, _) => ApplyEditorThemeHighlighting();
+        ActualThemeVariantChanged += (_, _) =>
+        {
+            ApplyEditorThemeHighlighting();
+            RebuildTabStrip();
+        };
 
         _activeDoc = RestoreWorkspaceSessionOrCreateDefault();
         SyncEditorPanesFromState();
@@ -522,15 +521,17 @@ public sealed partial class MainWindow : Window
         ToolTip.SetTip(SaveSplitButton, L.T("保存脚本 (Ctrl+S)", "Save script (Ctrl+S)"));
         SaveAsMenuItem.Header = L.T("另存为...", "Save As...");
         NewScriptMenuItem.Header = L.T("新建脚本", "New Script");
-        RestartWorkerSaveMenuItem.Header = L.T("重启独立 Worker 进程", "Restart Isolated Worker");
+        RestartWorkerSaveMenuItem.Header = L.T("重启预览引擎", "Restart Engine");
 
         ToolTip.SetTip(UndoButton, L.T("撤销 (Ctrl+Z)", "Undo (Ctrl+Z)"));
         ToolTip.SetTip(RedoButton, L.T("重做 (Ctrl+Y)", "Redo (Ctrl+Y)"));
+        FindQuickBtnLabel.Text = L.T("查找", "Find");
+        ToolTip.SetTip(FindQuickButton, L.T("查找文本 (Ctrl+F)", "Find text (Ctrl+F)"));
 
         InsertBtnLabel.Text = L.T("插入", "Insert");
         ToolTip.SetTip(InsertMenuButton, L.T("插入滤镜片段或脚本模板", "Insert filter snippet or script template"));
         ToolsBtnLabel.Text = L.T("工具", "Tools");
-        ToolTip.SetTip(ToolsMenuButton, L.T("智能脚本工具、查找替换与压制预检", "Smart script tools, Find/Replace, and Preflight"));
+        ToolTip.SetTip(ToolsMenuButton, L.T("脚本工具、查找替换与压制预检", "Script tools, Find/Replace, and Preflight"));
         FindMenuItem.Header = L.T("查找...", "Find...");
         ReplaceMenuItem.Header = L.T("替换...", "Replace...");
         GoToLineMenuItem.Header = L.T("跳转到行...", "Go To Line...");
@@ -539,22 +540,21 @@ public sealed partial class MainWindow : Window
             : L.T("自动换行 (Alt+Z)", "Word Wrap (Alt+Z)");
         ReloadFromDiskMenuItem.Header = L.T("从磁盘重新加载", "Reload from Disk");
         PreflightMenuItem.Header = L.T("压制前预检与清理", "Encode Preflight Check");
-        RestartWorkerToolsMenuItem.Header = L.T("重启独立 Worker 进程", "Restart Isolated Worker");
+        RestartWorkerToolsMenuItem.Header = L.T("重启预览引擎", "Restart Engine");
 
-        ToolTip.SetTip(SplitEditorToggle, L.T("切换多标签双栏对比编辑 (Ctrl+\\)", "Toggle side-by-side multi-tab split (Ctrl+\\)"));
+        ToolTip.SetTip(SplitEditorToggle, L.T("切换双栏对比编辑 (Ctrl+\\)", "Toggle side-by-side split editor (Ctrl+\\)"));
         ToolTip.SetTip(CloseSplitBtn, L.T("关闭双栏分屏 (Ctrl+\\)", "Close split view (Ctrl+\\)"));
-        ToolTip.SetTip(PluginsDrawerToggle, L.T("切换原生 VSAPI 插件浏览器", "Toggle native VSAPI plugin browser"));
         ToolTip.SetTip(SettingsIconButton, L.T("设置 (Ctrl+,)", "Settings (Ctrl+,)"));
         EncodeBtnLabel.Text = L.T("压制 (F9)", "Encode (F9)");
         ToolTip.SetTip(SendToFeButton, L.T("清理预览代码并发送到 FlowEncode (F9)", "Clean preview helpers and send script to FlowEncode (F9)"));
         PreviewBtnLabel.Text = L.T("预览", "Preview");
-        ToolTip.SetTip(EvalPreviewButton, L.T("求值并在预览窗口热重载 (F5)", "Evaluate and hot-reload in preview window (F5)"));
+        ToolTip.SetTip(EvalPreviewButton, L.T("运行脚本并打开/刷新预览 (F5)", "Evaluate and hot-reload preview (F5)"));
         ToolTip.SetTip(NewTabButton, L.T("新建标签页 (Ctrl+N)", "New Tab (Ctrl+N)"));
-        ToolTip.SetTip(DiagnosticsBadgeButton, L.T("点击跳转到第一条语法/插件诊断", "Click to jump to first syntax/plugin diagnostic"));
+        ToolTip.SetTip(DiagnosticsBadgeButton, L.T("点击查看并跳转到第一条诊断", "Click to view and jump to first diagnostic"));
 
-        NodesLabelText.Text = L.T("节点链", "Nodes");
-        NodePreviewBtnLabel.Text = L.T("预览节点 (Shift+F5)", "Node (Shift+F5)");
-        ToolTip.SetTip(PreviewNodeCursorBtn, L.T("预览光标所在行的滤镜变量 (Shift+F5)", "Preview filter variable at cursor line (Shift+F5)"));
+        NodesLabelText.Text = L.T("节点", "Nodes");
+        NodePreviewBtnLabel.Text = L.T("光标节点 (Shift+F5)", "Node (Shift+F5)");
+        ToolTip.SetTip(PreviewNodeCursorBtn, L.T("预览光标所在行的滤镜节点 (Shift+F5)", "Preview filter node at cursor line (Shift+F5)"));
 
         FindLbl.Text = L.T("查找", "Find");
         FindTextBox.Watermark = L.T("搜索文本...", "Search text...");
@@ -571,10 +571,10 @@ public sealed partial class MainWindow : Window
         GoToLineTextBox.Watermark = L.T("输入行号", "Line number");
         GoToLineBtn.Content = L.T("跳转", "Go");
 
-        PluginSearchBox.Watermark = L.T("搜索插件或函数...", "Search plugin or function...");
-        InsertPluginFuncBtn.Content = L.T("插入选中调用", "Insert Selected Call");
-        LogExpander.Header = L.T("日志与诊断", "Log & Diagnostics");
-        LogHintText.Text = L.T("双击含 'line N' 的行即可跳转到编辑器对应行", "Double-click a line with 'line N' to jump in editor");
+        LogHeaderTitle.Text = L.T("日志与诊断", "Log & Diagnostics");
+        LogToggleButton.Content = L.T("日志", "Log");
+        ToolTip.SetTip(LogToggleButton, L.T("展开或收起日志面板", "Toggle Log & Diagnostics panel"));
+        LogHintText.Text = L.T("双击含 'line N' 的行即可跳转到对应源码行", "Double-click a line with 'line N' to jump in editor");
         CopyLogBtn.Content = L.T("复制", "Copy");
         ClearLogBtn.Content = L.T("清空", "Clear");
 
@@ -608,8 +608,8 @@ public sealed partial class MainWindow : Window
             var path = LocateWorkerExecutable();
             if (path is null)
             {
-                RuntimeBadge.Text = L.T("未找到 Worker 进程文件", "Worker executable not found");
-                StatusText.Text = L.T("未找到 vsscope-worker 可执行文件，请检查安装是否完整。", "vsscope-worker executable was not found. Please check your installation.");
+                RuntimeBadge.Text = L.T("预览引擎缺失", "Engine missing");
+                StatusText.Text = L.T("未找到预览引擎组件，请检查安装是否完整。", "Preview engine executable was not found. Please check your installation.");
                 return;
             }
 
@@ -623,17 +623,15 @@ public sealed partial class MainWindow : Window
 
             _activeVsLibraryPath = info.VsLibraryPath;
             _workerExternalMemorySupported = info.ExternalMemorySupported;
-            var transport = info.ExternalMemorySupported
-                ? L.T("零拷贝 GPU", "Zero-Copy GPU")
-                : L.T("SHM 回退", "SHM Fallback");
-            RuntimeBadge.Text = $"{info.VsVersion} · {info.GpuName ?? "CPU"} · {transport}";
-            StatusText.Text = L.T("Worker 已就绪 — 按 F5 打开预览窗口。", "Worker ready — Press F5 to open preview window.");
+            RuntimeBadge.Text = info.VsVersion;
+            ToolTip.SetTip(RuntimeBadge, $"{info.VsVersion} · {info.GpuName ?? "CPU"}");
+            StatusText.Text = L.T("就绪 — 按 F5 打开预览", "Ready — Press F5 to preview");
             await LoadPluginCatalogAsync();
         }
         catch (Exception ex)
         {
-            RuntimeBadge.Text = L.T("Worker 启动失败", "Worker startup failed");
-            ReportError(L.T("Worker 启动失败", "Worker startup failed"), ex.Message);
+            RuntimeBadge.Text = L.T("引擎启动失败", "Engine error");
+            ReportError(L.T("预览引擎启动失败", "Engine startup failed"), ex.Message);
         }
     }
 
@@ -1178,7 +1176,13 @@ public sealed partial class MainWindow : Window
             }
             if (doc.IsPinned)
             {
-                header.Children.Add(new TextBlock { Text = "📌", FontSize = 11, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center });
+                header.Children.Add(new FluentAvalonia.UI.Controls.SymbolIcon
+                {
+                    Symbol = FluentAvalonia.UI.Controls.Symbol.Pin,
+                    FontSize = 11,
+                    Foreground = this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray,
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+                });
             }
             if (doc.IsDirty)
             {
@@ -1218,14 +1222,32 @@ public sealed partial class MainWindow : Window
             }
 
             var capturedDoc = doc;
+            var cardBrush = this.FindResource("CardBrush") as IBrush;
+            var tabContent = new Grid { RowDefinitions = new RowDefinitions("*,2") };
+            Grid.SetRow(header, 0);
+            tabContent.Children.Add(header);
+            if (isSelected)
+            {
+                var indicator = new Border
+                {
+                    Height = 2,
+                    CornerRadius = new CornerRadius(1),
+                    Background = accentBrush,
+                    Margin = new Thickness(4, 2, 4, 0)
+                };
+                Grid.SetRow(indicator, 1);
+                tabContent.Children.Add(indicator);
+            }
+
             var tabBtn = new Button
             {
-                Content = header,
-                Padding = new Thickness(10, 4),
+                Content = tabContent,
+                Padding = new Thickness(10, 4, 10, isSelected ? 2 : 4),
+                MinHeight = 28,
                 CornerRadius = new CornerRadius(5),
                 BorderThickness = isSelected || isCompanion ? new Thickness(1) : new Thickness(0),
-                BorderBrush = isSelected ? accentBrush : (isCompanion ? cardBorder : Brushes.Transparent),
-                Background = isSelected || isCompanion ? cardAlt : Brushes.Transparent
+                BorderBrush = isSelected || isCompanion ? cardBorder : Brushes.Transparent,
+                Background = isSelected ? cardBrush : (isCompanion ? cardAlt : Brushes.Transparent)
             };
             tabBtn.Click += (_, _) => SwitchDocument(capturedDoc);
             tabBtn.PointerPressed += (_, ev) =>
@@ -1851,12 +1873,49 @@ public sealed partial class MainWindow : Window
     private void OnUndoClicked(object? sender, RoutedEventArgs e) => ActiveEditor.Undo();
     private void OnRedoClicked(object? sender, RoutedEventArgs e) => ActiveEditor.Redo();
 
-    private void OnPluginsDrawerToggled(object? sender, RoutedEventArgs e)
+    private void ConfigureWindowChrome()
     {
-        var show = PluginsDrawerToggle.IsChecked == true;
-        PluginsDrawerBorder.IsVisible = show;
-        EditorWorkspaceGrid.ColumnDefinitions[1].Width = show ? new GridLength(300) : new GridLength(0);
+        PlatformWindowHelper.ConfigureWindowSurface(this);
+        SizeChanged += (_, _) => UpdateResponsiveTitleBarLayout();
+        if (OperatingSystem.IsWindows())
+        {
+            TitleBar.ExtendsContentIntoTitleBar = true;
+            TitleBar.TitleBarHitTestType = TitleBarHitTestType.Complex;
+            TitleBar.Height = 38;
+            Opened += (_, _) => UpdateResponsiveTitleBarLayout();
+            PropertyChanged += (_, ev) =>
+            {
+                if (ev.Property == WindowStateProperty) UpdateResponsiveTitleBarLayout();
+            };
+        }
+        else
+        {
+            TitleBarAppIcon.IsVisible = false;
+            TitleBarCaptionSpacer.Width = 0;
+            Opened += (_, _) => UpdateResponsiveTitleBarLayout();
+        }
     }
+
+    private void UpdateResponsiveTitleBarLayout()
+    {
+        var winChrome = OperatingSystem.IsWindows();
+        TitleBarCaptionSpacer.Width = winChrome ? 138 : 0;
+        var reserved = winChrome ? 330.0 : 184.0;
+        var w = Bounds.Width > 0 ? Bounds.Width : Width;
+        TabStripScroll.MaxWidth = Math.Max(160.0, w - reserved);
+    }
+
+    private void SetLogDrawerVisible(bool visible)
+    {
+        LogDrawerBorder.IsVisible = visible;
+        LogToggleButton.IsChecked = visible;
+    }
+
+    private void OnLogToggleClicked(object? sender, RoutedEventArgs e) =>
+        SetLogDrawerVisible(LogToggleButton.IsChecked == true);
+
+    private void OnCloseLogDrawerClicked(object? sender, RoutedEventArgs e) =>
+        SetLogDrawerVisible(false);
 
     private void OnSettingsClicked(object? sender, RoutedEventArgs e) => RunSafe(() => OpenSettingsDialogAsync(this), L.T("打开设置失败", "Failed to open settings"));
 
@@ -1865,7 +1924,8 @@ public sealed partial class MainWindow : Window
         var dlg = new SettingsWindow(
             _settings,
             _activeVsLibraryPath,
-            generateStubCallback: () => _pluginCatalog.Count > 0 ? VapourSynthStubGenerator.WriteStubFile(_pluginCatalog) : null);
+            generateStubCallback: () => _pluginCatalog.Count > 0 ? VapourSynthStubGenerator.WriteStubFile(_pluginCatalog) : null,
+            feConnected: !string.IsNullOrWhiteSpace(_fePipeName));
         await dlg.ShowDialog(owner);
         if (dlg.SavedSettings is { } updated)
         {
@@ -1876,7 +1936,7 @@ public sealed partial class MainWindow : Window
             ApplySettings(updated, persist: true);
             if (needRestart)
             {
-                StatusText.Text = L.T("设置已保存，正在重启 Worker 以应用新运行时/缓存配置...", "Settings saved — restarting worker to apply runtime/cache settings...");
+                StatusText.Text = L.T("设置已保存，正在重启预览引擎以应用新配置...", "Settings saved — restarting engine to apply changes...");
                 await RestartWorkerCoreAsync();
             }
             else
@@ -1922,9 +1982,22 @@ public sealed partial class MainWindow : Window
 
     private void ApplyEditorThemeHighlighting()
     {
-        var def = PythonHighlighting.GetDefinition(ActualThemeVariant == ThemeVariant.Dark);
-        ScriptEditor.SyntaxHighlighting = def;
-        SecondaryEditor.SyntaxHighlighting = def;
+        var isDark = ActualThemeVariant == ThemeVariant.Dark;
+        var def = PythonHighlighting.GetDefinition(isDark);
+        var fg = this.FindResource("EditorForegroundBrush") as IBrush;
+        var lineNumFg = this.FindResource("EditorLineNumberBrush") as IBrush;
+        var curLineBg = this.FindResource("EditorCurrentLineBrush") as IBrush;
+        var selBg = this.FindResource("EditorSelectionBrush") as IBrush;
+
+        foreach (var ed in new[] { ScriptEditor, SecondaryEditor })
+        {
+            ed.SyntaxHighlighting = def;
+            if (fg is not null) ed.Foreground = fg;
+            if (lineNumFg is not null) ed.LineNumbersForeground = lineNumFg;
+            if (curLineBg is not null) ed.TextArea.TextView.CurrentLineBackground = curLineBg;
+            ed.TextArea.TextView.CurrentLineBorder = new Pen(Brushes.Transparent, 0);
+            if (selBg is not null) ed.TextArea.SelectionBrush = selBg;
+        }
     }
 
     private void OnWindowKeyDown(object? sender, KeyEventArgs e)
@@ -2424,14 +2497,14 @@ public sealed partial class MainWindow : Window
     {
         var text = _activeDoc.Content;
         ToggleSmartSamplingMenuItem.Header = SmartScriptEditor.IsSmartSamplingEnabled(text)
-            ? L.T("✓ 智能抽帧采样 (已开启)", "✓ Smart Sampling (Active)")
-            : L.T("智能抽帧采样 (SelectRangeEvery)", "Smart Sampling (SelectRangeEvery)");
+            ? L.T("✓ 样片抽帧 (已开启)", "✓ Sample Preview (Active)")
+            : L.T("样片抽帧 (SelectRangeEvery)", "Sample Preview (SelectRangeEvery)");
         ToggleAbCompareMenuItem.Header = SmartScriptEditor.IsBeforeAfterCompareEnabled(text)
             ? L.T("✓ 滤镜前后对比 (已开启)", "✓ Before / After Compare (Active)")
             : L.T("滤镜前后对比 (光标所在行)", "Before / After Compare (Cursor)");
         ToggleFrameInfoMenuItem.Header = SmartScriptEditor.IsFrameInfoEnabled(text)
-            ? L.T("✓ FrameInfo 信息叠加 (已开启)", "✓ FrameInfo Overlay (Active)")
-            : L.T("FrameInfo 信息叠加 (受管开关)", "FrameInfo Overlay (Managed)");
+            ? L.T("✓ 叠加帧信息 FrameInfo (已开启)", "✓ FrameInfo Overlay (Active)")
+            : L.T("叠加帧信息 (FrameInfo)", "FrameInfo Overlay");
         ToggleWordWrapMenuItem.Header = _wordWrap
             ? L.T("✓ 自动换行 (Alt+Z)", "✓ Word Wrap (Alt+Z)")
             : L.T("自动换行 (Alt+Z)", "Word Wrap (Alt+Z)");
@@ -2503,8 +2576,8 @@ public sealed partial class MainWindow : Window
         var res = SmartScriptEditor.ToggleFrameInfo(_activeDoc.Content);
         var enabled = SmartScriptEditor.IsFrameInfoEnabled(res.UpdatedScript);
         ApplySmartEditResult(res, enabled
-            ? L.T("已开启受管 FrameInfo 叠加。", "Enabled managed FrameInfo overlay.")
-            : L.T("已关闭受管 FrameInfo 叠加。", "Disabled managed FrameInfo overlay."));
+            ? L.T("已开启 FrameInfo 帧信息叠加。", "Enabled FrameInfo overlay.")
+            : L.T("已关闭 FrameInfo 帧信息叠加。", "Disabled FrameInfo overlay."));
         if (_previewWindow is not null) await EvaluateAndRenderAsync();
     }, L.T("切换 FrameInfo 失败", "Failed to toggle FrameInfo"));
 
@@ -2878,50 +2951,13 @@ public sealed partial class MainWindow : Window
             var res = await _worker.IntrospectPluginsAsync();
             if (_isClosing) return;
             _pluginCatalog = res.Plugins;
-            _allPluginFunctions.Clear();
-            foreach (var p in res.Plugins)
-            {
-                foreach (var f in p.Functions)
-                {
-                    _allPluginFunctions.Add(new PluginFunctionItem(p.Namespace, f.Name, f.Arguments));
-                }
-            }
-            PluginSummaryText.Text = L.T(
-                $"{res.PluginCount} 个插件 · {_allPluginFunctions.Count} 个函数 ({res.ElapsedMs:F2} ms)",
-                $"{res.PluginCount} plugins · {_allPluginFunctions.Count} funcs ({res.ElapsedMs:F2} ms)");
-            RefreshPluginFilter();
             if (InsertMenuButton.Flyout is MenuFlyout insertFlyout) PopulateInsertMenu(insertFlyout);
             ScheduleDiagnostics();
         }
         catch (Exception ex)
         {
-            PluginSummaryText.Text = L.T($"插件内省失败：{ex.Message}", $"Introspection failed: {ex.Message}");
+            AppendLog($"[plugins] {ex.Message}");
         }
-    }
-
-    private void OnPluginSearchChanged(object? sender, TextChangedEventArgs e) => RefreshPluginFilter();
-
-    private void RefreshPluginFilter()
-    {
-        var query = PluginSearchBox.Text?.Trim();
-        PluginFunctionsList.ItemsSource = string.IsNullOrEmpty(query)
-            ? _allPluginFunctions.Take(250).ToArray()
-            : _allPluginFunctions.Where(item => item.Display.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(250).ToArray();
-    }
-
-    private void OnPluginFunctionDoubleTapped(object? sender, TappedEventArgs e) => InsertSelectedPluginFunction();
-    private void OnInsertPluginFunctionClicked(object? sender, RoutedEventArgs e) => InsertSelectedPluginFunction();
-
-    private void InsertSelectedPluginFunction()
-    {
-        if (PluginFunctionsList.SelectedItem is not PluginFunctionItem item) return;
-        var clipVar = ScriptPipeline.FindNodeAtOrBeforeLine(_activeDoc.Content, ActiveEditor.TextArea.Caret.Line)?.Name ?? "clip";
-        var takesClip = item.Arguments.Contains(":vnode", StringComparison.OrdinalIgnoreCase)
-            || item.Arguments.StartsWith("clip:", StringComparison.OrdinalIgnoreCase);
-        var call = takesClip
-            ? $"{clipVar} = core.{item.Namespace}.{item.Name}({clipVar})"
-            : $"clip = core.{item.Namespace}.{item.Name}()";
-        InsertSnippetIntoEditor(call);
     }
 
     private void TriggerCompletion(AvaloniaEdit.Editing.TextArea textArea)
@@ -3067,7 +3103,7 @@ public sealed partial class MainWindow : Window
                 : string.Empty;
             AppendLog($"[{d.Severity.ToUpperInvariant()}] line {d.Line}, col {d.Column}: {d.Message}{fixHint}");
         }
-        LogExpander.IsExpanded = true;
+        SetLogDrawerVisible(true);
 
         var first = _latestDiagnostics[0];
         JumpToEditorLine((int)first.Line, (int)first.Column);
@@ -3198,21 +3234,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnRestartWorkerClicked(object? sender, RoutedEventArgs e) => RunSafe(RestartWorkerCoreAsync, L.T("重启 Worker 失败", "Failed to restart worker"));
+    private void OnRestartWorkerClicked(object? sender, RoutedEventArgs e) => RunSafe(RestartWorkerCoreAsync, L.T("重启预览引擎失败", "Failed to restart engine"));
 
     private async Task RestartWorkerCoreAsync()
     {
         _outputs = [];
         _pluginCatalog = [];
-        _allPluginFunctions.Clear();
         _activeVsLibraryPath = null;
         _stickyPreviewTarget = null;
         _quickCompareState = null;
-        RefreshPluginFilter();
         _previewWindow?.SetQuickCompareState(false, null);
         _previewWindow?.ResetForWorkerRestart();
         UpdatePreviewStateText();
-        StatusText.Text = L.T("正在重启独立 vsscope-worker 进程...", "Restarting isolated vsscope-worker...");
+        StatusText.Text = L.T("正在重启预览引擎...", "Restarting preview engine...");
         await EnsureWorkerStartedAsync();
         if (_worker.IsRunning && !_isClosing && _previewWindow is not null && TryGetPreviewBoundDoc() is not null)
         {
@@ -3224,7 +3258,7 @@ public sealed partial class MainWindow : Window
     {
         StatusText.Text = $"{prefix}: {message.Split('\n', 2)[0]}";
         AppendLog($"[{DateTime.Now:HH:mm:ss}] {prefix}: {message}");
-        LogExpander.IsExpanded = true;
+        SetLogDrawerVisible(true);
     }
 
     private void AppendLog(string line)

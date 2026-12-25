@@ -6,15 +6,26 @@ using VSScope.Core;
 
 namespace VSScope.App.Controls;
 
+public enum CropMaskStyle
+{
+    OuterBrackets,
+    SolidGrayMatte,
+    SolidBlackMatte,
+    Hidden
+}
+
 public sealed class CropOverlay : Control
 {
     private enum DragEdge { None, Left, Right, Top, Bottom }
 
     private const double GrabMargin = 10.0;
-    private static readonly IBrush MaskBrush = new SolidColorBrush(Color.FromArgb(148, 0, 0, 0));
-    private static readonly IPen FramePen = new Pen(new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)), 1.5);
-    private static readonly IPen ActiveEdgePen = new Pen(new SolidColorBrush(Color.FromRgb(0xFF, 0xCA, 0x28)), 2.5);
+    private static readonly IBrush DimMaskBrush = new SolidColorBrush(Color.FromArgb(156, 0, 0, 0));
+    private static readonly IBrush SolidGrayMatteBrush = new SolidColorBrush(Color.FromRgb(0x52, 0x52, 0x56));
+    private static readonly IBrush SolidBlackMatteBrush = Brushes.Black;
+    private static readonly IPen OuterBracketPen = new Pen(new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7)), 1.5);
+    private static readonly IPen ActiveEdgePen = new Pen(new SolidColorBrush(Color.FromRgb(0xFF, 0xCA, 0x28)), 1.5);
     private static readonly IBrush HandleBrush = new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7));
+    private static readonly IBrush ActiveHandleBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xCA, 0x28));
     private static readonly Cursor HorizontalCursor = new(StandardCursorType.SizeWestEast);
     private static readonly Cursor VerticalCursor = new(StandardCursorType.SizeNorthSouth);
 
@@ -24,8 +35,11 @@ public sealed class CropOverlay : Control
     private uint _subW = 1;
     private uint _subH = 1;
     private CropRect _crop = new(0, 0, 0, 0);
+    private CropMaskStyle _maskStyle = CropMaskStyle.OuterBrackets;
     private DragEdge _hoverEdge = DragEdge.None;
     private DragEdge _draggingEdge = DragEdge.None;
+
+    public CropMaskStyle MaskStyle => _maskStyle;
 
     public event Action<CropRect>? CropDragged;
 
@@ -55,6 +69,13 @@ public sealed class CropOverlay : Control
         };
     }
 
+    public void SetMaskStyle(CropMaskStyle style)
+    {
+        if (_maskStyle == style) return;
+        _maskStyle = style;
+        InvalidateVisual();
+    }
+
     public void UpdateState(Rect displayRect, uint frameW, uint frameH, CropRect crop, uint subsamplingW = 1, uint subsamplingH = 1)
     {
         _displayRect = displayRect;
@@ -79,7 +100,7 @@ public sealed class CropOverlay : Control
 
     private DragEdge HitTestEdge(Point pt)
     {
-        if (!IsVisible || _frameW == 0 || _frameH == 0 || _displayRect.Width <= 0 || _displayRect.Height <= 0)
+        if (!IsVisible || _maskStyle == CropMaskStyle.Hidden || _frameW == 0 || _frameH == 0 || _displayRect.Width <= 0 || _displayRect.Height <= 0)
         {
             return DragEdge.None;
         }
@@ -200,7 +221,7 @@ public sealed class CropOverlay : Control
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-        if (!IsVisible || _frameW == 0 || _frameH == 0 || _displayRect.Width <= 0 || _displayRect.Height <= 0)
+        if (!IsVisible || _maskStyle == CropMaskStyle.Hidden || _frameW == 0 || _frameH == 0 || _displayRect.Width <= 0 || _displayRect.Height <= 0)
         {
             return;
         }
@@ -215,31 +236,79 @@ public sealed class CropOverlay : Control
         var r = _displayRect.Right - (keepX + keepW);
         var b = _displayRect.Bottom - (keepY + keepH);
 
-        if (t > 0) context.FillRectangle(MaskBrush, new Rect(_displayRect.X, _displayRect.Y, _displayRect.Width, t));
-        if (b > 0) context.FillRectangle(MaskBrush, new Rect(_displayRect.X, keepY + keepH, _displayRect.Width, b));
-        if (l > 0) context.FillRectangle(MaskBrush, new Rect(_displayRect.X, keepY, l, keepH));
-        if (r > 0) context.FillRectangle(MaskBrush, new Rect(keepX + keepW, keepY, r, keepH));
+        // 1. Draw mask strictly OUTSIDE the kept region (0.0px occlusion inside kept pixels)
+        var maskBrush = _maskStyle switch
+        {
+            CropMaskStyle.SolidGrayMatte => SolidGrayMatteBrush,
+            CropMaskStyle.SolidBlackMatte => SolidBlackMatteBrush,
+            _ => DimMaskBrush
+        };
+        if (t > 0) context.FillRectangle(maskBrush, new Rect(_displayRect.X, _displayRect.Y, _displayRect.Width, t));
+        if (b > 0) context.FillRectangle(maskBrush, new Rect(_displayRect.X, keepY + keepH, _displayRect.Width, b));
+        if (l > 0) context.FillRectangle(maskBrush, new Rect(_displayRect.X, keepY, l, keepH));
+        if (r > 0) context.FillRectangle(maskBrush, new Rect(keepX + keepW, keepY, r, keepH));
 
-        context.DrawRectangle(FramePen, new Rect(keepX, keepY, keepW, keepH));
-
-        var active = _draggingEdge != DragEdge.None ? _draggingEdge : _hoverEdge;
-        if (active == DragEdge.Left) context.DrawLine(ActiveEdgePen, new Point(keepX, keepY), new Point(keepX, keepY + keepH));
-        else if (active == DragEdge.Right) context.DrawLine(ActiveEdgePen, new Point(keepX + keepW, keepY), new Point(keepX + keepW, keepY + keepH));
-        else if (active == DragEdge.Top) context.DrawLine(ActiveEdgePen, new Point(keepX, keepY), new Point(keepX + keepW, keepY));
-        else if (active == DragEdge.Bottom) context.DrawLine(ActiveEdgePen, new Point(keepX, keepY + keepH), new Point(keepX + keepW, keepY + keepH));
-
-        // Transparent grab strips on the 4 edges so pointer hit-testing works even at 0 crop while interior passes through.
+        // 2. Transparent grab strips on all 4 edges so pointer dragging works in both bracket and solid matte modes
         context.FillRectangle(Brushes.Transparent, new Rect(keepX - GrabMargin, keepY - GrabMargin, GrabMargin * 2, keepH + GrabMargin * 2));
         context.FillRectangle(Brushes.Transparent, new Rect(keepX + keepW - GrabMargin, keepY - GrabMargin, GrabMargin * 2, keepH + GrabMargin * 2));
         context.FillRectangle(Brushes.Transparent, new Rect(keepX - GrabMargin, keepY - GrabMargin, keepW + GrabMargin * 2, GrabMargin * 2));
         context.FillRectangle(Brushes.Transparent, new Rect(keepX - GrabMargin, keepY + keepH - GrabMargin, keepW + GrabMargin * 2, GrabMargin * 2));
 
-        // Subtle midpoint drag pills on all 4 edges for discoverability.
-        var midX = keepX + keepW * 0.5;
-        var midY = keepY + keepH * 0.5;
-        context.FillRectangle(HandleBrush, new Rect(keepX - 2, midY - 14, 4, 28), 2);
-        context.FillRectangle(HandleBrush, new Rect(keepX + keepW - 2, midY - 14, 4, 28), 2);
-        context.FillRectangle(HandleBrush, new Rect(midX - 14, keepY - 2, 28, 4), 2);
-        context.FillRectangle(HandleBrush, new Rect(midX - 14, keepY + keepH - 2, 28, 4), 2);
+        // Strict outward offset so 1.5px stroke never touches kept edge pixels at any DPI scale
+        var px = 1.0 / Math.Max(1.0, VisualRoot?.RenderScaling ?? 1.0);
+        var o = Math.Max(1.25, 1.5 * px);
+        var leftOut = keepX - o;
+        var rightOut = keepX + keepW + o;
+        var topOut = keepY - o;
+        var bottomOut = keepY + keepH + o;
+
+        var active = _draggingEdge != DragEdge.None ? _draggingEdge : _hoverEdge;
+
+        if (_maskStyle == CropMaskStyle.OuterBrackets)
+        {
+            // 3. Full 4-corner outer L-brackets (both horizontal and vertical arms, strictly outside kept rect)
+            var arm = Math.Clamp(Math.Min(keepW, keepH) * 0.14, 12.0, 26.0);
+
+            // Top-Left L
+            context.DrawLine(OuterBracketPen, new Point(leftOut, keepY + arm), new Point(leftOut, topOut));
+            context.DrawLine(OuterBracketPen, new Point(leftOut, topOut), new Point(keepX + arm, topOut));
+            // Top-Right L
+            context.DrawLine(OuterBracketPen, new Point(keepX + keepW - arm, topOut), new Point(rightOut, topOut));
+            context.DrawLine(OuterBracketPen, new Point(rightOut, topOut), new Point(rightOut, keepY + arm));
+            // Bottom-Left L
+            context.DrawLine(OuterBracketPen, new Point(leftOut, keepY + keepH - arm), new Point(leftOut, bottomOut));
+            context.DrawLine(OuterBracketPen, new Point(leftOut, bottomOut), new Point(keepX + arm, bottomOut));
+            // Bottom-Right L
+            context.DrawLine(OuterBracketPen, new Point(keepX + keepW - arm, bottomOut), new Point(rightOut, bottomOut));
+            context.DrawLine(OuterBracketPen, new Point(rightOut, bottomOut), new Point(rightOut, keepY + keepH - arm));
+
+            // 4. Outward midpoint drag grips on all 4 sides (Left, Right, Top, Bottom — strictly outside kept rect)
+            var midX = keepX + keepW * 0.5;
+            var midY = keepY + keepH * 0.5;
+            var gripT = 3.0;
+            var gripLen = 24.0;
+            var gripGap = 1.0;
+
+            context.FillRectangle(active == DragEdge.Left ? ActiveHandleBrush : HandleBrush,
+                new Rect(keepX - gripGap - gripT, midY - gripLen * 0.5, gripT, gripLen), 1.5f);
+            context.FillRectangle(active == DragEdge.Right ? ActiveHandleBrush : HandleBrush,
+                new Rect(keepX + keepW + gripGap, midY - gripLen * 0.5, gripT, gripLen), 1.5f);
+            context.FillRectangle(active == DragEdge.Top ? ActiveHandleBrush : HandleBrush,
+                new Rect(midX - gripLen * 0.5, keepY - gripGap - gripT, gripLen, gripT), 1.5f);
+            context.FillRectangle(active == DragEdge.Bottom ? ActiveHandleBrush : HandleBrush,
+                new Rect(midX - gripLen * 0.5, keepY + keepH + gripGap, gripLen, gripT), 1.5f);
+        }
+
+        // 5. Show single crisp outward guide line only while hovering (brackets mode) or actively dragging (any mode)
+        var showGuide = _maskStyle == CropMaskStyle.OuterBrackets
+            ? active != DragEdge.None
+            : _draggingEdge != DragEdge.None;
+        if (showGuide)
+        {
+            if (active == DragEdge.Left) context.DrawLine(ActiveEdgePen, new Point(leftOut, topOut), new Point(leftOut, bottomOut));
+            else if (active == DragEdge.Right) context.DrawLine(ActiveEdgePen, new Point(rightOut, topOut), new Point(rightOut, bottomOut));
+            else if (active == DragEdge.Top) context.DrawLine(ActiveEdgePen, new Point(leftOut, topOut), new Point(rightOut, topOut));
+            else if (active == DragEdge.Bottom) context.DrawLine(ActiveEdgePen, new Point(leftOut, bottomOut), new Point(rightOut, bottomOut));
+        }
     }
 }

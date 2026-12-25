@@ -8,7 +8,7 @@
         MinHeight="460"
         CanResize="True"
         WindowStartupLocation="CenterOwner"
-        TransparencyLevelHint="Mica,AcrylicBlur,None"
+        TransparencyLevelHint="Mica,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
         Background="Transparent">
   <Border Margin="12"

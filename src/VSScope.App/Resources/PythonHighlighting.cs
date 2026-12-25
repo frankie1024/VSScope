@@ -40,26 +40,27 @@ internal static class PythonHighlighting
         </SyntaxDefinition>
         """;
 
+    // FlowEncode authentic warm dark & light editor palettes
     private static readonly string DarkXshd =
         """
         <SyntaxDefinition name="PythonDark" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
-          <Color name="Comment" foreground="#FF6A9955" />
-          <Color name="String" foreground="#FFCE9178" />
-          <Color name="Keyword" foreground="#FF569CD6" fontWeight="bold" />
-          <Color name="Control" foreground="#FFC586C0" fontWeight="bold" />
-          <Color name="Number" foreground="#FFB5CEA8" />
-          <Color name="Builtin" foreground="#FF4EC9B0" />
+          <Color name="Comment" foreground="#FF7D919F" fontStyle="italic" />
+          <Color name="String" foreground="#FF8ED08A" />
+          <Color name="Keyword" foreground="#FFEF8451" fontWeight="bold" />
+          <Color name="Control" foreground="#FFEF8451" fontWeight="bold" />
+          <Color name="Number" foreground="#FFE1B96F" />
+          <Color name="Builtin" foreground="#FF7AC7C4" />
         """ + "\n" + RulesBody;
 
     private static readonly string LightXshd =
         """
         <SyntaxDefinition name="PythonLight" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
-          <Color name="Comment" foreground="#FF008000" />
-          <Color name="String" foreground="#FFA31515" />
-          <Color name="Keyword" foreground="#FF0000FF" fontWeight="bold" />
-          <Color name="Control" foreground="#FFAF00DB" fontWeight="bold" />
-          <Color name="Number" foreground="#FF098658" />
-          <Color name="Builtin" foreground="#FF0070C1" />
+          <Color name="Comment" foreground="#FF897565" fontStyle="italic" />
+          <Color name="String" foreground="#FF1B6A3A" />
+          <Color name="Keyword" foreground="#FF8F3A07" fontWeight="bold" />
+          <Color name="Control" foreground="#FF8F3A07" fontWeight="bold" />
+          <Color name="Number" foreground="#FF8C5A18" />
+          <Color name="Builtin" foreground="#FF027A7E" />
         """ + "\n" + RulesBody;
 
     private static IHighlightingDefinition? _dark;

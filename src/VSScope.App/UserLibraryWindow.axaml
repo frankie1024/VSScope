@@ -7,7 +7,7 @@
         MinWidth="660"
         MinHeight="460"
         WindowStartupLocation="CenterOwner"
-        TransparencyLevelHint="Mica,AcrylicBlur,None"
+        TransparencyLevelHint="Mica,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
         Background="Transparent">
   <Border Margin="12"
@@ -23,10 +23,12 @@
               BorderThickness="0,0,0,1"
               Padding="12,8">
         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-          <StackPanel Orientation="Horizontal" Spacing="4">
-            <ToggleButton x:Name="TabSnippetsButton" Classes="subtle" IsChecked="True" Click="OnTabChanged" />
-            <ToggleButton x:Name="TabTemplatesButton" Classes="subtle" Click="OnTabChanged" />
-          </StackPanel>
+          <Border Classes="segTrack">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <ToggleButton x:Name="TabSnippetsButton" Classes="segItem" IsChecked="True" Click="OnTabChanged" />
+              <ToggleButton x:Name="TabTemplatesButton" Classes="segItem" Click="OnTabChanged" />
+            </StackPanel>
+          </Border>
           <TextBlock x:Name="PlaceholderHintText"
                      Grid.Column="2"
                      FontFamily="{StaticResource AppMonoFont}"

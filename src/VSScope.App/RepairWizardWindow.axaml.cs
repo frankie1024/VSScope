@@ -29,6 +29,7 @@ public sealed partial class RepairWizardWindow : Window
         _subH = subsamplingH;
         _deepScanCallback = deepScanCallback;
         InitializeComponent();
+        PlatformWindowHelper.ConfigureWindowSurface(this);
 
         Closed += (_, _) =>
         {

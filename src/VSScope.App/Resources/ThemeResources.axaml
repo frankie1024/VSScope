@@ -1,7 +1,8 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <FontFamily x:Key="AppMonoFont">Cascadia Mono, Consolas, JetBrains Mono, monospace</FontFamily>
+  <FontFamily x:Key="AppMonoFont">Cascadia Code, Cascadia Mono, JetBrains Mono, Fira Code, Noto Sans Mono, DejaVu Sans Mono, Consolas, monospace</FontFamily>
   <CornerRadius x:Key="AppCardCornerRadius">8</CornerRadius>
+  <CornerRadius x:Key="AppControlCornerRadius">4</CornerRadius>
   <Thickness x:Key="AppCardBorderThickness">1</Thickness>
 
   <ResourceDictionary.ThemeDictionaries>
@@ -9,51 +10,107 @@
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{DynamicResource SolidBackgroundFillColorBase}" />
       <SolidColorBrush x:Key="CardBrush" Color="{DynamicResource CardBackgroundFillColorDefault}" />
       <SolidColorBrush x:Key="CardAltBrush" Color="{DynamicResource SubtleFillColorSecondary}" />
-      <SolidColorBrush x:Key="EditorSurfaceBrush" Color="#FFFCFDFE" />
+      <SolidColorBrush x:Key="CardAltSolidBrush" Color="#FFF7F7F7" />
       <SolidColorBrush x:Key="CardBorderBrush" Color="{DynamicResource CardStrokeColorDefault}" />
       <SolidColorBrush x:Key="SubtleTextBrush" Color="{DynamicResource TextFillColorSecondary}" />
       <SolidColorBrush x:Key="AppAccentBrush" Color="{DynamicResource SystemAccentColorDark1}" />
-      <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemAccentColorDark1}" Opacity="0.12" />
+      <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemAccentColorDark1}" Opacity="0.11" />
+      <SolidColorBrush x:Key="AppSuccessBrush" Color="{DynamicResource SystemFillColorSuccess}" />
       <SolidColorBrush x:Key="AppWarningBrush" Color="{DynamicResource SystemFillColorCaution}" />
       <SolidColorBrush x:Key="AppErrorBrush" Color="{DynamicResource SystemFillColorCritical}" />
       <SolidColorBrush x:Key="CompareSlotABrush" Color="#FF0288D1" />
       <SolidColorBrush x:Key="CompareSlotBBrush" Color="#FFEF6C00" />
       <SolidColorBrush x:Key="ChapterTickBrush" Color="#FF8D711F" />
       <SolidColorBrush x:Key="ChapterTickActiveBrush" Color="#FFA04E19" />
+      <SolidColorBrush x:Key="PreviewCanvasBrush" Color="#FF141414" />
+      <SolidColorBrush x:Key="SegmentedTrackBrush" Color="#0C000000" />
+      <SolidColorBrush x:Key="SegmentedActiveBrush" Color="#FFFFFFFF" />
+      <SolidColorBrush x:Key="HudGlassBrush" Color="#D8121418" />
+      <SolidColorBrush x:Key="HudBorderBrush" Color="#26FFFFFF" />
+
+      <!-- FlowEncode authentic warm-paper editor surface & radial terracotta glow -->
+      <SolidColorBrush x:Key="EditorSurfaceBrush" Color="#FFF9F6F2" />
+      <LinearGradientBrush x:Key="EditorBackdropLinearBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+        <GradientStop Offset="0" Color="#FFFBF9F5" />
+        <GradientStop Offset="1" Color="#FFF6F3EE" />
+      </LinearGradientBrush>
+      <RadialGradientBrush x:Key="EditorBackdropGlowBrush" Center="100%,0%" GradientOrigin="100%,0%" RadiusX="42%" RadiusY="58%">
+        <GradientStop Offset="0" Color="#1FB76124" />
+        <GradientStop Offset="1" Color="#00B76124" />
+      </RadialGradientBrush>
+      <SolidColorBrush x:Key="EditorForegroundBrush" Color="#FF221912" />
+      <SolidColorBrush x:Key="EditorLineNumberBrush" Color="#FF8E7768" />
+      <SolidColorBrush x:Key="EditorCurrentLineBrush" Color="#16B76124" />
+      <SolidColorBrush x:Key="EditorSelectionBrush" Color="#3AD98C59" />
     </ResourceDictionary>
 
     <ResourceDictionary x:Key="Dark">
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{DynamicResource SolidBackgroundFillColorBase}" />
       <SolidColorBrush x:Key="CardBrush" Color="{DynamicResource CardBackgroundFillColorDefault}" />
       <SolidColorBrush x:Key="CardAltBrush" Color="{DynamicResource SubtleFillColorSecondary}" />
-      <SolidColorBrush x:Key="EditorSurfaceBrush" Color="#FF24272D" />
+      <SolidColorBrush x:Key="CardAltSolidBrush" Color="#FF252525" />
       <SolidColorBrush x:Key="CardBorderBrush" Color="{DynamicResource CardStrokeColorDefault}" />
       <SolidColorBrush x:Key="SubtleTextBrush" Color="{DynamicResource TextFillColorSecondary}" />
       <SolidColorBrush x:Key="AppAccentBrush" Color="{DynamicResource SystemAccentColorLight2}" />
-      <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemAccentColorLight2}" Opacity="0.16" />
+      <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemAccentColorLight2}" Opacity="0.15" />
+      <SolidColorBrush x:Key="AppSuccessBrush" Color="{DynamicResource SystemFillColorSuccess}" />
       <SolidColorBrush x:Key="AppWarningBrush" Color="{DynamicResource SystemFillColorCaution}" />
       <SolidColorBrush x:Key="AppErrorBrush" Color="{DynamicResource SystemFillColorCritical}" />
       <SolidColorBrush x:Key="CompareSlotABrush" Color="#FF4FC3F7" />
       <SolidColorBrush x:Key="CompareSlotBBrush" Color="#FFFFB74D" />
       <SolidColorBrush x:Key="ChapterTickBrush" Color="#FFB49A59" />
       <SolidColorBrush x:Key="ChapterTickActiveBrush" Color="#FFE6B578" />
+      <SolidColorBrush x:Key="PreviewCanvasBrush" Color="#FF101010" />
+      <SolidColorBrush x:Key="SegmentedTrackBrush" Color="#0DFFFFFF" />
+      <SolidColorBrush x:Key="SegmentedActiveBrush" Color="#FF383838" />
+      <SolidColorBrush x:Key="HudGlassBrush" Color="#D8121418" />
+      <SolidColorBrush x:Key="HudBorderBrush" Color="#24FFFFFF" />
+
+      <!-- FlowEncode authentic deep-slate editor surface & warm amber-coral glow -->
+      <SolidColorBrush x:Key="EditorSurfaceBrush" Color="#FF161C20" />
+      <LinearGradientBrush x:Key="EditorBackdropLinearBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+        <GradientStop Offset="0" Color="#FF182026" />
+        <GradientStop Offset="1" Color="#FF14181B" />
+      </LinearGradientBrush>
+      <RadialGradientBrush x:Key="EditorBackdropGlowBrush" Center="100%,0%" GradientOrigin="100%,0%" RadiusX="42%" RadiusY="58%">
+        <GradientStop Offset="0" Color="#24EF8451" />
+        <GradientStop Offset="1" Color="#00EF8451" />
+      </RadialGradientBrush>
+      <SolidColorBrush x:Key="EditorForegroundBrush" Color="#FFE6E8EA" />
+      <SolidColorBrush x:Key="EditorLineNumberBrush" Color="#FF6E818D" />
+      <SolidColorBrush x:Key="EditorCurrentLineBrush" Color="#16EF8451" />
+      <SolidColorBrush x:Key="EditorSelectionBrush" Color="#40EF8451" />
     </ResourceDictionary>
 
     <ResourceDictionary x:Key="HighContrast">
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{DynamicResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="CardBrush" Color="{DynamicResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="CardAltBrush" Color="{DynamicResource SystemColorWindowColor}" />
-      <SolidColorBrush x:Key="EditorSurfaceBrush" Color="{DynamicResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="CardAltSolidBrush" Color="{DynamicResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="CardBorderBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
       <SolidColorBrush x:Key="SubtleTextBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
       <SolidColorBrush x:Key="AppAccentBrush" Color="{DynamicResource SystemColorHighlightColor}" />
       <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemColorHighlightColor}" Opacity="0.22" />
+      <SolidColorBrush x:Key="AppSuccessBrush" Color="#FF00FF00" />
       <SolidColorBrush x:Key="AppWarningBrush" Color="#FFFFFF00" />
       <SolidColorBrush x:Key="AppErrorBrush" Color="#FFFF5555" />
       <SolidColorBrush x:Key="CompareSlotABrush" Color="#FF00FFFF" />
       <SolidColorBrush x:Key="CompareSlotBBrush" Color="#FFFFFF00" />
       <SolidColorBrush x:Key="ChapterTickBrush" Color="#FFFFFF00" />
       <SolidColorBrush x:Key="ChapterTickActiveBrush" Color="#FF00FFFF" />
+      <SolidColorBrush x:Key="PreviewCanvasBrush" Color="#FF000000" />
+      <SolidColorBrush x:Key="SegmentedTrackBrush" Color="{DynamicResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="SegmentedActiveBrush" Color="{DynamicResource SystemColorHighlightColor}" />
+      <SolidColorBrush x:Key="HudGlassBrush" Color="{DynamicResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="HudBorderBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
+
+      <SolidColorBrush x:Key="EditorSurfaceBrush" Color="{DynamicResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="EditorBackdropLinearBrush" Color="{DynamicResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="EditorBackdropGlowBrush" Color="Transparent" />
+      <SolidColorBrush x:Key="EditorForegroundBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="EditorLineNumberBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="EditorCurrentLineBrush" Color="{DynamicResource SystemColorHighlightColor}" Opacity="0.18" />
+      <SolidColorBrush x:Key="EditorSelectionBrush" Color="{DynamicResource SystemColorHighlightColor}" Opacity="0.35" />
     </ResourceDictionary>
   </ResourceDictionary.ThemeDictionaries>
 </ResourceDictionary>

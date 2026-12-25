@@ -27,6 +27,7 @@ public sealed partial class UserLibraryWindow : Window
         _currentScript = currentScript;
         _library = UserLibraryStore.Load();
         InitializeComponent();
+        PlatformWindowHelper.ConfigureWindowSurface(this);
         _suppressUiEvents = false;
         Title = L.T("片段与脚本模板库 — VSScope", "Snippet & Template Library — VSScope");
         TabSnippetsButton.Content = L.T("滤镜片段", "Filter Snippets");

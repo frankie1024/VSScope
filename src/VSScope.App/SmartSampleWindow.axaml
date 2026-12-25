@@ -1,12 +1,13 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:FluentAvalonia.UI.Controls"
         x:Class="VSScope.App.SmartSampleWindow"
         Icon="avares://VSScope/Assets/AppIcon.png"
         Width="510"
         Height="530"
         CanResize="False"
         WindowStartupLocation="CenterOwner"
-        TransparencyLevelHint="Mica,AcrylicBlur,None"
+        TransparencyLevelHint="Mica,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
         Background="Transparent">
   <Border Margin="12"
@@ -50,7 +51,9 @@
           <Grid ColumnDefinitions="Auto,120,Auto,*" ColumnSpacing="8">
             <CheckBox x:Name="UseSeedCheck" IsChecked="True" VerticalAlignment="Center" />
             <NumericUpDown x:Name="SeedBox" Grid.Column="1" Minimum="0" Maximum="99999999" Value="42" Increment="1" FormatString="0" ShowButtonSpinner="False" />
-            <Button x:Name="RandomizeSeedBtn" Grid.Column="2" Classes="subtle" Content="🎲" Padding="8,4" Click="OnRandomizeSeedClicked" />
+            <Button x:Name="RandomizeSeedBtn" Grid.Column="2" Classes="iconBtn" Width="30" Height="30" Click="OnRandomizeSeedClicked">
+              <ui:SymbolIcon Symbol="Refresh" FontSize="13" />
+            </Button>
           </Grid>
 
           <StackPanel Spacing="4">

@@ -11,6 +11,7 @@ public sealed partial class ShortcutsWindow : Window
     public ShortcutsWindow()
     {
         InitializeComponent();
+        PlatformWindowHelper.ConfigureWindowSurface(this);
         Title = L.T("预览快捷键参考 (F1)", "Preview Keyboard Shortcuts (F1)");
         CloseBtn.Content = L.T("关闭", "Close");
 
@@ -19,7 +20,8 @@ public sealed partial class ShortcutsWindow : Window
             ("F5 / Ctrl+R", L.T("热重载编辑器脚本", "Hot-reload script from editor")),
             ("F6", L.T("切换焦点到脚本编辑器", "Focus script editor")),
             ("F11", L.T("切换全屏 / 窗口模式", "Toggle Fullscreen / Windowed")),
-            ("Esc", L.T("逐层取消（输入框 → 吸管 → 放大镜 → 裁切 → 对比 → 关闭预览）", "Layered dismiss (Input → Pipette → Loupe → Crop → Compare → Close)")),
+            ("H", L.T("循环折叠底部控制台（完整 → 极简时间轴 → 纯净画面）", "Cycle bottom console (Full → Compact Timeline → Pure Frame)")),
+            ("Esc", L.T("逐层取消（纯画面恢复 → 输入框 → 吸管 → 放大镜 → 裁切 → 对比 → 关闭）", "Layered dismiss (Restore → Input → Pipette → Loupe → Crop → Compare → Close)")),
             ("F1", L.T("显示此快捷键参考", "Show keyboard shortcuts")),
             ("Ctrl+,", L.T("打开设置", "Open Settings"))
         ]);
@@ -50,7 +52,7 @@ public sealed partial class ShortcutsWindow : Window
             ("Ctrl+0 / Ctrl+1", L.T("适应窗口 / 100% 物理 1:1", "Fit to viewport / 100% physical 1:1")),
             ("+ / - / 滚轮", L.T("放大 / 缩小视口", "Zoom in / out")),
             ("F / Shift+F", L.T("循环切换诊断滤镜", "Cycle diagnostic display filters")),
-            ("Alt+F", L.T("一键恢复严格 WYSIWYG", "Reset strict WYSIWYG")),
+            ("Alt+F", L.T("一键还原原始直出画面", "Reset to direct original view")),
             ("A / Shift+A", L.T("循环切换 Alpha 叠加模式", "Cycle Alpha overlay mode")),
             ("Z（按住） / Shift+Z", L.T("临时按住放大镜 / 持久开关放大镜", "Hold temporary loupe / toggle persistent loupe")),
             ("Z + 滚轮 / M", L.T("调整放大镜倍率 (2×–16×) / 切换双画面 A|B 放大镜", "Adjust loupe zoom (2×–16×) / toggle Dual A|B loupe")),
@@ -59,7 +61,7 @@ public sealed partial class ShortcutsWindow : Window
 
         AddSection(L.T("截图、对比篮与区间", "Snapshot, Basket & Scening"),
         [
-            ("S / Ctrl+S", L.T("保存 zimg 参考 PNG", "Save reference PNG (zimg)")),
+            ("S / Ctrl+S", L.T("保存无损 PNG", "Save lossless PNG")),
             ("Ctrl+C", L.T("复制当前帧 PNG 到剪贴板", "Copy current frame PNG to clipboard")),
             ("B", L.T("收藏当前帧到对比篮", "Bookmark current frame to Basket")),
             ("I / O", L.T("标记区间起点 In / 终点 Out", "Mark Scene In / Out"))

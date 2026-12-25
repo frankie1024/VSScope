@@ -21,6 +21,7 @@ public sealed partial class PreflightDialog : Window
     public PreflightDialog(EncodePreflightReport report)
     {
         InitializeComponent();
+        PlatformWindowHelper.ConfigureWindowSurface(this);
         Title = L.T("压制前预检 (F9)", "Encode Preflight Check (F9)");
         HeaderText.Text = L.T("检测到影响压制的预览辅助代码或警告", "Preview helpers or warnings detected before encode");
         SubtitleText.Text = L.T(
@@ -42,11 +43,11 @@ public sealed partial class PreflightDialog : Window
         }
 
         if (report.HasActiveSampling)
-            AddIssue(L.T("智能抽帧采样 (SelectRangeEvery) 处于开启状态 — 压制只会输出抽样帧。", "Smart Sampling (SelectRangeEvery) is active — encode would only output sampled frames."));
+            AddIssue(L.T("样片抽帧 (SelectRangeEvery) 处于开启状态 — 压制只会输出抽样帧。", "Sample Preview (SelectRangeEvery) is active — encode would only output sampled frames."));
         if (report.HasActiveAbCompare)
             AddIssue(L.T("滤镜前后 A/B 对比处于开启状态 — 存在临时对比输出。", "Before/After A/B compare is active — temporary compare outputs will be removed."));
         if (report.HasActiveManagedFrameInfo)
-            AddIssue(L.T("受管 FrameInfo 信息叠加处于开启状态 — 画面会烧录调试文字。", "Managed FrameInfo overlay is active — debug text would be burned into video."));
+            AddIssue(L.T("叠加帧信息 (FrameInfo) 处于开启状态 — 画面会烧录调试文字。", "FrameInfo overlay is active — debug text would be burned into video."));
         if (report.HasUnguardedVsviewImport)
             AddIssue(L.T("包含未受保护的 vsview / vspreview 导入或 set_output 包装（vspipe 环境中可能报错）。", "Contains unguarded vsview/vspreview import or helper calls (may fail in vspipe)."));
         if (report.HasMultipleOutputs)

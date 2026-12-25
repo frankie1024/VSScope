@@ -26,7 +26,8 @@ public sealed partial class SmartSampleWindow : Window
     public SmartSampleWindow(uint totalFrames, int existingBasketCount = 0)
     {
         InitializeComponent();
-        Title = L.T("智能抽帧 (ITSS) — VSScope", "Smart Frame Sampling (ITSS) — VSScope");
+        PlatformWindowHelper.ConfigureWindowSurface(this);
+        Title = L.T("批量抽帧 — VSScope", "Frame Sampling — VSScope");
         HeadingText.Text = L.T("按亮度分桶与间距约束抽取代表帧到对比篮", "Sample Representative Frames into Basket");
         LblStart.Text = L.T("起始帧", "Start");
         LblEnd.Text = L.T("结束帧", "End");

@@ -7,7 +7,9 @@
         SizeToContent="Height"
         CanResize="True"
         WindowStartupLocation="CenterOwner"
-        Background="{DynamicResource WindowBackgroundBrush}">
+        TransparencyLevelHint="Mica,None"
+        TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
+        Background="Transparent">
   <StackPanel Margin="18" Spacing="12">
     <TextBlock x:Name="HeaderText" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
     <TextBlock x:Name="SubtitleText" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />

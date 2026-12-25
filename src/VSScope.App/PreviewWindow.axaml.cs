@@ -96,6 +96,7 @@ public sealed partial class PreviewWindow : Window
     private int _playbackFramePending;
     private bool _isClosing;
     private bool _isFullscreen = true;
+    private int _deckState; // 0 = Full console, 1 = Compact timeline, 2 = Pure direct frame
     private WindowState _restoreWindowState = WindowState.Maximized;
     private bool _interopInitialized;
     private bool _tabHoldActive;
@@ -170,12 +171,14 @@ public sealed partial class PreviewWindow : Window
         _workerSupportsZeroCopy = workerSupportsZeroCopy;
 
         InitializeComponent();
+        PlatformWindowHelper.ConfigureWindowSurface(this);
         RestorePreviewGeometry(initialSettings);
         _suppressUiEvents = false;
         ApplySettings(initialSettings);
         ApplyLocalization();
         StatusText.Text = L.T("就绪", "Ready");
         L.LanguageChanged += OnLanguageChanged;
+        SizeChanged += (_, _) => UpdateResponsiveDeckLayout();
 
         _renderScheduler = new LatestWinsScheduler<FrameRenderRequest>(
             ExecuteRenderRequestAsync,
@@ -340,30 +343,32 @@ public sealed partial class PreviewWindow : Window
         AlphaCheckerBtn.Content = L.T("棋盘格", "Checker");
         AlphaTintBtn.Content = L.T("蒙版着色", "Mask Tint");
         AlphaPlaneBtn.Content = L.T("Alpha 平面", "Alpha Plane");
-        ResetWysiwygBannerBtn.Content = L.T("恢复严格 WYSIWYG", "Reset WYSIWYG");
+        ResetWysiwygBannerBtn.Content = L.T("还原原始画面", "Reset View");
         HdrEnableBt2390Btn.Content = L.T("启用 BT.2390 色调映射", "Enable BT.2390 Tone Mapping");
         PipetteInspectorHeader.Text = L.T("像素吸管", "Pipette");
         PipetteUnlockBtn.Content = L.T("解锁", "Unlock");
         PipetteCopyDetailBtn.Content = L.T("复制", "Copy");
-        ExitPreviewLabel.Text = L.T("退出", "Exit");
+        FocusEditorBtn.Content = L.T("编辑器", "Editor");
+        ShortcutsBtn.Content = L.T("快捷键", "Shortcuts");
+        SettingsBtn.Content = L.T("设置", "Settings");
+        ExitPreviewLabel.Text = L.T("关闭", "Close");
         ToolTip.SetTip(ShortcutsBtn, L.T("快捷键速查 (F1)", "Keyboard shortcuts (F1)"));
-        ToolTip.SetTip(ExitPreviewBtn, L.T("关闭预览并返回编辑器 (Esc)", "Close preview and return to editor (Esc)"));
+        ToolTip.SetTip(ExitPreviewBtn, L.T("关闭预览窗口 (Esc)", "Close preview window (Esc)"));
 
-        TabPropsButton.Content = L.T("帧属性", "Props");
-        TabBasketButton.Content = L.T("对比篮", "Basket");
-        TabScenesButton.Content = L.T("区间", "Scenes");
-        PropsSearchBox.Watermark = L.T("过滤属性...", "Filter props...");
+        UpdateInspectorTabTitles();
+        PropsSearchBox.Watermark = L.T("筛选帧属性...", "Filter props...");
         PropsOnlyDiffsToggle.Content = L.T("仅差异", "Diffs");
         ToolTip.SetTip(PropsOnlyDiffsToggle, L.T("仅显示 Slot A 与 Slot B 存在差异的帧属性", "Show only property differences between Slot A and Slot B"));
         PropsCopyBtn.Content = L.T("复制", "Copy");
         ToolTip.SetTip(PropsCopyBtn, L.T("复制当前可见的帧属性", "Copy visible frame properties"));
 
         BasketAddBtn.Content = L.T("+ 收藏帧 (B)", "+ Bookmark (B)");
-        SmartSampleButton.Content = L.T("智能抽帧...", "Sample...");
-        ToolTip.SetTip(SmartSampleButton, L.T("按常规/暗场/亮场自动抽帧到对比篮", "Smart sample Normal/Dark/Light frames into Basket"));
+        SmartSampleButton.Content = L.T("批量抽帧...", "Sample...");
+        ToolTip.SetTip(SmartSampleButton, L.T("按常规/暗场/亮场自动抽帧到对比篮", "Sample Normal/Dark/Light frames into Basket"));
         BasketClearBtn.Content = L.T("清空", "Clear");
-        ScanWorstButton.Content = L.T("扫描最差帧 (A vs B)", "Scan Worst (A vs B)");
-        ToolTip.SetTip(ScanWorstButton, L.T("在 Slot A 和 Slot B 之间采样定位 PSNR 最低的帧", "Sample frames between Slot A and Slot B to locate lowest-PSNR frames"));
+        WorstScanHeaderText.Text = L.T("最差帧扫描 (A vs B)", "Worst-Frame Scan (A vs B)");
+        ScanWorstButton.Content = L.T("开始扫描", "Scan Worst");
+        ToolTip.SetTip(ScanWorstButton, L.T("在 Slot A 和 Slot B 之间采样定位画质差异最大的帧", "Sample frames between Slot A and Slot B to locate worst-quality frames"));
         ToolTip.SetTip(ClearWorstFramesBtn, L.T("清空最差帧扫描列表", "Clear worst-frame scan list"));
         ExportBasketButton.Content = L.T("导出 / slow.pics...", "Export / slow.pics...");
         QuickPngsBtn.Content = "PNGs";
@@ -379,33 +384,47 @@ public sealed partial class PreviewWindow : Window
         CopyZonesBtn.Content = L.T("复制 Zones", "Copy Zones");
         CopyAv1anZonesBtn.Content = "Av1an Zones";
 
-        CropRelItem.Content = L.T("相对 (Rel)", "Relative");
-        CropAbsItem.Content = L.T("绝对 (Abs)", "Absolute");
+        CropRelItem.Content = L.T("相对", "Relative");
+        CropAbsItem.Content = L.T("绝对", "Absolute");
+        CropMaskBracketsBtn.Content = L.T("外角标", "Brackets");
+        CropMaskGrayBtn.Content = L.T("灰底", "Gray");
+        CropMaskBlackBtn.Content = L.T("黑底", "Black");
+        CropMaskHiddenBtn.Content = L.T("隐藏", "Hide");
+        ToolTip.SetTip(CropMaskBracketsBtn, L.T("外角标 + 暗化遮罩（0px 遮挡保留区边缘，Shift+拖动可 1px 微调）", "Outer brackets + dim mask (0px edge occlusion, Shift+drag for 1px)"));
+        ToolTip.SetTip(CropMaskGrayBtn, L.T("纯灰实裁无框线（检查 1px 残留黑边）", "Solid neutral gray matte, no guides (spots 1px black borders)"));
+        ToolTip.SetTip(CropMaskBlackBtn, L.T("纯黑实裁无框线（检查 1px 亮脏边）", "Solid black matte, no guides (spots 1px bright dirty edges)"));
+        ToolTip.SetTip(CropMaskHiddenBtn, L.T("临时隐藏所有裁切遮罩与外角标", "Temporarily hide all crop masks and guides"));
         CropAutoDetectButton.Content = L.T("检测黑边", "Auto Detect");
         CropScanEdgesButton.Content = L.T("扫描脏边", "Scan Edges");
-        CropRepairWizardButton.Content = L.T("修复向导...", "Repair Wizard...");
         CropApplyRepairButton.Content = L.T("应用修复", "Apply Repair");
+        CropMoreDropDown.Content = L.T("更多", "More");
+        CropRepairWizardMenuItem.Header = L.T("修复向导...", "Repair Wizard...");
+        CropAlignMenuItem.Header = L.T("对齐模数", "Align Mod");
+        CropCopyMenuItem.Header = L.T("复制代码", "Copy Code");
+        CropResetMenuItem.Header = L.T("重置裁切", "Reset Crop");
+        ToolTip.SetTip(CloseCropBarBtn, L.T("关闭裁切栏 (Esc)", "Close crop bar (Esc)"));
         ToolTip.SetTip(WorstSkipIntroBox, L.T("跳过片头百分比 (%)", "Skip intro percentage (%)"));
         ToolTip.SetTip(WorstSkipOutroBox, L.T("跳过片尾百分比 (%)", "Skip outro percentage (%)"));
-        CropAlignBtn.Content = L.T("对齐模数", "Align Mod");
-        CropResetBtn.Content = L.T("重置", "Reset");
-        CropCopyBtn.Content = L.T("复制代码", "Copy Code");
         UpdateCropModeLabels();
         UpdateCropInsertButtonLabel();
 
-        CompareSlotAHdrInheritItem.Content = L.T("A: 跟随视图", "A: Same HDR");
-        CompareSlotAHdrRawItem.Content = L.T("A: 直通", "A: Raw");
+        CompareSlotAHdrInheritItem.Content = L.T("A: 跟随", "A: Same");
+        CompareSlotAHdrRawItem.Content = L.T("A: 直通", "A: Direct");
         ToolTip.SetTip(CompareSlotAHdrComboBox, L.T("Slot A 独立 HDR 色调映射", "Independent Slot A HDR Tone Mapping"));
-        SwapCompareBtn.Content = L.T("交换 A↔B", "Swap A↔B");
-        ToolTip.SetTip(CompareDeltaBLabel, L.T("Slot B 帧偏移量", "Frame offset for Slot B"));
+        ToolTip.SetTip(SwapCompareBtn, L.T("交换 Slot A ↔ Slot B (X)", "Swap Slot A ↔ Slot B (X)"));
+        LblAlignHeader.Text = L.T("时空对齐 (Slot B)", "Temporal & Spatial Alignment (Slot B)");
+        CompareDeltaBLabel.Text = L.T("帧偏移 ΔB", "Offset ΔB");
+        LblSubpixel.Text = L.T("亚像素", "Subpixel");
+        LblSizeAlign.Text = L.T("尺寸对齐", "Size Fit");
         CompareAlignUniformItem.Content = L.T("等比适应", "Fit Aspect");
         CompareAlignCenterItem.Content = L.T("1:1 居中", "1:1 Center");
         ToolTip.SetTip(CompareSizeAlignComboBox, L.T("不同分辨率/宽高比对齐方式", "Resolution mismatch alignment mode"));
-        CompareAlignButton.Content = L.T("自动对齐", "Align");
+        CompareAlignButton.Content = L.T("自动对齐", "Auto Align");
         ToolTip.SetTip(CompareAlignButton, L.T("自动检测时间偏移 ΔB 与亚像素位移", "Auto-detect temporal ΔB and subpixel spatial shift"));
         CompareApplyShiftButton.Content = L.T("写入脚本", "Apply to Script");
         ToolTip.SetTip(CompareApplyShiftButton, L.T("将时间偏移 ΔB 与亚像素位移写入 Slot B 脚本", "Write detected temporal ΔB and subpixel shift into Slot B in editor"));
         ToolTip.SetTip(CompareResetShiftButton, L.T("重置空间对齐位移", "Reset spatial alignment shift"));
+        ToolTip.SetTip(CloseCompareBarBtn, L.T("退出对比模式 (Esc)", "Exit compare mode (Esc)"));
         WipeCenterBtn.Content = L.T("居中", "Center");
         DiffAbsItem.Content = L.T("绝对差值", "Absolute");
         DiffSignedItem.Content = L.T("有符号差", "Signed");
@@ -414,72 +433,72 @@ public sealed partial class PreviewWindow : Window
         BlinkToggleSlotButton.Content = _blinkShowB ? L.T("显示: B", "Show: B") : L.T("显示: A", "Show: A");
         BlinkAutoToggle.Content = L.T("自动闪烁", "Auto Blink");
         ToolTip.SetTip(BlinkIntervalComboBox, L.T("自动闪烁间隔", "Auto blink interval"));
-        ReturnBoundScriptBtn.Content = L.T("返回绑定脚本", "Return to Bound Script");
+        ReturnBoundScriptBtn.Content = L.T("返回绑定脚本", "Return to Script");
         ToolTip.SetTip(ReturnBoundScriptBtn, L.T("退出单文件快速对比并恢复编辑器绑定脚本", "Exit Quick Compare and return to the bound editor script"));
 
-        LblOut.Text = L.T("输出", "Out");
-        LblFrame.Text = L.T("帧", "Frame");
-        LblZoom.Text = L.T("缩放", "Zoom");
-        LblStep.Text = L.T("步进", "Step");
         UpdateStepUnitButtonText();
+        ToolTip.SetTip(FrameNumberBox, L.T("当前帧号，输入并回车跳转 (Ctrl+G)", "Current frame, type to seek (Ctrl+G)"));
+        ToolTip.SetTip(StepSizeBox, L.T("方向键步进大小", "Arrow key step size"));
         ZoomFitMenuItem.Header = L.T("适应窗口 (Ctrl+0)", "Fit (Ctrl+0)");
         Zoom100MenuItem.Header = L.T("100% 物理 1:1 (Ctrl+1)", "100% 1:1 (Ctrl+1)");
         CancelOpButton.Content = L.T("取消", "Cancel");
 
         ToolTip.SetTip(FocusEditorBtn, L.T("回到脚本编辑器 (F6)", "Focus script editor (F6)"));
         ToolTip.SetTip(ReloadScriptBtn, L.T("热重载脚本 (F5)", "Hot-reload script from editor (F5)"));
-        ToolTip.SetTip(SaveExportSplitBtn, L.T("保存参考 PNG (S) / 导出菜单", "Save reference PNG (S) / Export menu"));
-        MenuSavePngItem.Header = L.T("保存参考 PNG (zimg)", "Save Reference PNG (zimg)");
-        MenuSaveCompositePngItem.Header = L.T("保存合成视图 PNG (含滤镜/对比)", "Save Current View PNG (with Filters / Compare)");
+        ToolTip.SetTip(SaveExportSplitBtn, L.T("保存无损 PNG (S) / 导出选项", "Save lossless PNG (S) / Export options"));
+        MenuSavePngItem.Header = L.T("保存无损 PNG", "Save Lossless PNG");
+        MenuSaveCompositePngItem.Header = L.T("保存当前视图 PNG (含滤镜/对比)", "Save Current View PNG (with Filters / Compare)");
         MenuSaveAllOutputsPngItem.Header = L.T("保存当前帧全部输出 PNG...", "Save All Outputs PNG (Current Frame)...");
         MenuCopyImgItem.Header = L.T("复制当前帧图像 (PNG)", "Copy Frame Image (PNG)");
         MenuInsertFrameItem.Header = L.T("插入当前帧号到编辑器", "Insert Frame # into Editor");
         MenuBookmarkItem.Header = L.T("收藏当前帧到对比篮", "Bookmark Frame to Basket");
-        MenuPinSnapshotItem.Header = L.T("钉选当前显存快照到 Slot A", "Pin Snapshot to Slot A");
+        MenuPinSnapshotItem.Header = L.T("锁定当前帧为对比 A", "Pin Current Frame as A");
 
-        ToolTip.SetTip(LoupeToggleButton, L.T("像素放大镜", "Pixel magnifier loupe"));
-        ToolTip.SetTip(PipetteToggleButton, L.T("原生字节精确吸管", "Native bit-exact pixel pipette"));
-        ToolTip.SetTip(CropToggleButton, L.T("交互拖边裁切 & 自动检测", "Interactive crop & Auto Detect"));
-        ToolTip.SetTip(PinSnapshotButton, L.T("钉选当前显存快照到 Slot A", "Pin current VRAM snapshot to Slot A"));
-        ToolTip.SetTip(PropsToggleButton, L.T("切换右侧检查器 (帧属性 / 对比篮 / 区间)", "Toggle Inspector (Props / Basket / Scenes)"));
+        ToolTip.SetTip(LoupeToggleButton, L.T("像素放大镜 (按住 Z / Shift+Z)", "Pixel magnifier loupe (Hold Z / Shift+Z)"));
+        ToolTip.SetTip(PipetteToggleButton, L.T("原位深像素吸管", "Bit-exact pixel pipette"));
+        ToolTip.SetTip(CropToggleButton, L.T("裁切与脏边检测", "Crop & dirty-edge inspection"));
+        ToolTip.SetTip(PinSnapshotButton, L.T("锁定当前帧为对比 A", "Pin current frame as Slot A"));
+        ToolTip.SetTip(PropsToggleButton, L.T("切换右侧面板 (帧属性 / 对比篮 / 区间)", "Toggle Inspector (Props / Basket / Scenes)"));
         ToolTip.SetTip(FullscreenBtn, L.T("切换全屏 / 窗口模式 (F11)", "Toggle Fullscreen / Windowed (F11)"));
+        ToolTip.SetTip(CollapseDeckBtn, L.T("收起控制台 (H)", "Collapse control bar (H)"));
+        ToolTip.SetTip(CompactExpandBtn, L.T("展开完整控制台 (H)", "Expand control bar (H)"));
         ToolTip.SetTip(SettingsBtn, L.T("设置 (Ctrl+,)", "Settings (Ctrl+,)"));
 
-        ChapterComboBox.PlaceholderText = L.T("章节", "Chapters");
-        ToolTip.SetTip(ChapterComboBox, L.T("跳转章节 ([ / ])", "Jump to chapter ([ / ])"));
+        ChapterComboBox.PlaceholderText = L.T("暂无章节", "No chapters");
+        ToolTip.SetTip(ChaptersDropDownBtn, L.T("章节、关键帧与场景切点跳转 ([ / ])", "Chapters, keyframes & scene cuts ([ / ])"));
         ToolTip.SetTip(AddChapterBtn, L.T("在当前帧添加章节", "Add chapter at current frame"));
-        ToolTip.SetTip(ChapterMoreBtn, L.T("章节操作", "Chapter actions"));
-        MenuPrevChapterItem.Header = L.T("上一章节 ([)", "Previous Chapter ([)");
-        MenuNextChapterItem.Header = L.T("下一章节 (])", "Next Chapter (])");
-        MenuPrevKeyframeItem.Header = L.T("上一关键帧 I-Frame (Shift+←)", "Previous Keyframe (Shift+←)");
-        MenuNextKeyframeItem.Header = L.T("下一关键帧 I-Frame (Shift+→)", "Next Keyframe (Shift+→)");
-        MenuPrevSceneItem.Header = L.T("上一场景切点 (Alt+←)", "Previous Scene Cut (Alt+←)");
-        MenuNextSceneItem.Header = L.T("下一场景切点 (Alt+→)", "Next Scene Cut (Alt+→)");
-        MenuImportChaptersItem.Header = L.T("导入 OGM 章节...", "Import OGM Chapters...");
-        MenuExportChaptersItem.Header = L.T("导出 OGM 章节...", "Export OGM Chapters...");
-        MenuRenameChapterItem.Header = L.T("重命名当前章节...", "Rename Current Chapter...");
-        MenuRemoveChapterItem.Header = L.T("删除当前章节", "Remove Current Chapter");
-        ToolTip.SetTip(FirstFrameBtn, L.T("第一帧 (Home)", "First frame (Home)"));
-        ToolTip.SetTip(StepBackBtn, L.T("上一帧 (←)", "Step back (Left)"));
+        ChapterPrevBtn.Content = L.T("上一章节 ([)", "Prev Chapter ([)");
+        ChapterNextBtn.Content = L.T("下一章节 (])", "Next Chapter (])");
+        ChapterPrevKfBtn.Content = L.T("上关键帧 (Shift+←)", "Prev Keyframe");
+        ChapterNextKfBtn.Content = L.T("下关键帧 (Shift+→)", "Next Keyframe");
+        ChapterPrevSceneBtn.Content = L.T("上场景切点 (Alt+←)", "Prev Scene Cut");
+        ChapterNextSceneBtn.Content = L.T("下场景切点 (Alt+→)", "Next Scene Cut");
+        ChapterImportBtn.Content = L.T("导入 OGM...", "Import OGM...");
+        ChapterExportBtn.Content = L.T("导出 OGM...", "Export OGM...");
+        ChapterRenameBtn.Content = L.T("重命名章节", "Rename");
+        ChapterDeleteBtn.Content = L.T("删除章节", "Remove");
+        UpdateChaptersButtonLabel();
+
+        ToolTip.SetTip(FirstFrameBtn, L.T("首帧 (Home)", "First frame (Home)"));
+        ToolTip.SetTip(StepBackBtn, L.T("后退步进 (←)", "Step back (Left)"));
         ToolTip.SetTip(PlayPauseButton, L.T("播放 / 暂停 (Space)", "Play / Pause (Space)"));
-        ToolTip.SetTip(StepForwardBtn, L.T("下一帧 (→)", "Step forward (Right)"));
-        ToolTip.SetTip(LastFrameBtn, L.T("最后一帧 (End)", "Last frame (End)"));
-        ToolTip.SetTip(PlaybackSpeedDropDown, L.T("播放倍速与实时丢帧追赶", "Playback speed & real-time frame drop"));
+        ToolTip.SetTip(StepForwardBtn, L.T("前进步进 (→)", "Step forward (Right)"));
+        ToolTip.SetTip(LastFrameBtn, L.T("尾帧 (End)", "Last frame (End)"));
+        ToolTip.SetTip(PlaybackSpeedDropDown, L.T("播放倍速与实时丢帧", "Playback speed & frame drop"));
         UpdatePlaybackDropFramesMenuText();
 
-        ToolTip.SetTip(CompareModeDropDown, L.T("A/B 对比模式", "A/B Comparison mode"));
-        MenuCompareSingle.Header = L.T("单视图", "Single");
-        MenuCompareWipe.Header = L.T("卷帘分割", "Wipe (Split)");
-        MenuCompareSbs.Header = L.T("并排对比", "Side-by-Side");
-        MenuCompareDiff.Header = L.T("差异 / 热力图", "Difference / Heatmap");
-        MenuCompareBlink.Header = L.T("闪烁对比", "Blink");
+        SegCompareSingle.Content = L.T("单路", "Single");
+        SegCompareWipe.Content = L.T("卷帘", "Wipe");
+        SegCompareSbs.Content = L.T("并排", "SxS");
+        SegCompareDiff.Content = L.T("差异", "Diff");
+        SegCompareBlink.Content = L.T("闪烁", "Blink");
         SetCompareMode(_compareMode);
 
-        ViewMenuDropDown.Content = L.T("视图", "View");
-        ToolTip.SetTip(ViewMenuDropDown, L.T("HDR 色调映射、平面、诊断滤镜、色度核、SAR 与分场", "HDR Tone Map, Plane, Diagnostic Filter, Chroma, SAR, Fields"));
+        ViewMenuLabel.Text = L.T("视图", "View");
+        ToolTip.SetTip(ViewMenuDropDown, L.T("HDR 色调映射、平面视图、诊断滤镜、色度核与 SAR", "HDR Tone Map, Planes, Diagnostic Filters, Chroma & SAR"));
         LblViewHeader.Text = L.T("视图与诊断", "View & Diagnostics");
         LblHdrMode.Text = L.T("HDR 模式", "HDR Mode");
-        HdrRawItem.Content = L.T("直通 (WYSIWYG)", "Raw (WYSIWYG)");
+        HdrRawItem.Content = L.T("直出（原始信号）", "Direct (Raw)");
         HdrNitMapItem.Content = L.T("亮度热力图", "Nit Map");
         LblTargetPeak.Text = L.T("目标峰值", "Target Peak");
         LblPlane.Text = L.T("平面视图", "Plane");
@@ -489,22 +508,24 @@ public sealed partial class PreviewWindow : Window
         Plane2Item.Content = L.T("平面 2 (V/B)", "Plane 2");
         PlaneAlphaItem.Content = L.T("Alpha 通道", "Alpha");
         LblFilter.Text = L.T("诊断滤镜", "Filter");
-        FilterOffItem.Content = L.T("关闭 (WYSIWYG)", "Off (WYSIWYG)");
+        FilterOffItem.Content = L.T("关闭（直出）", "Off (Direct)");
         FilterLegalItem.Content = L.T("合法范围告警", "Legal Range Alert");
         LblFilterGain.Text = L.T("滤镜增益", "Filter Gain");
         LblGridOverlay.Text = L.T("网格叠加", "Grid Overlay");
         GridOffItem.Content = L.T("关闭", "Off");
-        LblChroma.Text = L.T("色度核", "Chroma");
+        LblChroma.Text = L.T("色度升采样", "Chroma");
         SarToggleButton.Content = L.T("应用 SAR 显示宽高比", "Apply SAR display aspect ratio");
-        FieldsToggleButton.Content = L.T("GPU 隔行分场显示", "Separate interlaced fields (GPU)");
-        ResetWysiwygFlyoutBtn.Content = L.T("恢复严格 WYSIWYG", "Reset Strict WYSIWYG");
+        FieldsToggleButton.Content = L.T("隔行分场显示", "Separate interlaced fields");
+        ResetWysiwygFlyoutBtn.Content = L.T("还原原始画面", "Reset View");
 
         LblRenameChapter.Text = L.T("重命名章节", "Rename Chapter");
         SaveRenameChapterBtn.Content = L.T("保存", "Save");
         CancelRenameChapterBtn.Content = L.T("取消", "Cancel");
 
+        UpdateCompareAlignBadge();
         UpdateZoomButtonText();
         UpdateCompareUiVisibility();
+        UpdatePureRestoreLabel();
     }
 
     public void ApplySettings(AppSettings settings)
@@ -795,6 +816,7 @@ public sealed partial class PreviewWindow : Window
         if (ctrl && e.Key == Key.G)
         {
             e.Handled = true;
+            if (_deckState == 2) ApplyDeckState(1);
             FrameNumberBox.Focus();
             return;
         }
@@ -964,6 +986,10 @@ public sealed partial class PreviewWindow : Window
                     : L.T("放大镜：单画面视图", "Loupe: Single view mode");
                 RefreshActiveLoupe();
                 break;
+            case Key.H when noMods:
+                e.Handled = true;
+                ApplyDeckState((_deckState + 1) % 3);
+                break;
             case Key.OemOpenBrackets when noMods:
                 e.Handled = true;
                 JumpToPreviousChapter();
@@ -1026,6 +1052,11 @@ public sealed partial class PreviewWindow : Window
         {
             try { activeOp.Cancel(); } catch { }
             StatusText.Text = L.T("正在取消操作...", "Cancelling operation...");
+            return;
+        }
+        if (_deckState == 2)
+        {
+            ApplyDeckState(0);
             return;
         }
         if (ChapterRenamePanel.IsVisible)
@@ -1199,15 +1230,124 @@ public sealed partial class PreviewWindow : Window
             {
                 _restoreWindowState = WindowState;
             }
-            RootGrid.Margin = new Thickness(4);
-            RootGrid.RowSpacing = 6;
+            RootGrid.Margin = new Thickness(0);
+            RootGrid.RowSpacing = 0;
             WindowState = WindowState.FullScreen;
         }
         else
         {
-            RootGrid.Margin = new Thickness(8);
-            RootGrid.RowSpacing = 8;
+            RootGrid.Margin = new Thickness(0);
+            RootGrid.RowSpacing = 0;
             WindowState = _restoreWindowState == WindowState.FullScreen ? WindowState.Maximized : _restoreWindowState;
+        }
+    }
+
+    private void ApplyDeckState(int state)
+    {
+        _deckState = Math.Clamp(state, 0, 2);
+        ControlCardBorder.IsVisible = _deckState != 2;
+        PrimaryDeckBorder.IsVisible = _deckState == 0;
+        TelemetryBorder.IsVisible = _deckState == 0;
+        CompactPlayBtn.IsVisible = _deckState == 1;
+        CompactExpandBtn.IsVisible = _deckState == 1;
+        PureModeRestoreBtn.IsVisible = _deckState == 2;
+        CropBarBorder.IsVisible = _deckState == 0 && CropToggleButton.IsChecked == true;
+        CompareBarBorder.IsVisible = _deckState == 0 && _compareMode != "single";
+        UpdatePureRestoreLabel();
+    }
+
+    private void UpdatePureRestoreLabel()
+    {
+        PureModeRestoreBtn.Content = L.T($"#{_currentFrame} · H 展开控制台", $"#{_currentFrame} · H Show Controls");
+    }
+
+    private void UpdateResponsiveDeckLayout()
+    {
+        var narrow = Bounds.Width > 0 && Bounds.Width < 1080;
+        FirstFrameBtn.IsVisible = !narrow;
+        LastFrameBtn.IsVisible = !narrow;
+        OutputSelectorComboBox.MaxWidth = narrow ? 128 : 168;
+        var segPad = narrow ? new Thickness(6, 2) : new Thickness(8, 2);
+        SegCompareSingle.Padding = segPad;
+        SegCompareWipe.Padding = segPad;
+        SegCompareSbs.Padding = segPad;
+        SegCompareDiff.Padding = segPad;
+        SegCompareBlink.Padding = segPad;
+    }
+
+    private void OnCollapseDeckClicked(object? sender, RoutedEventArgs e) => ApplyDeckState(1);
+    private void OnExpandDeckClicked(object? sender, RoutedEventArgs e) => ApplyDeckState(0);
+    private void OnRestoreDeckFromPureClicked(object? sender, RoutedEventArgs e) => ApplyDeckState(0);
+
+    private void OnCropMaskStyleClicked(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton { Tag: string tag }) return;
+        var style = tag switch
+        {
+            "matte_gray" => Controls.CropMaskStyle.SolidGrayMatte,
+            "matte_black" => Controls.CropMaskStyle.SolidBlackMatte,
+            "hidden" => Controls.CropMaskStyle.Hidden,
+            _ => Controls.CropMaskStyle.OuterBrackets
+        };
+        CropOverlay.SetMaskStyle(style);
+        CropMaskBracketsBtn.IsChecked = style == Controls.CropMaskStyle.OuterBrackets;
+        CropMaskGrayBtn.IsChecked = style == Controls.CropMaskStyle.SolidGrayMatte;
+        CropMaskBlackBtn.IsChecked = style == Controls.CropMaskStyle.SolidBlackMatte;
+        CropMaskHiddenBtn.IsChecked = style == Controls.CropMaskStyle.Hidden;
+    }
+
+    private void OnCloseCropBarClicked(object? sender, RoutedEventArgs e)
+    {
+        CropToggleButton.IsChecked = false;
+        OnCropToggled(null, new RoutedEventArgs());
+    }
+
+    private void OnCloseCompareBarClicked(object? sender, RoutedEventArgs e)
+    {
+        SetCompareMode("single");
+        _blinkTimer.Stop();
+        BlinkAutoToggle.IsChecked = false;
+        UpdateCompareUiVisibility();
+        ScheduleActiveFrameRender();
+    }
+
+    private void OnDeltaBMinusClicked(object? sender, RoutedEventArgs e) => NudgeCompareOffsetB(-1);
+    private void OnDeltaBPlusClicked(object? sender, RoutedEventArgs e) => NudgeCompareOffsetB(1);
+
+    private void OnWorstScanSectionToggled(object? sender, RoutedEventArgs e)
+    {
+        var open = !WorstScanBodyPanel.IsVisible;
+        WorstScanBodyPanel.IsVisible = open;
+        WorstScanChevron.Text = open ? "▾" : "▸";
+    }
+
+    private void UpdateInspectorTabTitles()
+    {
+        TabPropsButton.Content = L.T("帧属性", "Props");
+        TabBasketButton.Content = _basket.Items.Count > 0
+            ? L.T($"对比篮 ({_basket.Items.Count})", $"Basket ({_basket.Items.Count})")
+            : L.T("对比篮", "Basket");
+        TabScenesButton.Content = _sceneRanges.Count > 0
+            ? L.T($"区间 ({_sceneRanges.Count})", $"Scenes ({_sceneRanges.Count})")
+            : L.T("区间", "Scenes");
+    }
+
+    private void UpdateChaptersButtonLabel()
+    {
+        if (_chapters.Count == 0)
+        {
+            ChaptersDropDownBtn.Content = L.T("章节", "Chapters");
+            return;
+        }
+        var active = _chapters.LastOrDefault(c => c.FrameNumber <= _currentFrame);
+        if (active is not null)
+        {
+            var shortName = active.Name.Length > 10 ? active.Name[..10] + "…" : active.Name;
+            ChaptersDropDownBtn.Content = shortName;
+        }
+        else
+        {
+            ChaptersDropDownBtn.Content = L.T($"章节 ({_chapters.Count})", $"Chapters ({_chapters.Count})");
         }
     }
 
@@ -1244,7 +1384,7 @@ public sealed partial class PreviewWindow : Window
 
             if (_hasPinnedSnapshot)
             {
-                CompareOutputAComboBox.Items.Add(new ComboBoxItem { Content = $"📌 {_pinnedLabel}", Tag = "pinned" });
+                CompareOutputAComboBox.Items.Add(new ComboBoxItem { Content = $"{L.T("[锁定]", "[Pin]")} {_pinnedLabel}", Tag = "pinned" });
             }
             foreach (var o in _outputs)
             {
@@ -1709,12 +1849,14 @@ public sealed partial class PreviewWindow : Window
         }
 
         ChapterTrack.UpdateState(_chapters, _sceneRanges, maxFrame, _currentFrame);
+        UpdateChaptersButtonLabel();
     }
 
     private void UpdateChapterTrackOnly()
     {
         var maxFrame = _activeOutput is { NumFrames: > 0 } ? _activeOutput.NumFrames - 1 : 0u;
         ChapterTrack.UpdateState(_chapters, _sceneRanges, maxFrame, _currentFrame);
+        UpdateChaptersButtonLabel();
         if (_chapters.Count == 0) return;
 
         var activeIdx = -1;
@@ -1790,6 +1932,7 @@ public sealed partial class PreviewWindow : Window
         UpdatePlaybackTimerInterval();
         _isPlaying = true;
         PlayPauseIcon.Symbol = Symbol.Pause;
+        CompactPlayIcon.Symbol = Symbol.Pause;
         _playbackTimer.Start();
     }
 
@@ -1800,6 +1943,7 @@ public sealed partial class PreviewWindow : Window
         _playbackTimer.Stop();
         _playbackClock.Stop();
         PlayPauseIcon.Symbol = Symbol.Play;
+        CompactPlayIcon.Symbol = Symbol.Play;
     }
 
     private void OnPlaybackTick(object? sender, EventArgs e)
@@ -1950,7 +2094,7 @@ public sealed partial class PreviewWindow : Window
     private void OnCropToggled(object? sender, RoutedEventArgs e)
     {
         var active = CropToggleButton.IsChecked == true;
-        CropBarBorder.IsVisible = active;
+        CropBarBorder.IsVisible = active && _deckState == 0;
         CropOverlay.IsVisible = active;
         UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
     }
@@ -2444,6 +2588,7 @@ public sealed partial class PreviewWindow : Window
     {
         WorstFramesListPanel.Children.Clear();
         WorstFramesScroll.IsVisible = false;
+        WorstScanSummaryBadge.Text = string.Empty;
     }
 
     private void OnScanWorstFramesClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
@@ -2509,6 +2654,12 @@ public sealed partial class PreviewWindow : Window
                 WorstFramesListPanel.Children.Add(row);
             }
             WorstFramesScroll.IsVisible = res.Worst.Count > 0;
+            if (res.Worst.Count > 0)
+            {
+                WorstScanBodyPanel.IsVisible = true;
+                WorstScanChevron.Text = "▾";
+                WorstScanSummaryBadge.Text = $"{res.Worst.Count}";
+            }
             BasketStatusText.Text = L.T(
                 $"扫描 {res.SampledFrames} 帧 ({res.ElapsedMs:F1} ms) · PSNR {res.AvgPsnrDb:F2} dB · SSIM {res.AvgSsim:F4}",
                 $"Scanned {res.SampledFrames}f in {res.ElapsedMs:F1} ms · PSNR {res.AvgPsnrDb:F2} dB · SSIM {res.AvgSsim:F4}");
@@ -2558,6 +2709,7 @@ public sealed partial class PreviewWindow : Window
             row.Children.Add(delBtn);
             BasketListPanel.Children.Add(row);
         }
+        UpdateInspectorTabTitles();
     }
 
     private void OnSavePngClicked(object? sender, RoutedEventArgs e) => RunSafe(ExportCurrentFramePngAsync, L.T("导出 PNG 失败", "PNG export failed"));
@@ -3076,6 +3228,7 @@ public sealed partial class PreviewWindow : Window
             SceneRangesListPanel.Children.Add(row);
         }
         UpdateChapterTrackOnly();
+        UpdateInspectorTabTitles();
     }
 
     private void OnInsertReplaceRangesClicked(object? sender, RoutedEventArgs e)
@@ -3113,8 +3266,10 @@ public sealed partial class PreviewWindow : Window
     private void OnPropsToggled(object? sender, RoutedEventArgs e)
     {
         var show = PropsToggleButton.IsChecked == true;
+        InspectorSplitter.IsVisible = show;
         InspectorBorder.IsVisible = show;
-        PreviewContentGrid.ColumnDefinitions[1].Width = show ? new GridLength(290) : new GridLength(0);
+        PreviewContentGrid.ColumnDefinitions[1].Width = show ? new GridLength(4) : new GridLength(0);
+        PreviewContentGrid.ColumnDefinitions[2].Width = show ? new GridLength(304) : new GridLength(0);
         if (show) ScheduleActiveFrameRender();
     }
 
@@ -3288,13 +3443,13 @@ public sealed partial class PreviewWindow : Window
             _suppressUiEvents = false;
         }
         UpdateCompareUiVisibility();
-        StatusText.Text = L.T($"已钉选显存快照 ({pinned.Width}×{pinned.Height}) 到 Slot A。", $"Pinned VRAM snapshot ({pinned.Width}×{pinned.Height}) as Slot A.");
+        StatusText.Text = L.T($"已锁定当前帧 ({pinned.Width}×{pinned.Height}) 为对比 A。", $"Pinned current frame ({pinned.Width}×{pinned.Height}) as Slot A.");
         ScheduleActiveFrameRender();
-    }, L.T("钉选快照失败", "Pin snapshot failed"));
+    }, L.T("锁定对比帧失败", "Pin frame failed"));
 
-    private void OnCompareModeMenuClicked(object? sender, RoutedEventArgs e)
+    private void OnCompareSegmentClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is MenuItem { Tag: string mode })
+        if (sender is ToggleButton { Tag: string mode })
         {
             SetCompareMode(mode);
             if (_compareMode != "blink")
@@ -3328,14 +3483,11 @@ public sealed partial class PreviewWindow : Window
                 _pinnedLoupePixel = (ll.X - halfW, ll.Y);
             }
         }
-        CompareModeDropDown.Content = mode switch
-        {
-            "wipe" => L.T("卷帘", "Wipe"),
-            "side_by_side" => L.T("并排", "Side-by-Side"),
-            "difference" => L.T("差异", "Difference"),
-            "blink" => L.T("闪烁", "Blink"),
-            _ => L.T("单视图", "Single")
-        };
+        SegCompareSingle.IsChecked = mode == "single";
+        SegCompareWipe.IsChecked = mode == "wipe";
+        SegCompareSbs.IsChecked = mode == "side_by_side";
+        SegCompareDiff.IsChecked = mode == "difference";
+        SegCompareBlink.IsChecked = mode == "blink";
     }
 
     private void ClampToolCoordinates(uint width, uint height)
@@ -3440,6 +3592,22 @@ public sealed partial class PreviewWindow : Window
         var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
         var hasShift = Math.Abs(_compareShiftX) > 0.01f || Math.Abs(_compareShiftY) > 0.01f;
         CompareApplyShiftButton.IsVisible = !_isQuickCompareActive && (offsetB != 0 || hasShift);
+        UpdateCompareAlignBadge();
+    }
+
+    private void UpdateCompareAlignBadge()
+    {
+        var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
+        var hasShift = Math.Abs(_compareShiftX) > 0.01f || Math.Abs(_compareShiftY) > 0.01f;
+        if (offsetB != 0 || hasShift)
+        {
+            var tag = offsetB != 0 ? $"Δ{offsetB:+0;-0;0}" : "dX/Y";
+            CompareAlignPopoverBtn.Content = L.T($"对齐 ({tag})", $"Align ({tag})");
+        }
+        else
+        {
+            CompareAlignPopoverBtn.Content = L.T("对齐", "Align");
+        }
     }
 
     private void OnCompareApplyShiftClicked(object? sender, RoutedEventArgs e)
@@ -3612,7 +3780,7 @@ public sealed partial class PreviewWindow : Window
         ToolTip.SetTip(OutputSelectorComboBox, comparing
             ? L.T("对比模式已开启 — 请在对比栏切换 Slot A / Slot B", "Compare mode active — use Slot A / B in Compare Bar")
             : L.T("输出槽位 (数字键 0-9)", "Output slot (0-9 keys)"));
-        CompareBarBorder.IsVisible = comparing;
+        CompareBarBorder.IsVisible = comparing && _deckState == 0;
         CompareOverlayLayer.IsVisible = comparing;
         PropsOnlyDiffsToggle.IsVisible = comparing;
         if (!comparing) PropsOnlyDiffsToggle.IsChecked = false;
@@ -3677,7 +3845,7 @@ public sealed partial class PreviewWindow : Window
         var expectedW = _compareMode == "side_by_side" ? maxW * 2 : maxW;
         var expectedH = Math.Max(aH, outB.Height);
 
-        var labelA = slotAPinned ? $"A: 📌 {_pinnedLabel}" : $"A: [{outA.Index}] {outA.Name} #{frameA}";
+        var labelA = slotAPinned ? $"A: {L.T("[锁定]", "[Pin]")} {_pinnedLabel}" : $"A: [{outA.Index}] {outA.Name} #{frameA}";
         var labelB = $"B: [{outB.Index}] {outB.Name} #{frameB}";
 
         _renderScheduler.Schedule(new FrameRenderRequest(
@@ -3804,12 +3972,13 @@ public sealed partial class PreviewWindow : Window
         var tc = VideoMetrics.FormatTimecode(rendered.FrameNumber, output.FpsNum, output.FpsDen);
 
         ColorMetricsText.Text = colorSummary;
-        FrameProgressText.Text = $"{rendered.FrameNumber} / {(output.NumFrames > 0 ? output.NumFrames - 1 : 0)}{pict}";
+        FrameProgressText.Text = $"/ {(output.NumFrames > 0 ? output.NumFrames - 1 : 0)}{pict}";
         TimecodeText.Text = tc;
         ResolutionText.Text = $"{rendered.Width}×{rendered.Height}";
         FormatText.Text = $"{output.FormatName} ({output.BitsPerSample}b)";
         FpsText.Text = VideoMetrics.FormatFps(output.FpsNum, output.FpsDen);
-        LatencyText.Text = $"{PreviewHost.ActiveTransportLabel} · GPU {rendered.GpuRenderMs:F2} ms / {rendered.TotalMs:F2} ms";
+        ToolTip.SetTip(ResolutionText, $"{rendered.Width}×{rendered.Height} · {rendered.GpuRenderMs:F2} ms / {rendered.TotalMs:F2} ms");
+        UpdatePureRestoreLabel();
 
         var badges = new List<string>(6);
         var hasResettable = false;
@@ -3859,6 +4028,7 @@ public sealed partial class PreviewWindow : Window
         DiagnosticBadgeBorder.IsVisible = badges.Count > 0;
         DiagnosticBadgeText.Text = string.Join(" · ", badges);
         ResetWysiwygBannerBtn.IsVisible = hasResettable;
+        ViewActiveDot.IsVisible = hasResettable;
 
         int? detectedHdrTransfer = null;
         if (view.ToneMapMode == "passthrough" && rendered.Color.Transfer is 16 or 18)
@@ -4207,7 +4377,7 @@ public sealed partial class PreviewWindow : Window
 
         string hudText;
         string detailText;
-        var lockBadge = req.IsLocked ? "📌 " : string.Empty;
+        var lockBadge = req.IsLocked ? $"{L.T("[锁定]", "[LOCK]")} " : string.Empty;
 
         if (!req.CompareDual)
         {
@@ -4272,7 +4442,7 @@ public sealed partial class PreviewWindow : Window
         if (!_worker.IsRunning) return;
         var radius = Controls.LoupeOverlay.RadiusForZoom(req.Zoom);
         var isYuv420 = _activeOutput is { SubsamplingW: 1, SubsamplingH: 1 };
-        var pinTag = req.IsPinned ? "📌 " : string.Empty;
+        var pinTag = req.IsPinned ? $"{L.T("[锁定]", "[PIN]")} " : string.Empty;
 
         var halfW = _lastRenderedWidth >= 2 ? _lastRenderedWidth / 2 : 0u;
         var displayX = req.CompareMode == "side_by_side" && halfW > 0 && req.X >= halfW ? req.X - halfW : req.X;

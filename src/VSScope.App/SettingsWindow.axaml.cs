@@ -10,21 +10,25 @@ public sealed partial class SettingsWindow : Window
     private readonly AppSettings _initial;
     private readonly Func<string?>? _generateStubCallback;
     private readonly string? _activeVsLibPath;
+    private readonly bool _feConnected;
 
     public AppSettings? SavedSettings { get; private set; }
 
-    public SettingsWindow() : this(new AppSettings(), null, null) { }
+    public SettingsWindow() : this(new AppSettings(), null, null, false) { }
 
-    public SettingsWindow(AppSettings current, string? activeVsLibPath = null, Func<string?>? generateStubCallback = null)
+    public SettingsWindow(AppSettings current, string? activeVsLibPath = null, Func<string?>? generateStubCallback = null, bool feConnected = false)
     {
         _initial = AppSettingsStore.Normalize(current);
         _activeVsLibPath = activeVsLibPath;
         _generateStubCallback = generateStubCallback;
+        _feConnected = feConnected;
         InitializeComponent();
+        PlatformWindowHelper.ConfigureWindowSurface(this);
         FileAssocSectionBorder.IsVisible = FileAssociationHelper.IsSupported;
         GenerateStubBtn.IsVisible = generateStubCallback is not null;
         ApplyLocalization();
         LoadValues(_initial);
+        UpdateFePipeRowVisibility();
         RefreshVpyAssociationStatus();
     }
 
@@ -40,18 +44,18 @@ public sealed partial class SettingsWindow : Window
         ThemeLightItem.Content = L.T("浅色", "Light");
         LblFontSize.Text = L.T("编辑器字号", "Editor Font Size");
         LineNumbersCheck.Content = L.T("在编辑器中显示行号", "Show line numbers in script editor");
-        AutoDiagnosticsCheck.Content = L.T("实时进程内 Python 与 VSAPI 诊断", "Live in-process Python & VSAPI diagnostics");
-        AutoReloadOnSaveCheck.Content = L.T("保存脚本 (Ctrl+S) 时自动热重载预览", "Auto-reload open preview window on Save (Ctrl+S)");
+        AutoDiagnosticsCheck.Content = L.T("实时语法与插件诊断", "Live syntax & plugin diagnostics");
+        AutoReloadOnSaveCheck.Content = L.T("保存脚本 (Ctrl+S) 时自动刷新预览", "Auto-reload open preview window on Save (Ctrl+S)");
 
-        SecPreviewText.Text = L.T("预览与 GPU 渲染", "Preview & GPU Rendering");
+        SecPreviewText.Text = L.T("预览与渲染", "Preview & Rendering");
         LblChroma.Text = L.T("色度升采样算法", "Chroma Upsampling Kernel");
         LblDither.Text = L.T("8-bit 输出抖动", "8-bit Output Dithering");
         DitherOrderedItem.Content = L.T("有序 4×4 抖动（推荐）", "Ordered 4×4 (Recommended)");
         DitherNoneItem.Content = L.T("关闭（四舍五入）", "None (Round)");
         LblTargetNits.Text = L.T("默认 HDR 目标峰值 (nits)", "Default HDR Target Peak (nits)");
-        LblCacheBudget.Text = L.T("Worker 帧缓存预算 (MB)", "Worker Frame Cache Budget (MB)");
+        LblCacheBudget.Text = L.T("帧缓存上限 (MB)", "Frame Cache Limit (MB)");
 
-        SecFeText.Text = L.T("FlowEncode 联动 (fe-bridge)", "FlowEncode Integration (fe-bridge)");
+        SecFeText.Text = L.T("外部编码器联动", "External Encoder Integration");
         SecRuntimeText.Text = L.T("Python 与 VapourSynth 运行时", "Python & VapourSynth Runtime");
         LblVsLib.Text = L.T("VSScript 库路径", "VSScript Library");
         VsLibPathBox.Watermark = !string.IsNullOrWhiteSpace(_activeVsLibPath)
@@ -61,11 +65,11 @@ public sealed partial class SettingsWindow : Window
         PythonExePathBox.Watermark = L.T("可选：便携版 python.exe 路径", "Optional: portable python.exe path");
         BrowseVsLibBtn.Content = L.T("浏览...", "Browse...");
         BrowsePythonBtn.Content = L.T("浏览...", "Browse...");
-        GenerateStubBtn.Content = L.T("生成 vapoursynth.pyi 存根", "Generate vapoursynth.pyi Stub");
-        RuntimeHintText.Text = L.T("修改运行时路径并保存后将自动重启 Worker 进程。", "Changing runtime paths restarts the Worker on Save.");
+        GenerateStubBtn.Content = L.T("生成 vapoursynth.pyi 类型提示", "Generate vapoursynth.pyi Stub");
+        RuntimeHintText.Text = L.T("修改运行时路径并保存后将自动重启预览引擎。", "Changing runtime paths restarts the preview engine on Save.");
         SecFileAssocText.Text = L.T("系统文件关联（当前用户，免管理员权限）", "File Association (Current User, No Admin)");
-        ShowSendToFeCheck.Content = L.T("在编辑器工具栏显示“发送到 FE (F9)”按钮", "Show 'Encode (F9)' button in editor toolbar");
-        LblFePipe.Text = L.T("联动管道名称", "Bridge Pipe Name");
+        ShowSendToFeCheck.Content = L.T("启用 FlowEncode 联动（在工具栏显示 F9 压制按钮）", "Enable FlowEncode integration (show Encode F9 button)");
+        LblFePipe.Text = L.T("通信通道名称", "Bridge Channel");
 
         ResetBtn.Content = L.T("恢复默认", "Reset Defaults");
         CancelBtn.Content = L.T("取消", "Cancel");
@@ -103,7 +107,18 @@ public sealed partial class SettingsWindow : Window
         box.SelectedIndex = fallback;
     }
 
-    private void OnResetDefaultsClicked(object? sender, RoutedEventArgs e) => LoadValues(new AppSettings());
+    private void OnShowSendToFeChanged(object? sender, RoutedEventArgs e) => UpdateFePipeRowVisibility();
+
+    private void UpdateFePipeRowVisibility()
+    {
+        FePipeRow.IsVisible = _feConnected || ShowSendToFeCheck.IsChecked == true;
+    }
+
+    private void OnResetDefaultsClicked(object? sender, RoutedEventArgs e)
+    {
+        LoadValues(new AppSettings());
+        UpdateFePipeRowVisibility();
+    }
 
     private async void OnBrowseVsLibClicked(object? sender, RoutedEventArgs e)
     {
@@ -159,7 +174,7 @@ public sealed partial class SettingsWindow : Window
             var written = _generateStubCallback();
             RuntimeHintText.Text = !string.IsNullOrWhiteSpace(written)
                 ? L.T($"已生成类型存根：{written}", $"Generated stub: {written}")
-                : L.T("暂无已内省的插件，请等待 Worker 就绪后再试。", "No introspected plugins yet; wait for Worker ready.");
+                : L.T("暂无已加载的插件信息，请等待预览引擎就绪后再试。", "No loaded plugin info yet; wait for engine ready.");
         }
         catch (Exception ex)
         {

@@ -19,6 +19,7 @@ public sealed partial class ConfirmSaveDialog : Window
     public ConfirmSaveDialog(string documentName)
     {
         InitializeComponent();
+        PlatformWindowHelper.ConfigureWindowSurface(this);
         Title = L.T("未保存的更改 — VSScope", "Unsaved Changes — VSScope");
         HeadingText.Text = L.T("是否保存更改？", "Save changes?");
         MessageText.Text = L.T(
