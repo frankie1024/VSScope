@@ -248,9 +248,10 @@ public sealed partial class PreviewWindow : Window
             ScheduleActiveFrameRender();
         };
 
-        AddHandler(DragDrop.DragEnterEvent, OnFileDragOver, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Tunnel, handledEventsToo: true);
+        // Avalonia DragDrop events only route via Bubble (never Tunnel).
+        AddHandler(DragDrop.DragEnterEvent, OnFileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Bubble, handledEventsToo: true);
         KeyDown += OnWindowKeyDown;
         KeyUp += OnWindowKeyUp;
         AddHandler(InputElement.KeyDownEvent, OnPreviewInputEnterKeyDown, RoutingStrategies.Bubble, handledEventsToo: true);

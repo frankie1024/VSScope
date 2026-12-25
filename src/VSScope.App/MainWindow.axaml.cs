@@ -273,10 +273,10 @@ public sealed partial class MainWindow : AppWindow
         // so listen to PointerPressed with handledEventsToo: true after TextBox updates SelectionStart.
         LogTextBox.AddHandler(InputElement.PointerPressedEvent, OnLogPointerPressed, RoutingStrategies.Bubble, handledEventsToo: true);
 
-        // Intercept OS file drops on Tunnel BEFORE AvaloniaEdit's TextArea rejects non-text drags.
-        AddHandler(DragDrop.DragEnterEvent, OnFileDragOver, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Tunnel, handledEventsToo: true);
+        // Avalonia DragDrop events only route via Bubble (never Tunnel); handledEventsToo ensures file drops work even over AvaloniaEdit's TextArea.
+        AddHandler(DragDrop.DragEnterEvent, OnFileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Bubble, handledEventsToo: true);
         KeyDown += OnWindowKeyDown;
         Closing += OnWindowClosing;
         PositionChanged += (_, _) => CaptureNormalGeometry();
@@ -365,6 +365,7 @@ public sealed partial class MainWindow : AppWindow
         editor.Options.ConvertTabsToSpaces = true;
         editor.Options.IndentationSize = 4;
         editor.Options.HighlightCurrentLine = true;
+        DragDrop.SetAllowDrop(editor.TextArea, true);
     }
 
     private ScriptDocument RestoreWorkspaceSessionOrCreateDefault()
