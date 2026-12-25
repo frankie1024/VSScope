@@ -386,6 +386,7 @@ pub struct VulkanVideoPipeline {
     alpha_img: DeviceImage2D,
     out_img: DeviceImage2D,
     out_img_fp16: DeviceImage2D,
+    export_img: DeviceImage2D,
     slot_a_img: DeviceImage2D,
     slot_b_img: DeviceImage2D,
     pinned_img: Option<DeviceImage2D>,
@@ -869,6 +870,16 @@ impl VulkanVideoPipeline {
                 vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_SRC,
             )?
         };
+        let export_img = unsafe {
+            DeviceImage2D::create(
+                &device,
+                &mem_props,
+                16,
+                16,
+                vk::Format::R8G8B8A8_UNORM,
+                vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_SRC,
+            )?
+        };
         let slot_usage = vk::ImageUsageFlags::STORAGE
             | vk::ImageUsageFlags::SAMPLED
             | vk::ImageUsageFlags::TRANSFER_SRC
@@ -921,6 +932,7 @@ impl VulkanVideoPipeline {
             alpha_img,
             out_img,
             out_img_fp16,
+            export_img,
             slot_a_img,
             slot_b_img,
             pinned_img: None,
@@ -1864,6 +1876,29 @@ impl VulkanVideoPipeline {
         let len = (width as usize) * (height as usize) * 4;
         assert!(len <= self.readback_buf.size as usize, "readback slice exceeds buffer");
         unsafe { std::slice::from_raw_parts(self.readback_buf.mapped, len) }
+    }
+
+    /// Renders a single frame through the full GPU WYSIWYG pipeline (HDR ToneMap, subpixel shift,
+    /// separate fields, display filter, alpha) into a dedicated scratch image for PNG export
+    /// without disturbing active Zero-Copy OR SHM preview state.
+    pub fn render_frame_export_rgba(
+        &mut self,
+        frame: &VsFrameRef,
+        alpha_frame: Option<&VsFrameRef>,
+        color: &FrameColorProps,
+        view: &RenderViewParams,
+    ) -> Result<(u32, u32, Vec<u8>), GpuError> {
+        let prev_ext = self.last_out_is_external;
+        let prev_dims = self.last_out_dims;
+        let w = frame.width(0);
+        let h = frame.height(0);
+        std::mem::swap(&mut self.out_img, &mut self.export_img);
+        let res = self.render_frame_internal(frame, alpha_frame, None, color, view, false, true, false);
+        std::mem::swap(&mut self.out_img, &mut self.export_img);
+        self.last_out_is_external = prev_ext;
+        self.last_out_dims = prev_dims;
+        res?;
+        Ok((w, h, self.output_rgba_slice(w, h).to_vec()))
     }
 
     pub fn has_pinned_snapshot(&self) -> bool {
@@ -3173,6 +3208,7 @@ impl Drop for VulkanVideoPipeline {
             self.alpha_img.destroy(&self.device);
             self.out_img.destroy(&self.device);
             self.out_img_fp16.destroy(&self.device);
+            self.export_img.destroy(&self.device);
             self.slot_a_img.destroy(&self.device);
             self.slot_b_img.destroy(&self.device);
             self.device.destroy_descriptor_pool(self.desc_pool, None);

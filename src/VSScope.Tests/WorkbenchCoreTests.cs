@@ -1033,4 +1033,133 @@ public sealed class WorkbenchCoreTests
         Assert.Contains("__vsscope_qc_outs.get(2)", wrappedImg);
         Assert.Contains("is_img=True", wrappedImg);
     }
+
+    [Fact]
+    public void Phase3_DpapiAuth_SlowPicsMeta_RepairWizard_StubGen_And_Mpls()
+    {
+        // 1. SlowPicsAuthStore DPAPI round-trip (no plaintext password on disk)
+        var authPath = Path.Combine(Path.GetTempPath(), $"vsscope_auth_{Guid.NewGuid():N}.json");
+        try
+        {
+            SlowPicsAuthStore.Save("alice", "s3cr3t!Pass", authPath);
+            var rawJson = File.ReadAllText(authPath);
+            Assert.Contains("alice", rawJson);
+            Assert.DoesNotContain("s3cr3t!Pass", rawJson);
+            var loaded = SlowPicsAuthStore.Load(authPath);
+            Assert.NotNull(loaded);
+            Assert.Equal("alice", loaded!.Username);
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.Equal("s3cr3t!Pass", loaded.Password);
+            }
+            SlowPicsAuthStore.Clear(authPath);
+            Assert.False(File.Exists(authPath));
+        }
+        finally
+        {
+            if (File.Exists(authPath)) File.Delete(authPath);
+        }
+
+        // 2. SlowPicsUploader payload with TMDB ID, tags & removeAfter
+        var req = new SlowPicsUploadRequest(
+            "Test Collection",
+            [
+                new SlowPicsSourceGroup("Source", [new SlowPicsImageItem("a.png", 10, "00:00:00.417")]),
+                new SlowPicsSourceGroup("Encode", [new SlowPicsImageItem("b.png", 10, "00:00:00.417")])
+            ],
+            IsPublic: true,
+            IsNsfw: false,
+            RemoveAfterDays: 30,
+            TmdbId: "MOVIE_12345",
+            Tags: ["anime", "1080p"]);
+        var payload = SlowPicsUploader.BuildCreatePayload(req, "browser-1", new Dictionary<string, string>());
+        Assert.Equal("30", payload["removeAfter"]);
+        Assert.Equal("MOVIE_12345", payload["tmdbId"]);
+        Assert.Equal("anime", payload["tags[0]"]);
+        Assert.Equal("1080p", payload["tags[1]"]);
+
+        // 3. Repair Wizard: edgefixer.Continuity + QTGMC + AA + Deband (multi-line imports must NOT duplicate!)
+        const string baseScript = "import vapoursynth as vs\ncore = vs.core\nsrc = core.std.BlankClip()\nsrc.set_output(0)\n";
+        var edgeReport = new DirtyEdgeReport(new CropRect(0, 0, 8, 8), 2, 2, 1, 1, 0.95, 24, "dirty");
+        var wizOpts = new RepairWizardOptions(
+            edgeReport,
+            DirtyEdgeRepairMode.EdgeFixerContinuity,
+            RepairAaPreset.Eedi3,
+            RepairDebandPreset.NeoF3kdb,
+            RepairDeinterlacePreset.Qtgmc);
+        var wiz = RepairScriptBuilder.ApplyWizard(baseScript, 0, wizOpts);
+        Assert.Contains("import havsfunc as haf", wiz.UpdatedScript);
+        Assert.Contains("from vsaa import Eedi3", wiz.UpdatedScript);
+        Assert.Contains("core.edgefixer.Continuity(repaired, left=2, top=1, right=2, bottom=1)", wiz.UpdatedScript);
+        Assert.Contains("Eedi3().aa(repaired)", wiz.UpdatedScript);
+        Assert.Contains("core.neo_f3kdb.Deband(repaired", wiz.UpdatedScript);
+        // Re-applying wizard must NOT duplicate either import line
+        var wiz2 = RepairScriptBuilder.ApplyWizard(wiz.UpdatedScript, 0, wizOpts);
+        Assert.Equal(1, wiz2.UpdatedScript.Split("import havsfunc as haf").Length - 1);
+        Assert.Equal(1, wiz2.UpdatedScript.Split("from vsaa import Eedi3").Length - 1);
+
+        // 4. VapourSynthStubGenerator generates typed vapoursynth.pyi for both Core and bound VideoNode
+        PluginDescriptor[] fakePlugins =
+        [
+            new("std", "com.vapoursynth.std", "Standard",
+            [
+                new("CropRel", "clip:vnode;left:int:opt;right:int:opt;from:int:opt;", "clip:vnode;")
+            ])
+        ];
+        var stub = VapourSynthStubGenerator.Generate(fakePlugins);
+        Assert.Contains("class _Plugin_std:", stub);
+        Assert.Contains("class _BoundPlugin_std:", stub);
+        Assert.Contains("def CropRel(self, clip: VideoNode, left: int | None = ..., right: int | None = ..., from_: int | None = ...) -> VideoNode: ...", stub);
+        Assert.Contains("def CropRel(self, left: int | None = ..., right: int | None = ..., from_: int | None = ...) -> VideoNode: ...", stub);
+        Assert.Contains("std: _BoundPlugin_std", stub);
+        Assert.Contains("std: _Plugin_std", stub);
+
+        // 5. BuiltInSnippets dependency check + localization
+        var debandSnippet = UserLibraryStore.BuiltInSnippets.First(s => s.Id == "builtin-deband");
+        Assert.False(string.IsNullOrWhiteSpace(debandSnippet.NameZh));
+        var missing = UserLibraryStore.GetMissingPlugins(debandSnippet, new HashSet<string>(["std", "resize"]));
+        Assert.Equal(["neo_f3kdb"], missing);
+        Assert.Empty(UserLibraryStore.GetMissingPlugins(debandSnippet, new HashSet<string>(["std", "neo_f3kdb"])));
+
+        // 6. Blu-ray MPLS binary playlist parser
+        var bdRoot = Path.Combine(Path.GetTempPath(), $"vsscope_bdmv_{Guid.NewGuid():N}");
+        try
+        {
+            var plDir = Path.Combine(bdRoot, "PLAYLIST");
+            var stDir = Path.Combine(bdRoot, "STREAM");
+            Directory.CreateDirectory(plDir);
+            Directory.CreateDirectory(stDir);
+            var seg1 = Path.Combine(stDir, "00001.m2ts");
+            var seg2 = Path.Combine(stDir, "00002.m2ts");
+            File.WriteAllBytes(seg1, [0]);
+            File.WriteAllBytes(seg2, [0]);
+
+            // Minimal valid MPLS0200 with 2 PlayItems at offset 40
+            var mplsBytes = new List<byte>();
+            mplsBytes.AddRange("MPLS0200"u8.ToArray());
+            mplsBytes.AddRange([0, 0, 0, 40]); // playListStart = 40
+            while (mplsBytes.Count < 40) mplsBytes.Add(0);
+            mplsBytes.AddRange([0, 0, 0, 30, 0, 0, 0, 2, 0, 0]); // len, reserved, numPlayItems=2, numSubPaths=0
+            // PlayItem 1: length=10, "00001", "M2TS", pad
+            mplsBytes.AddRange([0, 10]);
+            mplsBytes.AddRange("00001M2TS\0"u8.ToArray());
+            // PlayItem 2: length=10, "00002", "M2TS", pad
+            mplsBytes.AddRange([0, 10]);
+            mplsBytes.AddRange("00002M2TS\0"u8.ToArray());
+
+            var mplsPath = Path.Combine(plDir, "00000.mpls");
+            File.WriteAllBytes(mplsPath, mplsBytes.ToArray());
+
+            var extracted = RepairScriptBuilder.TryExtractMplsM2tsFiles(mplsPath);
+            Assert.Equal([seg1, seg2], extracted);
+            var draft = RepairScriptBuilder.BuildMplsSourceDraft(mplsPath);
+            Assert.Contains("core.std.Splice(segments", draft);
+            Assert.Contains("00001.m2ts", draft);
+            Assert.Contains("00002.m2ts", draft);
+        }
+        finally
+        {
+            if (Directory.Exists(bdRoot)) Directory.Delete(bdRoot, recursive: true);
+        }
+    }
 }

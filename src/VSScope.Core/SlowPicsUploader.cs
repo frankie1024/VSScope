@@ -26,7 +26,9 @@ public sealed record SlowPicsUploadRequest(
     bool IsNsfw = false,
     int RemoveAfterDays = 0,
     string? Username = null,
-    string? Password = null);
+    string? Password = null,
+    string? TmdbId = null,
+    IReadOnlyList<string>? Tags = null);
 
 public sealed record SlowPicsUploadProgress(string Stage, int Completed, int Total, string? CollectionUrl = null);
 
@@ -208,7 +210,7 @@ public sealed partial class SlowPicsUploader
         return new SlowPicsUploadResult(url, created.Key, pending.Count, skipped, signedIn);
     }
 
-    internal static Dictionary<string, string> BuildCreatePayload(
+    public static Dictionary<string, string> BuildCreatePayload(
         SlowPicsUploadRequest request,
         string browserId,
         IReadOnlyDictionary<string, string> hashes)
@@ -225,6 +227,23 @@ public sealed partial class SlowPicsUploader
             ["removeAfter"] = request.RemoveAfterDays >= 1 ? request.RemoveAfterDays.ToString(CultureInfo.InvariantCulture) : string.Empty,
             ["browserId"] = browserId
         };
+
+        if (!string.IsNullOrWhiteSpace(request.TmdbId))
+        {
+            payload["tmdbId"] = request.TmdbId.Trim();
+        }
+        if (request.Tags is { Count: > 0 })
+        {
+            var tagIdx = 0;
+            foreach (var rawTag in request.Tags)
+            {
+                var t = rawTag?.Trim();
+                if (!string.IsNullOrWhiteSpace(t))
+                {
+                    payload[$"tags[{tagIdx++}]"] = t;
+                }
+            }
+        }
 
         if (isComparison)
         {

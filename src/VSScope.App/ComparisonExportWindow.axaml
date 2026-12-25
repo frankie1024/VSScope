@@ -2,10 +2,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="VSScope.App.ComparisonExportWindow"
         Icon="avares://VSScope/Assets/AppIcon.png"
-        Width="600"
-        Height="540"
-        MinWidth="520"
-        MinHeight="440"
+        Width="640"
+        Height="680"
+        MinWidth="540"
+        MinHeight="500"
         CanResize="True"
         WindowStartupLocation="CenterOwner"
         TransparencyLevelHint="Mica,AcrylicBlur,None"
@@ -20,6 +20,18 @@
     <Grid RowDefinitions="*,Auto" RowSpacing="12">
       <ScrollViewer Grid.Row="0">
         <StackPanel Spacing="12">
+          <!-- Output Selection & View Export Options -->
+          <StackPanel Spacing="6">
+            <TextBlock x:Name="SecOutputsText" FontWeight="SemiBold" FontSize="13.5" />
+            <WrapPanel x:Name="OutputsCheckPanel" Orientation="Horizontal" />
+            <WrapPanel Orientation="Horizontal" Margin="0,2,0,0">
+              <CheckBox x:Name="ApplyCurrentViewCheck" Margin="0,0,14,0" />
+              <CheckBox x:Name="BurnFrameInfoCheck" />
+            </WrapPanel>
+          </StackPanel>
+
+          <Border Height="1" Background="{DynamicResource CardBorderBrush}" />
+
           <!-- Naming Rules -->
           <StackPanel Spacing="6">
             <TextBlock x:Name="SecNamingText" FontWeight="SemiBold" FontSize="13.5" />
@@ -62,15 +74,34 @@
               <TextBlock x:Name="LblCollection" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="CollectionNameBox" Grid.Column="1" />
             </Grid>
-            <StackPanel Orientation="Horizontal" Spacing="16" Margin="112,0,0,0">
-              <CheckBox x:Name="SlowPicsPublicCheck" />
-              <CheckBox x:Name="SlowPicsNsfwCheck" Content="NSFW" />
-            </StackPanel>
+            <Grid ColumnDefinitions="112,*,8,120">
+              <TextBlock x:Name="LblTmdbTags" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <TextBox x:Name="TagsBox" Grid.Column="1" />
+              <TextBox x:Name="TmdbIdBox" Grid.Column="3" />
+            </Grid>
+            <Grid ColumnDefinitions="112,*,Auto">
+              <TextBlock x:Name="LblRemoveAfter" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <ComboBox x:Name="RemoveAfterComboBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0">
+                <ComboBoxItem x:Name="RemoveNeverItem" Tag="0" />
+                <ComboBoxItem x:Name="Remove1dItem" Tag="1" />
+                <ComboBoxItem x:Name="Remove7dItem" Tag="7" />
+                <ComboBoxItem x:Name="Remove30dItem" Tag="30" />
+                <ComboBoxItem x:Name="Remove180dItem" Tag="180" />
+              </ComboBox>
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" Margin="12,0,0,0" VerticalAlignment="Center">
+                <CheckBox x:Name="SlowPicsPublicCheck" />
+                <CheckBox x:Name="SlowPicsNsfwCheck" Content="NSFW" />
+              </StackPanel>
+            </Grid>
             <Grid ColumnDefinitions="112,*,8,*">
               <TextBlock x:Name="LblAccount" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="SlowPicsUserBox" Grid.Column="1" />
               <TextBox x:Name="SlowPicsPassBox" Grid.Column="3" PasswordChar="•" />
             </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="112,0,0,0">
+              <CheckBox x:Name="RememberAuthCheck" />
+              <Button x:Name="ClearSavedAuthBtn" Classes="subtle" Padding="6,2" FontSize="11" Click="OnClearSavedAuthClicked" />
+            </StackPanel>
           </StackPanel>
         </StackPanel>
       </ScrollViewer>

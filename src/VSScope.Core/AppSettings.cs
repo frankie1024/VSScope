@@ -35,6 +35,12 @@ public sealed record AppSettings
     [JsonPropertyName("cache_budget_mb")]
     public int CacheBudgetMb { get; init; } = 1024;
 
+    [JsonPropertyName("vs_script_lib_path")]
+    public string VsScriptLibPath { get; init; } = string.Empty;
+
+    [JsonPropertyName("python_executable_path")]
+    public string PythonExecutablePath { get; init; } = string.Empty;
+
     [JsonPropertyName("show_send_to_fe")]
     public bool ShowSendToFe { get; init; }
 
@@ -152,6 +158,8 @@ public static class AppSettingsStore
         DitherMode = s.DitherMode is "ordered" or "none" ? s.DitherMode : "ordered",
         DefaultTargetPeakNits = float.IsFinite(s.DefaultTargetPeakNits) ? Math.Clamp(s.DefaultTargetPeakNits, 50.0f, 1000.0f) : 203.0f,
         CacheBudgetMb = Math.Clamp(s.CacheBudgetMb, 128, 8192),
+        VsScriptLibPath = s.VsScriptLibPath?.Trim() ?? string.Empty,
+        PythonExecutablePath = s.PythonExecutablePath?.Trim() ?? string.Empty,
         FePipeName = string.IsNullOrWhiteSpace(s.FePipeName) ? FeBridgeClient.DefaultPipeName : s.FePipeName.Trim(),
         ComparisonNameTemplate = string.IsNullOrWhiteSpace(s.ComparisonNameTemplate) ? ComparisonNamingRule.DefaultTemplate : s.ComparisonNameTemplate.Trim(),
         RecentFiles = (s.RecentFiles ?? []).Where(static p => !string.IsNullOrWhiteSpace(p)).Distinct(PathComparer).Take(10).ToArray()

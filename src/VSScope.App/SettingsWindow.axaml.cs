@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using VSScope.Core;
 
 namespace VSScope.App;
@@ -7,16 +8,21 @@ namespace VSScope.App;
 public sealed partial class SettingsWindow : Window
 {
     private readonly AppSettings _initial;
+    private readonly Func<string?>? _generateStubCallback;
+    private readonly string? _activeVsLibPath;
 
     public AppSettings? SavedSettings { get; private set; }
 
-    public SettingsWindow() : this(new AppSettings()) { }
+    public SettingsWindow() : this(new AppSettings(), null, null) { }
 
-    public SettingsWindow(AppSettings current)
+    public SettingsWindow(AppSettings current, string? activeVsLibPath = null, Func<string?>? generateStubCallback = null)
     {
         _initial = AppSettingsStore.Normalize(current);
+        _activeVsLibPath = activeVsLibPath;
+        _generateStubCallback = generateStubCallback;
         InitializeComponent();
         FileAssocSectionBorder.IsVisible = FileAssociationHelper.IsSupported;
+        GenerateStubBtn.IsVisible = generateStubCallback is not null;
         ApplyLocalization();
         LoadValues(_initial);
         RefreshVpyAssociationStatus();
@@ -46,6 +52,17 @@ public sealed partial class SettingsWindow : Window
         LblCacheBudget.Text = L.T("Worker 帧缓存预算 (MB)", "Worker Frame Cache Budget (MB)");
 
         SecFeText.Text = L.T("FlowEncode 联动 (fe-bridge)", "FlowEncode Integration (fe-bridge)");
+        SecRuntimeText.Text = L.T("Python 与 VapourSynth 运行时", "Python & VapourSynth Runtime");
+        LblVsLib.Text = L.T("VSScript 库路径", "VSScript Library");
+        VsLibPathBox.Watermark = !string.IsNullOrWhiteSpace(_activeVsLibPath)
+            ? L.T($"自动检测：{_activeVsLibPath}", $"Auto: {_activeVsLibPath}")
+            : L.T("留空则自动搜索 vsscript.dll", "Leave empty to auto-detect vsscript.dll");
+        LblPythonExe.Text = L.T("Python 路径", "Python Path");
+        PythonExePathBox.Watermark = L.T("可选：便携版 python.exe 路径", "Optional: portable python.exe path");
+        BrowseVsLibBtn.Content = L.T("浏览...", "Browse...");
+        BrowsePythonBtn.Content = L.T("浏览...", "Browse...");
+        GenerateStubBtn.Content = L.T("生成 vapoursynth.pyi 存根", "Generate vapoursynth.pyi Stub");
+        RuntimeHintText.Text = L.T("修改运行时路径并保存后将自动重启 Worker 进程。", "Changing runtime paths restarts the Worker on Save.");
         SecFileAssocText.Text = L.T("系统文件关联（当前用户，免管理员权限）", "File Association (Current User, No Admin)");
         ShowSendToFeCheck.Content = L.T("在编辑器工具栏显示“发送到 FE (F9)”按钮", "Show 'Encode (F9)' button in editor toolbar");
         LblFePipe.Text = L.T("联动管道名称", "Bridge Pipe Name");
@@ -67,6 +84,8 @@ public sealed partial class SettingsWindow : Window
         SelectByTag(DitherModeBox, s.DitherMode, 0);
         TargetNitsBox.Value = (decimal)Math.Round(s.DefaultTargetPeakNits);
         CacheBudgetBox.Value = s.CacheBudgetMb;
+        VsLibPathBox.Text = s.VsScriptLibPath;
+        PythonExePathBox.Text = s.PythonExecutablePath;
         ShowSendToFeCheck.IsChecked = s.ShowSendToFe;
         FePipeBox.Text = s.FePipeName;
     }
@@ -85,6 +104,54 @@ public sealed partial class SettingsWindow : Window
     }
 
     private void OnResetDefaultsClicked(object? sender, RoutedEventArgs e) => LoadValues(new AppSettings());
+
+    private async void OnBrowseVsLibClicked(object? sender, RoutedEventArgs e)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = L.T("选择 vsscript.dll / libvapoursynth-script", "Select vsscript library"),
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("VSScript Library") { Patterns = ["vsscript.dll", "*.dll", "*.so*"] },
+                FilePickerFileTypes.All
+            ]
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path)) VsLibPathBox.Text = path;
+    }
+
+    private async void OnBrowsePythonClicked(object? sender, RoutedEventArgs e)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = L.T("选择 python.exe", "Select python executable"),
+            AllowMultiple = false,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("Python Executable") { Patterns = ["python*.exe", "python*"] },
+                FilePickerFileTypes.All
+            ]
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrWhiteSpace(path)) PythonExePathBox.Text = path;
+    }
+
+    private void OnGenerateStubClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_generateStubCallback is null) return;
+        try
+        {
+            var written = _generateStubCallback();
+            RuntimeHintText.Text = !string.IsNullOrWhiteSpace(written)
+                ? L.T($"已生成类型存根：{written}", $"Generated stub: {written}")
+                : L.T("暂无已内省的插件，请等待 Worker 就绪后再试。", "No introspected plugins yet; wait for Worker ready.");
+        }
+        catch (Exception ex)
+        {
+            RuntimeHintText.Text = $"⚠ {ex.Message}";
+        }
+    }
 
     private void RefreshVpyAssociationStatus(string? overrideMessage = null)
     {
@@ -123,6 +190,8 @@ public sealed partial class SettingsWindow : Window
             DitherMode = (DitherModeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "ordered",
             DefaultTargetPeakNits = (float)(TargetNitsBox.Value ?? 203m),
             CacheBudgetMb = (int)(CacheBudgetBox.Value ?? 1024m),
+            VsScriptLibPath = VsLibPathBox.Text?.Trim() ?? string.Empty,
+            PythonExecutablePath = PythonExePathBox.Text?.Trim() ?? string.Empty,
             ShowSendToFe = ShowSendToFeCheck.IsChecked == true,
             FePipeName = FePipeBox.Text ?? FeBridgeClient.DefaultPipeName
         });

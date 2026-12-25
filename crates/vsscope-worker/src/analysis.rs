@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use vsscope_proto::{SampleTarget, SampledComparisonFrame, WorstFrameEntry};
 use vsscope_vs_sys::ffi::{ST_FLOAT, ST_INTEGER};
 use vsscope_vs_sys::{VsError, VsFrameRef, VsScriptSession};
@@ -10,6 +12,7 @@ pub struct SampleComparisonOutput {
 pub struct WorstScanOutput {
     pub sampled_frames: u32,
     pub avg_psnr_db: f64,
+    pub avg_ssim: f64,
     pub worst: Vec<WorstFrameEntry>,
 }
 
@@ -19,10 +22,12 @@ pub struct AlignOutput {
     pub shift_y: f32,
     pub mae_before: f64,
     pub mae_after: f64,
+    pub drift_frames_per_1000: f64,
 }
 
 /// Scans evenly spaced overlapping frames between Output A and Output B on Plane 0 (0..255 scale)
-/// and returns the lowest-PSNR / highest-MAE frames for rapid visual quality inspection.
+/// and returns the lowest-PSNR or lowest-SSIM frames for rapid visual quality inspection.
+#[allow(clippy::too_many_arguments)]
 pub fn scan_worst_frames(
     session: &VsScriptSession,
     output_a: i32,
@@ -30,6 +35,9 @@ pub fn scan_worst_frames(
     offset_b: i32,
     sample_count: u32,
     top_k: u32,
+    skip_intro_pct: f32,
+    skip_outro_pct: f32,
+    metric: &str,
 ) -> Result<WorstScanOutput, VsError> {
     let outputs = session.outputs();
     let out_a = outputs
@@ -45,6 +53,7 @@ pub fn scan_worst_frames(
         return Ok(WorstScanOutput {
             sampled_frames: 0,
             avg_psnr_db: 0.0,
+            avg_ssim: 0.0,
             worst: Vec::new(),
         });
     }
@@ -55,57 +64,79 @@ pub fn scan_worst_frames(
         return Ok(WorstScanOutput {
             sampled_frames: 0,
             avg_psnr_db: 0.0,
+            avg_ssim: 0.0,
             worst: Vec::new(),
         });
     }
-    let min_a = min_a as u32;
-    let max_a = (out_a.num_frames - 1).min(max_a_from_b as u32);
-    let span = max_a - min_a;
+    let raw_min = min_a as u32;
+    let raw_max = (out_a.num_frames - 1).min(max_a_from_b as u32);
+    let raw_span = raw_max - raw_min;
+
+    let intro_pct = if skip_intro_pct.is_finite() { skip_intro_pct.clamp(0.0, 45.0) } else { 0.0 };
+    let outro_pct = if skip_outro_pct.is_finite() { skip_outro_pct.clamp(0.0, 45.0) } else { 0.0 };
+    let skip_start = ((raw_span as f64) * (intro_pct as f64 / 100.0)).round() as u32;
+    let skip_end = ((raw_span as f64) * (outro_pct as f64 / 100.0)).round() as u32;
+    let (eff_min, eff_max) = if raw_min.saturating_add(skip_start) < raw_max.saturating_sub(skip_end) {
+        (raw_min + skip_start, raw_max - skip_end)
+    } else {
+        (raw_min, raw_max)
+    };
+
+    let span = eff_max - eff_min;
     let total_valid = span + 1;
-    let count = sample_count.clamp(1, 240).min(total_valid);
+    let count = sample_count.clamp(1, 300).min(total_valid);
 
     let mut entries = Vec::with_capacity(count as usize);
     let mut psnr_sum = 0.0f64;
+    let mut ssim_sum = 0.0f64;
 
     for i in 0..count {
         let frame_a = if count == 1 {
-            min_a + span / 2
+            eff_min + span / 2
         } else {
-            min_a + ((span as u64 * i as u64) / (count as u64 - 1)) as u32
+            eff_min + ((span as u64 * i as u64) / (count as u64 - 1)) as u32
         };
         let frame_b = (frame_a as i64 + offset_b as i64) as u32;
         let fa = session.get_frame(output_a, frame_a)?;
         let fb = session.get_frame(output_b, frame_b)?;
-        let (psnr_db, mae, max_diff) = compare_plane0_metrics(&fa, &fb);
+        let (psnr_db, mae, max_diff, ssim) = compare_plane0_metrics(&fa, &fb);
         psnr_sum += psnr_db;
+        ssim_sum += ssim;
         entries.push(WorstFrameEntry {
             frame_a,
             frame_b,
             psnr_db,
             mae,
             max_diff,
+            ssim,
         });
     }
 
-    entries.sort_by(|a, b| {
-        a.psnr_db
-            .total_cmp(&b.psnr_db)
-            .then_with(|| b.mae.total_cmp(&a.mae))
-    });
+    if metric.eq_ignore_ascii_case("ssim") {
+        entries.sort_by(|a, b| {
+            a.ssim
+                .total_cmp(&b.ssim)
+                .then_with(|| a.psnr_db.total_cmp(&b.psnr_db))
+        });
+    } else {
+        entries.sort_by(|a, b| {
+            a.psnr_db
+                .total_cmp(&b.psnr_db)
+                .then_with(|| b.mae.total_cmp(&a.mae))
+        });
+    }
     entries.truncate(top_k.clamp(1, 30) as usize);
 
     Ok(WorstScanOutput {
         sampled_frames: count,
-        avg_psnr_db: if count > 0 {
-            psnr_sum / count as f64
-        } else {
-            0.0
-        },
+        avg_psnr_db: if count > 0 { psnr_sum / count as f64 } else { 0.0 },
+        avg_ssim: if count > 0 { ssim_sum / count as f64 } else { 0.0 },
         worst: entries,
     })
 }
 
-/// Estimates temporal frame offset (ΔB) and fractional spatial shift (dx, dy) so B(x+dx, y+dy) matches A(x, y).
+/// Estimates temporal frame offset (ΔB, up to ±1200 frames via two-stage coarse-to-fine search),
+/// fractional spatial shift (dx, dy down to 0.05 px), and temporal drift across clip length.
 pub fn align_clips(
     session: &VsScriptSession,
     output_a: i32,
@@ -131,33 +162,28 @@ pub fn align_clips(
             shift_y: 0.0,
             mae_before: 0.0,
             mae_after: 0.0,
+            drift_frames_per_1000: 0.0,
         });
     }
 
     let fa_idx = frame_a.min(out_a.num_frames - 1);
     let fa = session.get_frame(output_a, fa_idx)?;
-    let max_dt = max_temporal_offset.clamp(0, 30);
+    let max_dt = max_temporal_offset.clamp(0, 1200);
     let max_sp = max_spatial_shift.clamp(0, 16);
 
-    let mut best_dt = 0i32;
-    let mut best_dt_mae = f64::INFINITY;
-
-    for dt in -max_dt..=max_dt {
-        let fb_i64 = fa_idx as i64 + dt as i64;
-        if fb_i64 < 0 || fb_i64 >= out_b.num_frames as i64 {
-            continue;
-        }
-        let fb = session.get_frame(output_b, fb_i64 as u32)?;
-        let mae = shifted_plane0_mae(&fa, &fb, 0, 0, max_sp, 4);
-        if mae < best_dt_mae - 1e-6 || ((mae - best_dt_mae).abs() <= 1e-6 && dt.abs() < best_dt.abs()) {
-            best_dt_mae = mae;
-            best_dt = dt;
-        }
-    }
+    let best_dt = find_best_temporal_offset(
+        session,
+        &fa,
+        fa_idx,
+        output_b,
+        out_b.num_frames,
+        max_dt,
+        max_sp,
+    )?;
 
     let best_fb_idx = (fa_idx as i64 + best_dt as i64).clamp(0, out_b.num_frames as i64 - 1) as u32;
     let fb_best = session.get_frame(output_b, best_fb_idx)?;
-    // Measure mae_before on the exact same spatial grid as mae_after (step_mul=2).
+
     let mae_before = if fa_idx < out_b.num_frames {
         if best_dt == 0 {
             shifted_plane0_mae(&fa, &fb_best, 0, 0, max_sp, 2)
@@ -178,7 +204,8 @@ pub fn align_clips(
         for dx in -max_sp..=max_sp {
             let mae = shifted_plane0_mae(&fa, &fb_best, dx, dy, max_sp, 2);
             if mae < best_sp_mae - 1e-6
-                || ((mae - best_sp_mae).abs() <= 1e-6 && (dx.abs() + dy.abs()) < (best_dx.abs() + best_dy.abs()))
+                || ((mae - best_sp_mae).abs() <= 1e-6
+                    && (dx.abs() + dy.abs()) < (best_dx.abs() + best_dy.abs()))
             {
                 best_sp_mae = mae;
                 best_dx = dx;
@@ -187,31 +214,241 @@ pub fn align_clips(
         }
     }
 
+    // Refine subpixel shift down to 0.05 px via bilinear coordinate search around (best_dx, best_dy)
     let mut shift_x = best_dx as f32;
     let mut shift_y = best_dy as f32;
     if max_sp > 0 && best_sp_mae.is_finite() && best_sp_mae > 1e-4 {
-        let sub_margin = max_sp + 1;
-        let ec = shifted_plane0_mae(&fa, &fb_best, best_dx, best_dy, sub_margin, 2);
-        let ex_m = shifted_plane0_mae(&fa, &fb_best, best_dx - 1, best_dy, sub_margin, 2);
-        let ex_p = shifted_plane0_mae(&fa, &fb_best, best_dx + 1, best_dy, sub_margin, 2);
-        if ec.is_finite() && ex_m.is_finite() && ex_p.is_finite() {
-            shift_x += parabolic_subpixel(ex_m, ec, ex_p);
+        let sub_margin = max_sp + 2;
+        let mut best_sub_mae = shifted_plane0_mae_bilinear(&fa, &fb_best, shift_x as f64, shift_y as f64, sub_margin, 2);
+        for step in [0.25f32, 0.05f32] {
+            let mut improved = true;
+            let mut iters = 0;
+            while improved && iters < 6 {
+                improved = false;
+                iters += 1;
+                let base_x = shift_x;
+                let base_y = shift_y;
+                for oy in [-1, 0, 1] {
+                    for ox in [-1, 0, 1] {
+                        if ox == 0 && oy == 0 {
+                            continue;
+                        }
+                        let cx = base_x + ox as f32 * step;
+                        let cy = base_y + oy as f32 * step;
+                        if (cx - best_dx as f32).abs() > 0.75 || (cy - best_dy as f32).abs() > 0.75 {
+                            continue;
+                        }
+                        let m = shifted_plane0_mae_bilinear(&fa, &fb_best, cx as f64, cy as f64, sub_margin, 2);
+                        if m < best_sub_mae - 1e-5 {
+                            best_sub_mae = m;
+                            shift_x = cx;
+                            shift_y = cy;
+                            improved = true;
+                        }
+                    }
+                }
+            }
         }
+        best_sp_mae = best_sp_mae.min(best_sub_mae);
+    }
 
-        let ey_m = shifted_plane0_mae(&fa, &fb_best, best_dx, best_dy - 1, sub_margin, 2);
-        let ey_p = shifted_plane0_mae(&fa, &fb_best, best_dx, best_dy + 1, sub_margin, 2);
-        if ec.is_finite() && ey_m.is_finite() && ey_p.is_finite() {
-            shift_y += parabolic_subpixel(ey_m, ec, ey_p);
+    // Estimate temporal drift across clip span bounded strictly within valid overlap for best_dt
+    let mut drift_per_1000 = 0.0f64;
+    let ov_min_a = (-i64::from(best_dt)).max(0) as u32;
+    let ov_max_a_i64 = (out_b.num_frames as i64 - 1 - i64::from(best_dt)).min(out_a.num_frames as i64 - 1);
+    if ov_max_a_i64 > ov_min_a as i64 + 300 {
+        let ov_max_a = ov_max_a_i64 as u32;
+        let dist_lo = fa_idx.saturating_sub(ov_min_a);
+        let dist_hi = ov_max_a.saturating_sub(fa_idx);
+        let far_candidate = if dist_hi >= dist_lo {
+            ov_max_a.saturating_sub((ov_max_a - ov_min_a) / 10).max(fa_idx)
+        } else {
+            ov_min_a.saturating_add((ov_max_a - ov_min_a) / 10).min(fa_idx)
+        };
+        let delta_frames = far_candidate as i64 - fa_idx as i64;
+        if delta_frames.abs() >= 200
+            && let Ok(fa2) = session.get_frame(output_a, far_candidate)
+        {
+            let drift_radius = ((delta_frames.abs() / 300).clamp(8, 60)) as i32;
+            let fb2_base_idx = (far_candidate as i64 + best_dt as i64).clamp(0, out_b.num_frames as i64 - 1) as u32;
+            let base_mae = session
+                .get_frame(output_b, fb2_base_idx)
+                .map(|fb2| shifted_plane0_mae(&fa2, &fb2, 0, 0, max_sp, 4))
+                .unwrap_or(f64::INFINITY);
+            if let Ok((dt2, mae2)) = find_local_temporal_offset_with_mae(
+                session,
+                &fa2,
+                far_candidate,
+                output_b,
+                out_b.num_frames,
+                best_dt,
+                drift_radius,
+                max_sp,
+            ) && dt2 != best_dt
+                && mae2 + 0.25 < base_mae
+            {
+                drift_per_1000 = ((dt2 - best_dt) as f64 * 1000.0) / (delta_frames as f64);
+                drift_per_1000 = (drift_per_1000 * 100.0).round() / 100.0;
+            }
         }
     }
 
     Ok(AlignOutput {
         frame_offset_b: best_dt,
-        shift_x: (shift_x * 100.0).round() / 100.0,
-        shift_y: (shift_y * 100.0).round() / 100.0,
+        shift_x: (shift_x * 20.0).round() / 20.0,
+        shift_y: (shift_y * 20.0).round() / 20.0,
         mae_before: sanitize_f64(mae_before),
         mae_after: sanitize_f64(best_sp_mae),
+        drift_frames_per_1000: sanitize_f64(drift_per_1000),
     })
+}
+
+fn find_best_temporal_offset(
+    session: &VsScriptSession,
+    fa: &VsFrameRef,
+    fa_idx: u32,
+    output_b: i32,
+    b_num_frames: u32,
+    max_dt: i32,
+    max_sp: i32,
+) -> Result<i32, VsError> {
+    if max_dt == 0 {
+        return Ok(0);
+    }
+    if max_dt <= 40 {
+        return find_local_temporal_offset(session, fa, fa_idx, output_b, b_num_frames, 0, max_dt, max_sp);
+    }
+
+    // Two-stage coarse-to-fine search for wide offsets (up to ±1200 frames)
+    let sig_a = extract_luma_signature(fa);
+    let coarse_step = (max_dt / 45).clamp(2, 12);
+    let mut coarse_scores: Vec<(f64, i32)> = Vec::new();
+    let mut dt = -max_dt;
+    while dt <= max_dt {
+        let fb_i64 = fa_idx as i64 + dt as i64;
+        if fb_i64 >= 0 && fb_i64 < b_num_frames as i64 {
+            let fb = session.get_frame(output_b, fb_i64 as u32)?;
+            let sig_b = extract_luma_signature(&fb);
+            let dist = signature_l1(&sig_a, &sig_b);
+            coarse_scores.push((dist, dt));
+        }
+        dt += coarse_step;
+    }
+    // Always include dt=0 as a seed
+    if fa_idx < b_num_frames && !coarse_scores.iter().any(|&(_, d)| d == 0) {
+        let fb = session.get_frame(output_b, fa_idx)?;
+        coarse_scores.push((signature_l1(&sig_a, &extract_luma_signature(&fb)), 0));
+    }
+
+    coarse_scores.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.abs().cmp(&b.1.abs())));
+    let mut checked = HashSet::new();
+    let mut best_dt = 0i32;
+    let mut best_mae = f64::INFINITY;
+
+    for &(_, center_dt) in coarse_scores.iter().take(6) {
+        for cand in (center_dt - coarse_step).max(-max_dt)..=(center_dt + coarse_step).min(max_dt) {
+            if !checked.insert(cand) {
+                continue;
+            }
+            let fb_i64 = fa_idx as i64 + cand as i64;
+            if fb_i64 < 0 || fb_i64 >= b_num_frames as i64 {
+                continue;
+            }
+            let fb = session.get_frame(output_b, fb_i64 as u32)?;
+            let mae = shifted_plane0_mae(fa, &fb, 0, 0, max_sp, 4);
+            if mae < best_mae - 1e-6 || ((mae - best_mae).abs() <= 1e-6 && cand.abs() < best_dt.abs()) {
+                best_mae = mae;
+                best_dt = cand;
+            }
+        }
+    }
+
+    Ok(best_dt)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn find_local_temporal_offset(
+    session: &VsScriptSession,
+    fa: &VsFrameRef,
+    fa_idx: u32,
+    output_b: i32,
+    b_num_frames: u32,
+    center_dt: i32,
+    radius: i32,
+    max_sp: i32,
+) -> Result<i32, VsError> {
+    Ok(find_local_temporal_offset_with_mae(
+        session, fa, fa_idx, output_b, b_num_frames, center_dt, radius, max_sp,
+    )?
+    .0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn find_local_temporal_offset_with_mae(
+    session: &VsScriptSession,
+    fa: &VsFrameRef,
+    fa_idx: u32,
+    output_b: i32,
+    b_num_frames: u32,
+    center_dt: i32,
+    radius: i32,
+    max_sp: i32,
+) -> Result<(i32, f64), VsError> {
+    let mut best_dt = center_dt;
+    let mut best_mae = f64::INFINITY;
+    for dt in (center_dt - radius)..=(center_dt + radius) {
+        let fb_i64 = fa_idx as i64 + dt as i64;
+        if fb_i64 < 0 || fb_i64 >= b_num_frames as i64 {
+            continue;
+        }
+        let fb = session.get_frame(output_b, fb_i64 as u32)?;
+        let mae = shifted_plane0_mae(fa, &fb, 0, 0, max_sp, 4);
+        if mae < best_mae - 1e-6
+            || ((mae - best_mae).abs() <= 1e-6 && (dt - center_dt).abs() < (best_dt - center_dt).abs())
+        {
+            best_mae = mae;
+            best_dt = dt;
+        }
+    }
+    Ok((best_dt, best_mae))
+}
+
+/// Computes a 16x16 block-averaged luma signature (4x4 samples per cell) so coarse temporal
+/// matching remains robust against 2-12px spatial shifts and film grain.
+fn extract_luma_signature(frame: &VsFrameRef) -> [f32; 256] {
+    let mut sig = [0.0f32; 256];
+    let Some(view) = Plane0View::from_frame(frame) else {
+        return sig;
+    };
+    if view.w == 0 || view.h == 0 {
+        return sig;
+    }
+    for gy in 0..16 {
+        let y0 = (gy * view.h) / 16;
+        let y1 = (((gy + 1) * view.h) / 16).max(y0 + 1);
+        for gx in 0..16 {
+            let x0 = (gx * view.w) / 16;
+            let x1 = (((gx + 1) * view.w) / 16).max(x0 + 1);
+            let mut sum = 0.0f64;
+            for sy in 0..4 {
+                let y = (y0 + ((sy * 2 + 1) * (y1 - y0)) / 8).min(view.h - 1);
+                for sx in 0..4 {
+                    let x = (x0 + ((sx * 2 + 1) * (x1 - x0)) / 8).min(view.w - 1);
+                    sum += view.read_255(x, y);
+                }
+            }
+            sig[gy * 16 + gx] = (sum / 16.0) as f32;
+        }
+    }
+    sig
+}
+
+fn signature_l1(a: &[f32; 256], b: &[f32; 256]) -> f64 {
+    let mut sum = 0.0f64;
+    for i in 0..256 {
+        sum += (a[i] - b[i]).abs() as f64;
+    }
+    sum / 256.0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -227,6 +464,10 @@ pub fn sample_comparison_frames(
     picture_types: &[String],
     require_same_pict_type: bool,
     skip_combed: bool,
+    seed: Option<u64>,
+    min_spacing: u32,
+    exclude_frames: &[u32],
+    time_sync: bool,
 ) -> Result<SampleComparisonOutput, VsError> {
     let outputs = session.outputs();
     let primary = outputs
@@ -259,6 +500,12 @@ pub fn sample_comparison_frames(
         .map(|s| s.trim().to_ascii_uppercase())
         .filter(|s| !s.is_empty())
         .collect();
+    let excluded: HashSet<u32> = exclude_frames.iter().copied().collect();
+    let primary_fps = if primary.fps_num > 0 && primary.fps_den > 0 {
+        primary.fps_num as f64 / primary.fps_den as f64
+    } else {
+        24.0
+    };
 
     let effective_targets: Vec<SampleTarget> = if targets.is_empty() {
         vec![SampleTarget {
@@ -269,19 +516,67 @@ pub fn sample_comparison_frames(
         targets.to_vec()
     };
 
-    let max_probes = ((total_want * 10).clamp(24, 240) as u32).min(span);
-    let mut probed = 0u32;
-    let mut normal_picked = Vec::with_capacity(want_normal);
-    let mut dark_picked = Vec::with_capacity(want_dark);
-    let mut light_picked = Vec::with_capacity(want_light);
-    let mut overflow = Vec::new();
+    let max_probes = ((total_want * 12).clamp(24, 300) as u32).min(span);
+    let mut candidates = Vec::with_capacity(max_probes as usize);
+    if let Some(s) = seed {
+        // Deterministic stratified sampling with SplitMix64 PRNG (ITSS-compatible)
+        let mut rng = SplitMix64::new(s ^ 0x9E37_79B9_7F4A_7C15);
+        let bucket_w = (span as f64) / (max_probes as f64);
+        for i in 0..max_probes {
+            let b_lo = lo + (i as f64 * bucket_w).floor() as u32;
+            let b_hi = (lo + ((i + 1) as f64 * bucket_w).floor() as u32)
+                .saturating_sub(1)
+                .clamp(b_lo, hi);
+            let width = b_hi - b_lo + 1;
+            let f = b_lo + (rng.next_u64() % (width as u64)) as u32;
+            candidates.push(f);
+        }
+        // Shuffle probe order so early quotas span the whole timeline rather than front-loading
+        for i in (1..candidates.len()).rev() {
+            let j = (rng.next_u64() as usize) % (i + 1);
+            candidates.swap(i, j);
+        }
+    } else {
+        // Low-discrepancy bit-reversed order across 0..max_probes so unseeded quotas span the full clip
+        let mut linear = Vec::with_capacity(max_probes as usize);
+        for i in 0..max_probes {
+            let frame_num = if max_probes == 1 {
+                lo + (hi - lo) / 2
+            } else {
+                lo + (((hi - lo) as u64 * i as u64) / (max_probes as u64 - 1)) as u32
+            };
+            linear.push(frame_num);
+        }
+        let bits = (max_probes.next_power_of_two()).trailing_zeros();
+        for k in 0..(1u32 << bits) {
+            let rev = if bits == 0 { 0 } else { k.reverse_bits() >> (32 - bits) };
+            if (rev as usize) < linear.len() {
+                candidates.push(linear[rev as usize]);
+            }
+        }
+    }
 
-    for i in 0..max_probes {
-        let frame_num = if max_probes == 1 {
-            lo + (hi - lo) / 2
-        } else {
-            lo + (((hi - lo) as u64 * i as u64) / (max_probes as u64 - 1)) as u32
-        };
+    let mut probed = 0u32;
+    let mut normal_picked: Vec<SampledComparisonFrame> = Vec::with_capacity(want_normal);
+    let mut dark_picked: Vec<SampledComparisonFrame> = Vec::with_capacity(want_dark);
+    let mut light_picked: Vec<SampledComparisonFrame> = Vec::with_capacity(want_light);
+    let mut overflow: Vec<SampledComparisonFrame> = Vec::new();
+    let mut accepted_frames: Vec<u32> = Vec::new();
+
+    let respects_spacing = |f: u32, chosen: &[u32]| -> bool {
+        if min_spacing == 0 {
+            return true;
+        }
+        chosen.iter().all(|&other| f.abs_diff(other) >= min_spacing)
+    };
+
+    for frame_num in candidates {
+        if excluded.contains(&frame_num) {
+            continue;
+        }
+        if !respects_spacing(frame_num, &accepted_frames) {
+            continue;
+        }
 
         let primary_frame = session.get_frame(primary_output, frame_num)?;
         probed += 1;
@@ -315,7 +610,13 @@ pub fn sample_comparison_frames(
                     target_ok = false;
                     break;
                 }
-                let tf = (frame_num as i64 + t.frame_offset as i64)
+                let mapped = if time_sync && out_desc.fps_num > 0 && out_desc.fps_den > 0 {
+                    let target_fps = out_desc.fps_num as f64 / out_desc.fps_den as f64;
+                    ((frame_num as f64) * target_fps / primary_fps).round() as i64
+                } else {
+                    frame_num as i64
+                };
+                let tf = (mapped + t.frame_offset as i64)
                     .clamp(0, out_desc.num_frames as i64 - 1) as u32;
                 let other = session.get_frame(t.output_index, tf)?;
                 if skip_combed && other.is_combed() {
@@ -354,9 +655,18 @@ pub fn sample_comparison_frames(
         };
 
         match category {
-            "dark" if dark_picked.len() < want_dark => dark_picked.push(entry),
-            "light" if light_picked.len() < want_light => light_picked.push(entry),
-            "normal" if normal_picked.len() < want_normal => normal_picked.push(entry),
+            "dark" if dark_picked.len() < want_dark => {
+                accepted_frames.push(frame_num);
+                dark_picked.push(entry);
+            }
+            "light" if light_picked.len() < want_light => {
+                accepted_frames.push(frame_num);
+                light_picked.push(entry);
+            }
+            "normal" if normal_picked.len() < want_normal => {
+                accepted_frames.push(frame_num);
+                normal_picked.push(entry);
+            }
             _ => overflow.push(entry),
         }
 
@@ -368,30 +678,38 @@ pub fn sample_comparison_frames(
         }
     }
 
-    // Fill any unmet dark/light/normal quotas with closest-luma candidates from overflow.
+    // Fill any unmet dark/light/normal quotas with closest-luma candidates from overflow (respecting min_spacing first)
+    let mut fill_bucket = |bucket: &mut Vec<SampledComparisonFrame>,
+                           want: usize,
+                           label: &str,
+                           pool: &mut Vec<SampledComparisonFrame>| {
+        if bucket.len() >= want || pool.is_empty() {
+            return;
+        }
+        let mut idx = 0;
+        while idx < pool.len() && bucket.len() < want {
+            if respects_spacing(pool[idx].frame_number, &accepted_frames) {
+                let mut e = pool.remove(idx);
+                accepted_frames.push(e.frame_number);
+                e.category = label.to_string();
+                bucket.push(e);
+            } else {
+                idx += 1;
+            }
+        }
+    };
+
     if dark_picked.len() < want_dark && !overflow.is_empty() {
         overflow.sort_by(|a, b| a.avg_luma.total_cmp(&b.avg_luma));
-        let need = (want_dark - dark_picked.len()).min(overflow.len());
-        for mut e in overflow.drain(..need) {
-            e.category = "dark".to_string();
-            dark_picked.push(e);
-        }
+        fill_bucket(&mut dark_picked, want_dark, "dark", &mut overflow);
     }
     if light_picked.len() < want_light && !overflow.is_empty() {
         overflow.sort_by(|a, b| b.avg_luma.total_cmp(&a.avg_luma));
-        let need = (want_light - light_picked.len()).min(overflow.len());
-        for mut e in overflow.drain(..need) {
-            e.category = "light".to_string();
-            light_picked.push(e);
-        }
+        fill_bucket(&mut light_picked, want_light, "light", &mut overflow);
     }
     if normal_picked.len() < want_normal && !overflow.is_empty() {
         overflow.sort_by(|a, b| (a.avg_luma - 0.5).abs().total_cmp(&(b.avg_luma - 0.5).abs()));
-        let need = (want_normal - normal_picked.len()).min(overflow.len());
-        for mut e in overflow.drain(..need) {
-            e.category = "normal".to_string();
-            normal_picked.push(e);
-        }
+        fill_bucket(&mut normal_picked, want_normal, "normal", &mut overflow);
     }
 
     let mut frames = Vec::with_capacity(total_want);
@@ -405,6 +723,22 @@ pub fn sample_comparison_frames(
         probed_count: probed,
         frames,
     })
+}
+
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
 }
 
 fn mean_plane0_norm(frame: &VsFrameRef) -> f64 {
@@ -433,14 +767,6 @@ fn mean_plane0_norm(frame: &VsFrameRef) -> f64 {
     } else {
         (sum / (n as f64 * 255.0)).clamp(0.0, 1.0)
     }
-}
-
-fn parabolic_subpixel(e_minus: f64, e_center: f64, e_plus: f64) -> f32 {
-    let denom = e_minus - 2.0 * e_center + e_plus;
-    if denom <= 1e-6 {
-        return 0.0;
-    }
-    (0.5 * (e_minus - e_plus) / denom).clamp(-0.5, 0.5) as f32
 }
 
 struct Plane0View<'a> {
@@ -499,14 +825,32 @@ impl<'a> Plane0View<'a> {
         };
         raw * self.scale_to_255
     }
+
+    #[inline]
+    fn read_255_bilinear(&self, fx: f64, fy: f64) -> f64 {
+        let x0 = (fx.floor() as isize).clamp(0, self.w as isize - 1) as usize;
+        let y0 = (fy.floor() as isize).clamp(0, self.h as isize - 1) as usize;
+        let x1 = (x0 + 1).min(self.w - 1);
+        let y1 = (y0 + 1).min(self.h - 1);
+        let tx = (fx - x0 as f64).clamp(0.0, 1.0);
+        let ty = (fy - y0 as f64).clamp(0.0, 1.0);
+        let p00 = self.read_255(x0, y0);
+        let p10 = self.read_255(x1, y0);
+        let p01 = self.read_255(x0, y1);
+        let p11 = self.read_255(x1, y1);
+        let top = p00 * (1.0 - tx) + p10 * tx;
+        let bot = p01 * (1.0 - tx) + p11 * tx;
+        top * (1.0 - ty) + bot * ty
+    }
 }
 
-fn compare_plane0_metrics(fa: &VsFrameRef, fb: &VsFrameRef) -> (f64, f64, f64) {
+/// Computes (PSNR dB, MAE, MaxDiff, SSIM) on Plane 0 (0..255 scale).
+fn compare_plane0_metrics(fa: &VsFrameRef, fb: &VsFrameRef) -> (f64, f64, f64, f64) {
     let (Some(a), Some(b)) = (Plane0View::from_frame(fa), Plane0View::from_frame(fb)) else {
-        return (0.0, 0.0, 0.0);
+        return (0.0, 0.0, 0.0, 0.0);
     };
     if a.w == 0 || a.h == 0 || b.w == 0 || b.h == 0 {
-        return (0.0, 0.0, 0.0);
+        return (0.0, 0.0, 0.0, 0.0);
     }
 
     let step_x = (a.w / 320).max(1);
@@ -520,21 +864,21 @@ fn compare_plane0_metrics(fa: &VsFrameRef, fb: &VsFrameRef) -> (f64, f64, f64) {
     let mut max_diff = 0.0f64;
     let mut n = 0u64;
 
+    // Also compute block-based 8x8 SSIM across sampled tiles
+    let mut ssim_sum = 0.0f64;
+    let mut ssim_blocks = 0u64;
+    const C1: f64 = (0.01 * 255.0) * (0.01 * 255.0);
+    const C2: f64 = (0.03 * 255.0) * (0.03 * 255.0);
+
     let mut y = 0;
     while y < a.h {
-        let by = if same_dims {
-            y
-        } else {
-            ((y as f64 * scale_y) as usize).min(b.h - 1)
-        };
+        let by = if same_dims { y } else { ((y as f64 * scale_y) as usize).min(b.h - 1) };
         let mut x = 0;
         while x < a.w {
-            let bx = if same_dims {
-                x
-            } else {
-                ((x as f64 * scale_x) as usize).min(b.w - 1)
-            };
-            let d = (a.read_255(x, y) - b.read_255(bx, by)).abs();
+            let bx = if same_dims { x } else { ((x as f64 * scale_x) as usize).min(b.w - 1) };
+            let va = a.read_255(x, y);
+            let vb = b.read_255(bx, by);
+            let d = (va - vb).abs();
             sum_abs += d;
             sum_sq += d * d;
             if d > max_diff {
@@ -546,8 +890,51 @@ fn compare_plane0_metrics(fa: &VsFrameRef, fb: &VsFrameRef) -> (f64, f64, f64) {
         y += step_y;
     }
 
+    // 4x4 micro-window SSIM across a 24x16 grid of blocks
+    let bx_step = (a.w / 24).max(4);
+    let by_step = (a.h / 16).max(4);
+    let mut ty = 0;
+    while ty + 4 <= a.h {
+        let mut tx = 0;
+        while tx + 4 <= a.w {
+            let mut sa = 0.0f64;
+            let mut sb = 0.0f64;
+            let mut saa = 0.0f64;
+            let mut sbb = 0.0f64;
+            let mut sab = 0.0f64;
+            for dy in 0..4 {
+                let ay = ty + dy;
+                let by = if same_dims { ay } else { ((ay as f64 * scale_y) as usize).min(b.h - 1) };
+                for dx in 0..4 {
+                    let ax = tx + dx;
+                    let bx = if same_dims { ax } else { ((ax as f64 * scale_x) as usize).min(b.w - 1) };
+                    let va = a.read_255(ax, ay);
+                    let vb = b.read_255(bx, by);
+                    sa += va;
+                    sb += vb;
+                    saa += va * va;
+                    sbb += vb * vb;
+                    sab += va * vb;
+                }
+            }
+            let mu_a = sa / 16.0;
+            let mu_b = sb / 16.0;
+            let var_a = (saa / 16.0 - mu_a * mu_a).max(0.0);
+            let var_b = (sbb / 16.0 - mu_b * mu_b).max(0.0);
+            let cov = sab / 16.0 - mu_a * mu_b;
+            let num = (2.0 * mu_a * mu_b + C1) * (2.0 * cov + C2);
+            let den = (mu_a * mu_a + mu_b * mu_b + C1) * (var_a + var_b + C2);
+            if den > 1e-12 {
+                ssim_sum += (num / den).clamp(-1.0, 1.0);
+                ssim_blocks += 1;
+            }
+            tx += bx_step;
+        }
+        ty += by_step;
+    }
+
     if n == 0 {
-        return (99.99, 0.0, 0.0);
+        return (99.99, 0.0, 0.0, 1.0);
     }
     let mae = sum_abs / n as f64;
     let mse = sum_sq / n as f64;
@@ -556,7 +943,14 @@ fn compare_plane0_metrics(fa: &VsFrameRef, fb: &VsFrameRef) -> (f64, f64, f64) {
     } else {
         (10.0 * (255.0 * 255.0 / mse).log10()).min(99.99)
     };
-    (psnr, mae, max_diff)
+    let ssim = if ssim_blocks > 0 {
+        (ssim_sum / ssim_blocks as f64).clamp(0.0, 1.0)
+    } else if mse <= 1e-12 {
+        1.0
+    } else {
+        0.0
+    };
+    (psnr, mae, max_diff, ssim)
 }
 
 fn shifted_plane0_mae(
@@ -589,13 +983,58 @@ fn shifted_plane0_mae(
 
     let mut y = pad_y;
     while y < a.h - pad_y {
-        let base_by = if same_dims { y as isize } else { (y as f64 * scale_y) as isize };
+        let base_by = if same_dims { y as isize } else { (y as f64 * scale_y).round() as isize };
         let by = (base_by + dy as isize).clamp(0, b.h as isize - 1) as usize;
         let mut x = pad_x;
         while x < a.w - pad_x {
-            let base_bx = if same_dims { x as isize } else { (x as f64 * scale_x) as isize };
+            let base_bx = if same_dims { x as isize } else { (x as f64 * scale_x).round() as isize };
             let bx = (base_bx + dx as isize).clamp(0, b.w as isize - 1) as usize;
             sum += (a.read_255(x, y) - b.read_255(bx, by)).abs();
+            n += 1;
+            x += step_x;
+        }
+        y += step_y;
+    }
+    if n == 0 { f64::INFINITY } else { sum / n as f64 }
+}
+
+fn shifted_plane0_mae_bilinear(
+    fa: &VsFrameRef,
+    fb: &VsFrameRef,
+    dx: f64,
+    dy: f64,
+    margin: i32,
+    step_mul: usize,
+) -> f64 {
+    let (Some(a), Some(b)) = (Plane0View::from_frame(fa), Plane0View::from_frame(fb)) else {
+        return f64::INFINITY;
+    };
+    if a.w == 0 || a.h == 0 || b.w == 0 || b.h == 0 {
+        return f64::INFINITY;
+    }
+    let same_dims = a.w == b.w && a.h == b.h;
+    let scale_x = b.w as f64 / a.w as f64;
+    let scale_y = b.h as f64 / a.h as f64;
+    let pad_x = (margin.max(0) as usize).max(a.w / 16);
+    let pad_y = (margin.max(0) as usize).max(a.h / 16);
+    if a.w <= pad_x * 2 + 2 || a.h <= pad_y * 2 + 2 {
+        return compare_plane0_metrics(fa, fb).1;
+    }
+
+    let step_x = ((a.w / 160).max(1) * step_mul).max(1);
+    let step_y = ((a.h / 90).max(1) * step_mul).max(1);
+    let mut sum = 0.0f64;
+    let mut n = 0u64;
+
+    let mut y = pad_y;
+    while y < a.h - pad_y {
+        let base_by = if same_dims { y as f64 } else { y as f64 * scale_y };
+        let fy = (base_by + dy).clamp(0.0, (b.h - 1) as f64);
+        let mut x = pad_x;
+        while x < a.w - pad_x {
+            let base_bx = if same_dims { x as f64 } else { x as f64 * scale_x };
+            let fx = (base_bx + dx).clamp(0.0, (b.w - 1) as f64);
+            sum += (a.read_255(x, y) - b.read_255_bilinear(fx, fy)).abs();
             n += 1;
             x += step_x;
         }
@@ -663,10 +1102,8 @@ pub fn find_next_marker(
             if prop_prev.is_none()
                 && let Some(ref pf) = prev_frame
             {
-                let (_, mae, _) = compare_plane0_metrics(pf, &frame);
+                let (_, mae, _, _) = compare_plane0_metrics(pf, &frame);
                 if mae >= 28.0 {
-                    // When stepping backward, if the jump occurs between start_frame and start_frame - 1
-                    // then start_frame itself was already the scene start; keep scanning for the previous cut.
                     if step < 0 && n + 1 >= start_frame {
                         prev_frame = Some(frame);
                         continue;

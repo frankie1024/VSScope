@@ -1255,15 +1255,16 @@ fn extract_all_props(runtime: &VsRuntime, map: *const VSMap) -> Vec<FramePropert
 }
 
 fn discover_vsscript_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
-    let mut list = Vec::new();
     if let Some(p) = explicit {
-        list.push(p.to_path_buf());
+        return vec![p.to_path_buf()];
     }
     if let Ok(env_path) = std::env::var("VSSCOPE_VSSCRIPT_LIB")
         && !env_path.trim().is_empty()
     {
-        list.push(PathBuf::from(env_path));
+        // Explicit user-configured library path is authoritative; never silently fall back to another DLL.
+        return vec![PathBuf::from(env_path.trim())];
     }
+    let mut list = Vec::new();
     if let Ok(py_exe) = std::env::var("VSSCOPE_PYTHON")
         && !py_exe.trim().is_empty()
         && let Some(py_dir) = Path::new(&py_exe).parent()

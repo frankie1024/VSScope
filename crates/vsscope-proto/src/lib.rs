@@ -307,6 +307,8 @@ pub struct WorstFrameEntry {
     pub psnr_db: f64,
     pub mae: f64,
     pub max_diff: f64,
+    #[serde(default)]
+    pub ssim: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -342,6 +344,10 @@ pub struct ScriptDiagnostic {
     pub end_column: u32,
     pub severity: String,
     pub message: String,
+    #[serde(default)]
+    pub quick_fix_label: Option<String>,
+    #[serde(default)]
+    pub quick_fix_replacement: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -434,6 +440,12 @@ pub enum WorkerRequest {
         frame_number: u32,
         path: String,
         crop: Option<CropRect>,
+        #[serde(default)]
+        view: Option<RenderViewParams>,
+        #[serde(default)]
+        burn_frame_info: bool,
+        #[serde(default)]
+        frame_info_label: Option<String>,
     },
     ExportCompositePng {
         request_id: u64,
@@ -451,6 +463,12 @@ pub enum WorkerRequest {
         offset_b: i32,
         sample_count: u32,
         top_k: u32,
+        #[serde(default)]
+        skip_intro_pct: f32,
+        #[serde(default)]
+        skip_outro_pct: f32,
+        #[serde(default)]
+        metric: String,
     },
     AlignClips {
         request_id: u64,
@@ -472,6 +490,14 @@ pub enum WorkerRequest {
         picture_types: Vec<String>,
         require_same_pict_type: bool,
         skip_combed: bool,
+        #[serde(default)]
+        seed: Option<u64>,
+        #[serde(default)]
+        min_spacing: u32,
+        #[serde(default)]
+        exclude_frames: Vec<u32>,
+        #[serde(default)]
+        time_sync: bool,
     },
     ScanDirtyEdges {
         request_id: u64,
@@ -508,6 +534,8 @@ pub enum WorkerResponse {
         gpu_name: Option<String>,
         gpu_luid: Option<[u8; 8]>,
         external_memory_supported: bool,
+        #[serde(default)]
+        vs_library_path: Option<String>,
     },
     ScriptEvaluated {
         request_id: u64,
@@ -572,6 +600,8 @@ pub enum WorkerResponse {
         request_id: u64,
         sampled_frames: u32,
         avg_psnr_db: f64,
+        #[serde(default)]
+        avg_ssim: f64,
         elapsed_ms: f64,
         worst: Vec<WorstFrameEntry>,
     },
@@ -582,6 +612,8 @@ pub enum WorkerResponse {
         shift_y: f32,
         mae_before: f64,
         mae_after: f64,
+        #[serde(default)]
+        drift_frames_per_1000: f64,
         elapsed_ms: f64,
     },
     ComparisonFramesSampled {

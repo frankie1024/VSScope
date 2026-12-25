@@ -294,6 +294,49 @@ public sealed partial class WorkerIpcTests
         var diagBad = await client.DiagnoseScriptAsync("import vapoursynth as vs\ncore = vs.core\nc = core.std.NoSuchFunc()\nc.set_output(0)\n", "diag.vpy");
         Assert.Contains(diagBad.Diagnostics, d => d.Severity == "warning" && d.Message.Contains("NoSuchFunc"));
 
+        var diagKw = await client.DiagnoseScriptAsync("import vapoursynth as vs\ncore = vs.core\nc = core.std.BlankClip()\nc = core.std.CropRel(c, lef=2, right=3)\nc.set_output(0)\n", "kw.vpy");
+        Assert.Contains(diagKw.Diagnostics, d => d.Message.Contains("Unknown argument 'lef'") && d.QuickFixReplacement == "left");
+        Assert.Contains(diagKw.Diagnostics, d => d.Message.Contains("Odd crop argument 'right=3'") && d.QuickFixReplacement == "4");
+
+        // Phase 3: SSIM worst scan + seeded sampling with exclude & burn-in GPU export
+        var worstSsim = await client.ScanWorstFramesAsync(0, 1, offsetB: 0, sampleCount: 10, topK: 3, skipIntroPct: 10f, skipOutroPct: 10f, metric: "ssim");
+        Assert.True(worstSsim.AvgSsim <= 1.0 && worstSsim.AvgSsim > 0.0);
+        Assert.Equal(5u, worstSsim.Worst[0].FrameA);
+
+        var seeded = await client.SampleComparisonFramesAsync(
+            primaryOutput: 0,
+            targets: [new SampleTarget(0, 0), new SampleTarget(1, 0)],
+            startFrame: 0,
+            endFrame: 9,
+            normalCount: 2,
+            darkCount: 0,
+            lightCount: 0,
+            seed: 99,
+            minSpacing: 2,
+            excludeFrames: [0, 5],
+            timeSync: true);
+        Assert.DoesNotContain(seeded.Frames, f => f.FrameNumber is 0 or 5);
+
+        var burnPng = Path.Combine(Path.GetTempPath(), $"vsscope_burn_{Guid.NewGuid():N}.png");
+        try
+        {
+            var expBurn = await client.ExportPngAsync(
+                0,
+                0,
+                burnPng,
+                crop: null,
+                view: new RenderViewParams(ToneMapMode: "bt2390", TargetPeakNits: 203.0f),
+                burnFrameInfo: true,
+                frameInfoLabel: "TEST | #0");
+            Assert.Equal(160u, expBurn.Width);
+            Assert.Equal(90u, expBurn.Height);
+            Assert.True(File.Exists(burnPng));
+        }
+        finally
+        {
+            if (File.Exists(burnPng)) File.Delete(burnPng);
+        }
+
         var diagSyn = await client.DiagnoseScriptAsync("def broken(\n", "syn.vpy");
         Assert.Contains(diagSyn.Diagnostics, d => d.Severity == "error");
     }

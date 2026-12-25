@@ -2,8 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="VSScope.App.SmartSampleWindow"
         Icon="avares://VSScope/Assets/AppIcon.png"
-        Width="430"
-        Height="390"
+        Width="460"
+        Height="500"
         CanResize="False"
         WindowStartupLocation="CenterOwner"
         TransparencyLevelHint="Mica,AcrylicBlur,None"
@@ -41,6 +41,15 @@
           </StackPanel>
         </Grid>
 
+        <!-- ITSS Spacing & Deterministic Seed -->
+        <Grid ColumnDefinitions="*,100,12,Auto,100,Auto" ColumnSpacing="4">
+          <TextBlock x:Name="LblMinSpacing" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+          <NumericUpDown x:Name="MinSpacingBox" Grid.Column="1" Minimum="0" Maximum="5000" Value="24" Increment="12" FormatString="0" ShowButtonSpinner="False" />
+          <CheckBox x:Name="UseSeedCheck" Grid.Column="3" IsChecked="True" VerticalAlignment="Center" />
+          <NumericUpDown x:Name="SeedBox" Grid.Column="4" Minimum="0" Maximum="99999999" Value="42" Increment="1" FormatString="0" ShowButtonSpinner="False" />
+          <Button x:Name="RandomizeSeedBtn" Grid.Column="5" Classes="subtle" Content="🎲" Padding="6,2" Click="OnRandomizeSeedClicked" />
+        </Grid>
+
         <StackPanel Spacing="4">
           <TextBlock x:Name="LblPictTypes" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
           <StackPanel Orientation="Horizontal" Spacing="14">
@@ -52,6 +61,8 @@
 
         <CheckBox x:Name="RequireSamePictCheck" IsChecked="True" />
         <CheckBox x:Name="SkipCombedCheck" />
+        <CheckBox x:Name="ExcludeBasketCheck" IsChecked="True" />
+        <CheckBox x:Name="TimeSyncCheck" />
         <TextBlock x:Name="ValidationText" FontSize="11.5" Foreground="{DynamicResource AppWarningBrush}" IsVisible="False" TextWrapping="Wrap" />
       </StackPanel>
 

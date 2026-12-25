@@ -22,6 +22,8 @@ public sealed class WorkerClient : IAsyncDisposable
         byte[]? preferredLuid = null,
         uint? uiPid = null,
         int cacheBudgetMb = 1024,
+        string? vsScriptLibPath = null,
+        string? pythonExecutablePath = null,
         CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
@@ -40,6 +42,14 @@ public sealed class WorkerClient : IAsyncDisposable
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
+            if (!string.IsNullOrWhiteSpace(vsScriptLibPath))
+            {
+                psi.Environment["VSSCOPE_VSSCRIPT_LIB"] = vsScriptLibPath.Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(pythonExecutablePath))
+            {
+                psi.Environment["VSSCOPE_PYTHON"] = pythonExecutablePath.Trim();
+            }
 
             var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start vsscope-worker.");
             proc.StandardInput.AutoFlush = true;
@@ -82,7 +92,8 @@ public sealed class WorkerClient : IAsyncDisposable
                     root.GetProperty("vsscript_api_version").GetInt32(),
                     root.TryGetProperty("gpu_name", out var g) ? g.GetString() : null,
                     gpuLuid,
-                    root.TryGetProperty("external_memory_supported", out var e) && e.GetBoolean());
+                    root.TryGetProperty("external_memory_supported", out var e) && e.GetBoolean(),
+                    root.TryGetProperty("vs_library_path", out var vp) ? vp.GetString() : null);
             }
             catch
             {
@@ -304,11 +315,14 @@ public sealed class WorkerClient : IAsyncDisposable
         uint frameNumber,
         string path,
         CropRect? crop = null,
+        RenderViewParams? view = null,
+        bool burnFrameInfo = false,
+        string? frameInfoLabel = null,
         CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);
         var json = JsonSerializer.Serialize(
-            new WorkerExportPngRequest("export_png", reqId, outputIndex, frameNumber, path, crop),
+            new WorkerExportPngRequest("export_png", reqId, outputIndex, frameNumber, path, crop, view, burnFrameInfo, frameInfoLabel),
             WorkerJsonContext.Default.WorkerExportPngRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
@@ -363,28 +377,35 @@ public sealed class WorkerClient : IAsyncDisposable
         int offsetB = 0,
         uint sampleCount = 60,
         uint topK = 10,
+        float skipIntroPct = 0.0f,
+        float skipOutroPct = 0.0f,
+        string metric = "psnr",
         CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);
         var json = JsonSerializer.Serialize(
-            new WorkerScanWorstFramesRequest("scan_worst_frames", reqId, outputA, outputB, offsetB, sampleCount, topK),
+            new WorkerScanWorstFramesRequest("scan_worst_frames", reqId, outputA, outputB, offsetB, sampleCount, topK, skipIntroPct, skipOutroPct, metric),
             WorkerJsonContext.Default.WorkerScanWorstFramesRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
         var root = EnsureOkEvent(doc.RootElement, "worst_frames_scanned", reqId);
         var worst = root.GetProperty("worst").Deserialize(WorkerJsonContext.Default.WorstFrameEntryArray) ?? [];
+        var avgSsim = root.TryGetProperty("avg_ssim", out var ssimEl) && ssimEl.ValueKind == JsonValueKind.Number
+            ? ssimEl.GetDouble()
+            : 1.0;
         return new WorstFramesResult(
             root.GetProperty("sampled_frames").GetUInt32(),
             root.GetProperty("avg_psnr_db").GetDouble(),
             root.GetProperty("elapsed_ms").GetDouble(),
-            worst);
+            worst,
+            avgSsim);
     }
 
     public async Task<AlignClipsResult> AlignClipsAsync(
         int outputA,
         int outputB,
         uint frameA,
-        int maxTemporalOffset = 12,
+        int maxTemporalOffset = 120,
         int maxSpatialShift = 8,
         CancellationToken ct = default)
     {
@@ -395,13 +416,17 @@ public sealed class WorkerClient : IAsyncDisposable
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
         var root = EnsureOkEvent(doc.RootElement, "clips_aligned", reqId);
+        var drift = root.TryGetProperty("drift_frames_per_1000", out var dEl) && dEl.ValueKind == JsonValueKind.Number
+            ? dEl.GetDouble()
+            : 0.0;
         return new AlignClipsResult(
             root.GetProperty("frame_offset_b").GetInt32(),
             (float)root.GetProperty("shift_x").GetDouble(),
             (float)root.GetProperty("shift_y").GetDouble(),
             root.GetProperty("mae_before").GetDouble(),
             root.GetProperty("mae_after").GetDouble(),
-            root.GetProperty("elapsed_ms").GetDouble());
+            root.GetProperty("elapsed_ms").GetDouble(),
+            drift);
     }
 
     public async Task<ComparisonFramesSampledResult> SampleComparisonFramesAsync(
@@ -415,6 +440,10 @@ public sealed class WorkerClient : IAsyncDisposable
         IReadOnlyList<string>? pictureTypes = null,
         bool requireSamePictType = true,
         bool skipCombed = false,
+        ulong? seed = null,
+        uint minSpacing = 0,
+        IReadOnlyList<uint>? excludeFrames = null,
+        bool timeSync = false,
         CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);
@@ -431,7 +460,11 @@ public sealed class WorkerClient : IAsyncDisposable
                 lightCount,
                 pictureTypes is null ? [] : [.. pictureTypes],
                 requireSamePictType,
-                skipCombed),
+                skipCombed,
+                seed,
+                minSpacing,
+                excludeFrames is { Count: > 0 } ? [.. excludeFrames] : null,
+                timeSync),
             WorkerJsonContext.Default.WorkerSampleComparisonFramesRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);

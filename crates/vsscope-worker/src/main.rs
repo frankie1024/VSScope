@@ -263,6 +263,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                             gpu_name: Some(pipe.gpu_name.clone()),
                             gpu_luid: pipe.gpu_luid,
                             external_memory_supported: pipe.supports_zero_copy_surface(),
+                            vs_library_path: Some(runtime.library_path.display().to_string()),
                         };
                         gpu = Some(pipe);
                         emit(&resp)?;
@@ -275,6 +276,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                             gpu_name: Some(format!("CPU fallback ({e})")),
                             gpu_luid: None,
                             external_memory_supported: false,
+                            vs_library_path: Some(runtime.library_path.display().to_string()),
                         })?;
                     }
                 }
@@ -840,8 +842,128 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 frame_number,
                 path,
                 crop,
+                view,
+                burn_frame_info,
+                frame_info_label,
             } => {
                 let t0 = Instant::now();
+                let need_gpu_view = view.as_ref().is_some_and(|v| {
+                    v.tone_map_mode != vsscope_proto::ToneMapMode::Passthrough
+                        || v.separate_fields
+                        || v.subpixel_offset_x.abs() > 1e-4
+                        || v.subpixel_offset_y.abs() > 1e-4
+                        || v.plane_mode != PlaneViewMode::Color
+                        || v.display_filter != vsscope_proto::DisplayFilter::None
+                        || v.alpha_mode != AlphaMode::None
+                });
+
+                let build_burn_label = |frame_opt: Option<&VsFrameRef>| -> Option<String> {
+                    if !burn_frame_info {
+                        return None;
+                    }
+                    if let Some(ref custom) = frame_info_label
+                        && !custom.trim().is_empty()
+                    {
+                        return Some(custom.trim().to_string());
+                    }
+                    let pict = frame_opt
+                        .and_then(|f| f.color_props().pict_type)
+                        .unwrap_or_default();
+                    let raw_name = session
+                        .outputs()
+                        .into_iter()
+                        .find(|o| o.index == output_index)
+                        .map(|o| o.name)
+                        .unwrap_or_default();
+                    let ascii_name: String = raw_name
+                        .chars()
+                        .filter(|c| c.is_ascii() && (32..=126).contains(&(*c as u32)))
+                        .collect();
+                    let out_name = if ascii_name.trim().is_empty() || ascii_name.len() * 2 < raw_name.chars().count() {
+                        format!("Out {output_index}")
+                    } else {
+                        ascii_name.trim().to_string()
+                    };
+                    if pict.is_empty() {
+                        Some(format!("{out_name} | #{frame_number}"))
+                    } else {
+                        Some(format!("{out_name} | #{frame_number} | {pict}"))
+                    }
+                };
+
+                if need_gpu_view
+                    && let Some(ref export_view) = view
+                    && let Some(pipe) = gpu.as_mut()
+                {
+                    let frame = match fetch_cached_frame(&session, &mut cache, generation, output_index, frame_number) {
+                        Ok((f, _)) => f,
+                        Err(e) => {
+                            emit(&WorkerResponse::Error {
+                                request_id,
+                                message: e.to_string(),
+                            })?;
+                            continue;
+                        }
+                    };
+                    let alpha = if export_view.alpha_mode != AlphaMode::None
+                        || export_view.plane_mode == PlaneViewMode::Alpha
+                    {
+                        session.get_alpha_frame(output_index, frame_number).ok().flatten()
+                    } else {
+                        None
+                    };
+                    let burn = build_burn_label(Some(&frame));
+                    let (target_frame, overlay_alpha, eff_color, eff_view) =
+                        if export_view.plane_mode == PlaneViewMode::Alpha {
+                            if let Some(af) = alpha.as_ref() {
+                                (af, None, af.color_props(), export_view.clone())
+                            } else {
+                                let mut fv = export_view.clone();
+                                fv.plane_mode = PlaneViewMode::Color;
+                                (&frame, None, frame.color_props(), fv)
+                            }
+                        } else {
+                            (&frame, alpha.as_ref(), frame.color_props(), export_view.clone())
+                        };
+                    match pipe.render_frame_export_rgba(target_frame, overlay_alpha, &eff_color, &eff_view) {
+                        Ok((w, h, rgba)) => {
+                            match export::write_rgba8_png_cropped(
+                                &rgba,
+                                w,
+                                h,
+                                std::path::Path::new(&path),
+                                crop,
+                                burn.as_deref(),
+                            ) {
+                                Ok((width, height)) => emit(&WorkerResponse::PngExported {
+                                    request_id,
+                                    path,
+                                    width,
+                                    height,
+                                    elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                                })?,
+                                Err(e) => emit(&WorkerResponse::Error {
+                                    request_id,
+                                    message: e.to_string(),
+                                })?,
+                            }
+                        }
+                        Err(e) => emit(&WorkerResponse::Error {
+                            request_id,
+                            message: e.to_string(),
+                        })?,
+                    }
+                    continue;
+                }
+
+                let burn = if burn_frame_info {
+                    let meta_frame = fetch_cached_frame(&session, &mut cache, generation, output_index, frame_number)
+                        .ok()
+                        .map(|(f, _)| f);
+                    build_burn_label(meta_frame.as_ref())
+                } else {
+                    None
+                };
                 let rgb24 = match session.get_reference_rgb24_frame(output_index, frame_number) {
                     Ok(f) => f,
                     Err(e) => {
@@ -852,7 +974,12 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                         continue;
                     }
                 };
-                match export::write_rgb24_png(&rgb24, std::path::Path::new(&path), crop) {
+                match export::write_rgb24_png_with_label(
+                    &rgb24,
+                    std::path::Path::new(&path),
+                    crop,
+                    burn.as_deref(),
+                ) {
                     Ok((width, height)) => emit(&WorkerResponse::PngExported {
                         request_id,
                         path,
@@ -923,6 +1050,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 offset_b,
                 sample_count,
                 top_k,
+                skip_intro_pct,
+                skip_outro_pct,
+                metric,
             } => {
                 let t0 = Instant::now();
                 match analysis::scan_worst_frames(
@@ -932,11 +1062,15 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     offset_b,
                     sample_count,
                     top_k,
+                    skip_intro_pct,
+                    skip_outro_pct,
+                    &metric,
                 ) {
                     Ok(res) => emit(&WorkerResponse::WorstFramesScanned {
                         request_id,
                         sampled_frames: res.sampled_frames,
                         avg_psnr_db: res.avg_psnr_db,
+                        avg_ssim: res.avg_ssim,
                         elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
                         worst: res.worst,
                     })?,
@@ -970,6 +1104,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                         shift_y: res.shift_y,
                         mae_before: res.mae_before,
                         mae_after: res.mae_after,
+                        drift_frames_per_1000: res.drift_frames_per_1000,
                         elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
                     })?,
                     Err(e) => emit(&WorkerResponse::Error {
@@ -990,6 +1125,10 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 picture_types,
                 require_same_pict_type,
                 skip_combed,
+                seed,
+                min_spacing,
+                exclude_frames,
+                time_sync,
             } => {
                 let t0 = Instant::now();
                 match analysis::sample_comparison_frames(
@@ -1004,6 +1143,10 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     &picture_types,
                     require_same_pict_type,
                     skip_combed,
+                    seed,
+                    min_spacing,
+                    &exclude_frames,
+                    time_sync,
                 ) {
                     Ok(res) => emit(&WorkerResponse::ComparisonFramesSampled {
                         request_id,
@@ -1385,10 +1528,11 @@ b_shifted.set_output(3)
 "#;
         let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "analysis.vpy", None, false)
             .expect("eval");
-        let worst = analysis::scan_worst_frames(&sess, 0, 1, 0, 12, 3).expect("scan worst");
+        let worst = analysis::scan_worst_frames(&sess, 0, 1, 0, 12, 3, 0.0, 0.0, "psnr").expect("scan worst");
         assert_eq!(worst.sampled_frames, 12);
         assert_eq!(worst.worst[0].frame_a, 7);
         assert!(worst.worst[0].mae > 100.0);
+        assert!(worst.worst[0].ssim < 0.99);
 
         let aligned = analysis::align_clips(&sess, 2, 3, 4, 5, 6).expect("align");
         assert_eq!(aligned.frame_offset_b, 2);
@@ -1478,6 +1622,10 @@ clip.set_output(1)
             &["B".to_string()],
             true,
             true,
+            None,
+            0,
+            &[],
+            false,
         )
         .expect("sample frames");
         assert_eq!(res.frames.len(), 6);
@@ -1744,6 +1892,105 @@ b.set_output(1)
         let (pw, ph) = export::write_rgba8_png(&rgba, cw, ch, &tmp).expect("write composite png");
         assert_eq!((pw, ph), (160, 120));
         let bytes = std::fs::read(&tmp).expect("read composite png");
+        assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n");
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn phase3_diagnostics_wide_align_seeded_sampling_ssim_and_burn_in() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let runtime = VsRuntime::load(None).expect("load VS");
+        let sess = VsScriptSession::new(Arc::clone(&runtime)).expect("session");
+        let plugins = sess.introspect_plugins();
+
+        // 1. Diagnostics: multi-line unknown kwarg + odd crop literal + ignores arithmetic `left=1 + 1` & def params & self.text.strip()
+        let bad_script = r#"
+import vapoursynth as vs
+core = vs.core
+def helper(arg_clip):
+    a, b = arg_clip, arg_clip
+    return a
+src: vs.VideoNode = core.std.BlankClip(width=160, height=90)
+ok_expr = core.std.CropRel(src, left=1 + 1)
+cropped = core.std.CropRel(
+    src,
+    lef=2,
+    right=3,
+)
+class Dummy:
+    def f(self):
+        return self.text.strip()
+missing_clip.set_output(0)
+"#;
+        let diags = diagnostics::diagnose_script(bad_script, "p3.vpy", &plugins);
+        assert!(
+            diags.iter().any(|d| d.message.contains("Unknown argument 'lef'") && d.quick_fix_replacement.as_deref() == Some("left")),
+            "expected multi-line unknown kwarg Quick-Fix, got: {diags:?}"
+        );
+        assert!(
+            diags.iter().any(|d| d.message.contains("Odd crop argument 'right=3'") && d.quick_fix_replacement.as_deref() == Some("4")),
+            "expected odd crop advisory, got: {diags:?}"
+        );
+        assert!(
+            !diags.iter().any(|d| d.message.contains("left=1")),
+            "must NOT falsely flag arithmetic expression left=1 + 1, got: {diags:?}"
+        );
+        assert!(
+            !diags.iter().any(|d| d.message.contains("text.strip")),
+            "must NOT falsely flag self.text.strip(), got: {diags:?}"
+        );
+        assert!(
+            diags.iter().any(|d| d.message.contains("missing_clip")),
+            "expected undefined set_output var warning, got: {diags:?}"
+        );
+
+        // 2. Wide temporal align (+65 frames) + Seeded ITSS sampling with min_spacing & exclude_frames + SSIM worst scan
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+frames = [core.std.BlankClip(width=128, height=72, format=vs.GRAY8, length=1, color=[20 + i]) for i in range(180)]
+seq = core.std.Splice(frames)
+shifted = core.std.BlankClip(seq, length=65) + seq
+seq.set_output(0)
+shifted.set_output(1)
+"#;
+        let sess2 = VsScriptSession::evaluate(Arc::clone(&runtime), script, "p3_align.vpy", None, false).expect("eval");
+        let aligned = analysis::align_clips(&sess2, 0, 1, 50, 100, 4).expect("wide align");
+        assert_eq!(aligned.frame_offset_b, 65, "expected +65 frame offset");
+
+        let s1 = analysis::sample_comparison_frames(
+            &sess2, 0, &[], 0, 179, 4, 2, 2, &[], false, false, Some(42), 10, &[10, 20, 30], false,
+        )
+        .expect("seeded 1");
+        let s2 = analysis::sample_comparison_frames(
+            &sess2, 0, &[], 0, 179, 4, 2, 2, &[], false, false, Some(42), 10, &[10, 20, 30], false,
+        )
+        .expect("seeded 2");
+        assert_eq!(
+            s1.frames.iter().map(|f| f.frame_number).collect::<Vec<_>>(),
+            s2.frames.iter().map(|f| f.frame_number).collect::<Vec<_>>(),
+            "same seed must be deterministic"
+        );
+        for f in &s1.frames {
+            assert!(!matches!(f.frame_number, 10 | 20 | 30));
+        }
+        for w in s1.frames.windows(2) {
+            assert!(w[1].frame_number - w[0].frame_number >= 10, "min_spacing=10 violated: {:?}", s1.frames);
+        }
+
+        // Skip intro/outro + SSIM worst scan
+        let worst_ssim = analysis::scan_worst_frames(&sess2, 0, 1, 0, 30, 5, 10.0, 10.0, "ssim").expect("ssim scan");
+        assert!(worst_ssim.worst.iter().all(|e| e.frame_a >= 15 && e.frame_a <= 165));
+
+        // 3. Burn-in FrameInfo PNG export
+        let mut rgba = vec![40u8; 160 * 90 * 4];
+        for px in rgba.as_chunks_mut::<4>().0 {
+            px[3] = 255;
+        }
+        let tmp = std::env::temp_dir().join("vsscope_p3_burn.png");
+        let (pw, ph) = export::write_rgba8_png_cropped(&rgba, 160, 90, &tmp, None, Some("SRC | #42 | B")).expect("burn png");
+        assert_eq!((pw, ph), (160, 90));
+        let bytes = std::fs::read(&tmp).expect("read burn png");
         assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n");
         let _ = std::fs::remove_file(&tmp);
     }

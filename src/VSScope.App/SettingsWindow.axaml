@@ -92,6 +92,31 @@
           </StackPanel>
         </Border>
 
+        <!-- VapourSynth & Python Runtime Paths + Type Stub -->
+        <Border Background="{DynamicResource CardBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderThickness="{StaticResource AppCardBorderThickness}"
+                CornerRadius="{StaticResource AppCardCornerRadius}"
+                Padding="14,12">
+          <StackPanel Spacing="10">
+            <TextBlock x:Name="SecRuntimeText" FontWeight="SemiBold" FontSize="13.5" />
+            <Grid ColumnDefinitions="130,*,Auto" ColumnSpacing="6">
+              <TextBlock x:Name="LblVsLib" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <TextBox x:Name="VsLibPathBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
+              <Button x:Name="BrowseVsLibBtn" Grid.Column="2" Classes="subtle" Click="OnBrowseVsLibClicked" />
+            </Grid>
+            <Grid ColumnDefinitions="130,*,Auto" ColumnSpacing="6">
+              <TextBlock x:Name="LblPythonExe" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <TextBox x:Name="PythonExePathBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
+              <Button x:Name="BrowsePythonBtn" Grid.Column="2" Classes="subtle" Click="OnBrowsePythonClicked" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBlock x:Name="RuntimeHintText" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              <Button x:Name="GenerateStubBtn" Grid.Column="1" Classes="subtle" Click="OnGenerateStubClicked" />
+            </Grid>
+          </StackPanel>
+        </Border>
+
         <!-- Windows File Association (.vpy) -->
         <Border x:Name="FileAssocSectionBorder"
                 Background="{DynamicResource CardBrush}"

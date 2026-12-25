@@ -287,12 +287,24 @@
               <Button x:Name="SmartSampleButton" Grid.Column="1" Classes="subtle" Content="Sample..." Click="OnSmartSampleClicked" ToolTip.Tip="Smart sample Normal/Dark/Light frames into Basket" />
               <Button x:Name="BasketClearBtn" Grid.Column="2" Classes="subtle" Content="Clear" Click="OnBasketClearClicked" />
             </Grid>
-            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="4">
-              <Button x:Name="ScanWorstButton" Content="Scan Worst (A vs B)" HorizontalAlignment="Stretch" Click="OnScanWorstFramesClicked" ToolTip.Tip="Sample frames between Slot A and Slot B to locate lowest-PSNR frames" />
-              <Button x:Name="ClearWorstFramesBtn" Grid.Column="1" Classes="iconBtn" Width="28" Height="28" Click="OnClearWorstFramesClicked" ToolTip.Tip="Clear worst-frame scan list">
-                <ui:SymbolIcon Symbol="Clear" FontSize="12" />
-              </Button>
-            </Grid>
+            <StackPanel Grid.Row="1" Spacing="4">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                <Button x:Name="ScanWorstButton" Content="Scan Worst (A vs B)" HorizontalAlignment="Stretch" Click="OnScanWorstFramesClicked" ToolTip.Tip="Sample frames between Slot A and Slot B to locate worst quality frames" />
+                <Button x:Name="ClearWorstFramesBtn" Grid.Column="1" Classes="iconBtn" Width="28" Height="28" Click="OnClearWorstFramesClicked" ToolTip.Tip="Clear worst-frame scan list">
+                  <ui:SymbolIcon Symbol="Clear" FontSize="12" />
+                </Button>
+              </Grid>
+              <Grid ColumnDefinitions="Auto,*,Auto,46,Auto,46" ColumnSpacing="4">
+                <ComboBox x:Name="WorstMetricComboBox" Width="76" SelectedIndex="0" FontSize="11">
+                  <ComboBoxItem Content="PSNR" Tag="psnr" />
+                  <ComboBoxItem Content="SSIM" Tag="ssim" />
+                </ComboBox>
+                <TextBlock x:Name="LblSkipOp" Grid.Column="2" Text="OP%" FontSize="10.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+                <NumericUpDown x:Name="WorstSkipIntroBox" Grid.Column="3" Minimum="0" Maximum="40" Value="5" Increment="5" FormatString="0" ShowButtonSpinner="False" FontSize="11" />
+                <TextBlock x:Name="LblSkipEd" Grid.Column="4" Text="ED%" FontSize="10.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
+                <NumericUpDown x:Name="WorstSkipOutroBox" Grid.Column="5" Minimum="0" Maximum="40" Value="5" Increment="5" FormatString="0" ShowButtonSpinner="False" FontSize="11" />
+              </Grid>
+            </StackPanel>
             <ScrollViewer x:Name="WorstFramesScroll" Grid.Row="2" MaxHeight="160" IsVisible="False">
               <StackPanel x:Name="WorstFramesListPanel" Spacing="3" />
             </ScrollViewer>
@@ -362,6 +374,7 @@
         </StackPanel>
         <Button x:Name="CropAutoDetectButton" Classes="subtle" Content="Auto Detect" Margin="0,0,4,0" Click="OnCropAutoDetectClicked" />
         <Button x:Name="CropScanEdgesButton" Classes="subtle" Content="Scan Edges" Margin="0,0,4,0" Click="OnScanDirtyEdgesClicked" />
+        <Button x:Name="CropRepairWizardButton" Classes="subtle" Content="Repair Wizard..." Margin="0,0,4,0" Click="OnOpenRepairWizardClicked" />
         <Button x:Name="CropApplyRepairButton" Classes="accentSubtle" Content="Apply Repair" Margin="0,0,4,0" IsVisible="False" Click="OnApplyDirtyEdgeRepairClicked" />
         <Button x:Name="CropAlignBtn" Classes="subtle" Content="Align Mod" Margin="0,0,4,0" Click="OnCropAlignClicked" />
         <Button x:Name="CropResetBtn" Classes="subtle" Content="Reset" Margin="0,0,4,0" Click="OnCropResetClicked" />

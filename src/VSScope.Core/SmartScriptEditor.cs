@@ -310,7 +310,14 @@ public static partial class SmartScriptEditor
         string resolvedAlias = string.Empty;
         if (!string.IsNullOrWhiteSpace(importLine))
         {
-            addedImport |= EnsureImportLine(lines, importLine.Trim(), out resolvedAlias);
+            foreach (var rawImp in importLine.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                addedImport |= EnsureImportLine(lines, rawImp, out var alias);
+                if (string.IsNullOrEmpty(resolvedAlias) && !string.IsNullOrEmpty(alias))
+                {
+                    resolvedAlias = alias;
+                }
+            }
         }
 
         var currentScript = string.Join(newline, lines);

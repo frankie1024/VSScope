@@ -107,6 +107,9 @@ public sealed partial class PreviewWindow : Window
     private CropRect _canonicalCrop = new(0, 0, 0, 0);
     private bool _isQuickCompareActive;
     private string? _quickCompareFileName;
+    private bool _basketTimeSync;
+    private double _basketPrimaryFps = 24.0;
+    private Func<IReadOnlySet<string>>? _loadedPluginsProvider;
 
     private int _loupeZoom = 8;
     private bool _loupeDualMode = true;
@@ -144,6 +147,7 @@ public sealed partial class PreviewWindow : Window
     public event Action<uint>? InsertFrameNumberRequested;
     public event Action<int, CropRect, bool, uint, uint>? SmartCropRequested;
     public event Action<int, DirtyEdgeReport>? SmartRepairRequested;
+    public event Action<int, RepairWizardOptions>? SmartRepairWizardRequested;
     public event Action<int, IReadOnlyList<SceneRange>>? SmartRangesRequested;
     public event Action<int, int, float, float>? SmartAlignmentRequested;
     public event Action<ComparisonNamingOptions>? NamingOptionsChanged;
@@ -377,7 +381,10 @@ public sealed partial class PreviewWindow : Window
         CropAbsItem.Content = L.T("绝对 (Abs)", "Absolute");
         CropAutoDetectButton.Content = L.T("检测黑边", "Auto Detect");
         CropScanEdgesButton.Content = L.T("扫描脏边", "Scan Edges");
+        CropRepairWizardButton.Content = L.T("修复向导...", "Repair Wizard...");
         CropApplyRepairButton.Content = L.T("应用修复", "Apply Repair");
+        ToolTip.SetTip(WorstSkipIntroBox, L.T("跳过片头百分比 (%)", "Skip intro percentage (%)"));
+        ToolTip.SetTip(WorstSkipOutroBox, L.T("跳过片尾百分比 (%)", "Skip outro percentage (%)"));
         CropAlignBtn.Content = L.T("对齐模数", "Align Mod");
         CropResetBtn.Content = L.T("重置", "Reset");
         CropCopyBtn.Content = L.T("复制代码", "Copy Code");
@@ -525,6 +532,8 @@ public sealed partial class PreviewWindow : Window
         await PreviewHost.InitializeGpuInteropAsync();
         _interopInitialized = true;
     }
+
+    public void SetLoadedPluginsProvider(Func<IReadOnlySet<string>> provider) => _loadedPluginsProvider = provider;
 
     public void SetQuickCompareState(bool active, string? fileName)
     {
@@ -813,6 +822,8 @@ public sealed partial class PreviewWindow : Window
             || CompareOffsetBBox.IsKeyboardFocusWithin
             || CompareShiftXBox.IsKeyboardFocusWithin
             || CompareShiftYBox.IsKeyboardFocusWithin
+            || WorstSkipIntroBox.IsKeyboardFocusWithin
+            || WorstSkipOutroBox.IsKeyboardFocusWithin
             || CropLeftBox.IsKeyboardFocusWithin
             || CropRightBox.IsKeyboardFocusWithin
             || CropTopBox.IsKeyboardFocusWithin
@@ -1021,6 +1032,8 @@ public sealed partial class PreviewWindow : Window
             || CompareOffsetBBox.IsKeyboardFocusWithin
             || CompareShiftXBox.IsKeyboardFocusWithin
             || CompareShiftYBox.IsKeyboardFocusWithin
+            || WorstSkipIntroBox.IsKeyboardFocusWithin
+            || WorstSkipOutroBox.IsKeyboardFocusWithin
             || CropLeftBox.IsKeyboardFocusWithin
             || CropRightBox.IsKeyboardFocusWithin
             || CropTopBox.IsKeyboardFocusWithin
@@ -2075,6 +2088,46 @@ public sealed partial class PreviewWindow : Window
         StatusText.Text = L.T($"已将脏边修复 ({_lastDirtyEdgeReport.Summary}) 写入脚本。", $"Applied repair ({_lastDirtyEdgeReport.Summary}) to script.");
     }
 
+    private void OnOpenRepairWizardClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
+    {
+        if (_activeOutput is null) return;
+        var activeIdx = _activeOutput.Index;
+        var loadedPlugins = _loadedPluginsProvider?.Invoke();
+        var dlg = new RepairWizardWindow(
+            _lastDirtyEdgeReport,
+            _activeOutput.SubsamplingW,
+            _activeOutput.SubsamplingH,
+            deepScanCallback: _worker.IsRunning ? async () =>
+            {
+                var cts = BeginOperation();
+                try
+                {
+                    var res = await _worker.ScanDirtyEdgesAsync(activeIdx, sampleCount: 24, maxEdgeLines: 6, cts.Token);
+                    if (_isClosing) return null;
+                    _lastDirtyEdgeReport = res.Report;
+                    if (!res.Report.Crop.IsEmpty)
+                    {
+                        SetCropBoxes(res.Report.Crop);
+                        UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
+                        PersistCurrentSession();
+                    }
+                    return res.Report;
+                }
+                finally
+                {
+                    EndOperation(cts);
+                }
+            } : null,
+            loadedPlugins: loadedPlugins);
+        await dlg.ShowDialog(this);
+        if (dlg.Result is { } wizardOpts)
+        {
+            SmartRepairWizardRequested?.Invoke(activeIdx, wizardOpts);
+            CropApplyRepairButton.IsVisible = false;
+            StatusText.Text = L.T("已通过修复向导写入脚本并刷新预览。", "Applied Repair Wizard filters to script.");
+        }
+    }, L.T("打开修复向导失败", "Failed to open Repair Wizard"));
+
     private void OnCropAlignClicked(object? sender, RoutedEventArgs e)
     {
         if (_activeOutput is null) return;
@@ -2213,7 +2266,7 @@ public sealed partial class PreviewWindow : Window
             return;
         }
 
-        var dlg = new SmartSampleWindow(_activeOutput.NumFrames);
+        var dlg = new SmartSampleWindow(_activeOutput.NumFrames, _basket.Items.Count);
         await dlg.ShowDialog(this);
         if (dlg.Result is not { } opts) return;
 
@@ -2225,6 +2278,9 @@ public sealed partial class PreviewWindow : Window
             var offsetB = _compareMode != "single" && CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
             var outBIdx = _compareMode != "single" && (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : -1;
             var targets = _outputs.Select(o => new SampleTarget(o.Index, o.Index == outBIdx ? offsetB : 0)).ToArray();
+            var excludeFrames = opts.ExcludeExistingBasket
+                ? _basket.Items.Select(static i => i.FrameNumber).ToArray()
+                : [];
 
             var res = await _worker.SampleComparisonFramesAsync(
                 _activeOutput.Index,
@@ -2237,8 +2293,17 @@ public sealed partial class PreviewWindow : Window
                 opts.PictureTypes,
                 opts.RequireSamePictType,
                 opts.SkipCombed,
+                opts.Seed,
+                opts.MinSpacing,
+                excludeFrames,
+                opts.TimeSync,
                 cts.Token);
             if (_isClosing) return;
+
+            _basketTimeSync = opts.TimeSync;
+            _basketPrimaryFps = _activeOutput.FpsNum > 0 && _activeOutput.FpsDen > 0
+                ? (double)_activeOutput.FpsNum / _activeOutput.FpsDen
+                : 24.0;
 
             var added = 0;
             foreach (var f in res.Frames)
@@ -2280,7 +2345,7 @@ public sealed partial class PreviewWindow : Window
 
         var sourceName = _outputs.Count > 0 ? _outputs[0].Name : null;
         var encodeName = _outputs.Count > 1 ? _outputs[1].Name : null;
-        var dlg = new ComparisonExportWindow(_namingOptions, _documentTitle, sourceName, encodeName);
+        var dlg = new ComparisonExportWindow(_namingOptions, _documentTitle, sourceName, encodeName, _outputs);
         await dlg.ShowDialog(this);
         if (dlg.Result is not { } req) return;
 
@@ -2290,10 +2355,10 @@ public sealed partial class PreviewWindow : Window
         switch (req.Action)
         {
             case ComparisonExportAction.ExportPngPack:
-                await ExportBasketPngPackAsync(req.Naming);
+                await ExportBasketPngPackAsync(req.Naming, req.SelectedOutputIndices, req.ApplyCurrentView, req.BurnFrameInfo);
                 break;
             case ComparisonExportAction.ExportOfflineHtml:
-                await ExportBasketOfflineHtmlAsync(req.Naming, req.HtmlMode, req.CollectionName);
+                await ExportBasketOfflineHtmlAsync(req.Naming, req.HtmlMode, req.CollectionName, req.SelectedOutputIndices, req.ApplyCurrentView, req.BurnFrameInfo);
                 break;
             case ComparisonExportAction.UploadSlowPics:
                 await UploadBasketToSlowPicsAsync(req);
@@ -2345,12 +2410,16 @@ public sealed partial class PreviewWindow : Window
         }
         var offsetB = _compareMode != "single" && CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
 
+        var metric = (WorstMetricComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "psnr";
+        var skipIntro = (float)(WorstSkipIntroBox.Value ?? 0m);
+        var skipOutro = (float)(WorstSkipOutroBox.Value ?? 0m);
+
         ScanWorstButton.IsEnabled = false;
         var cts = BeginOperation();
         try
         {
-            BasketStatusText.Text = L.T($"正在扫描 [{outAIdx}] vs [{outBIdx}]...", $"Scanning [{outAIdx}] vs [{outBIdx}]...");
-            var res = await _worker.ScanWorstFramesAsync(outAIdx, outBIdx, offsetB, sampleCount: 60, topK: 10, cts.Token);
+            BasketStatusText.Text = L.T($"正在按 {metric.ToUpperInvariant()} 扫描 [{outAIdx}] vs [{outBIdx}]...", $"Scanning [{outAIdx}] vs [{outBIdx}] by {metric.ToUpperInvariant()}...");
+            var res = await _worker.ScanWorstFramesAsync(outAIdx, outBIdx, offsetB, sampleCount: 60, topK: 10, skipIntro, skipOutro, metric, cts.Token);
             if (_isClosing) return;
 
             WorstFramesListPanel.Children.Clear();
@@ -2359,7 +2428,9 @@ public sealed partial class PreviewWindow : Window
                 var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 4 };
                 var jumpBtn = new Button
                 {
-                    Content = $"#{entry.FrameA} · {entry.PsnrDb:F2}dB · MAE {entry.Mae:F2}",
+                    Content = metric == "ssim"
+                        ? $"#{entry.FrameA} · SSIM {entry.Ssim:F4} · {entry.PsnrDb:F1}dB"
+                        : $"#{entry.FrameA} · {entry.PsnrDb:F2}dB · SSIM {entry.Ssim:F3}",
                     HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left,
                     Padding = new Thickness(6, 2),
@@ -2387,8 +2458,8 @@ public sealed partial class PreviewWindow : Window
             }
             WorstFramesScroll.IsVisible = res.Worst.Count > 0;
             BasketStatusText.Text = L.T(
-                $"扫描 {res.SampledFrames} 帧 ({res.ElapsedMs:F1} ms) · 平均 {res.AvgPsnrDb:F2} dB",
-                $"Scanned {res.SampledFrames} frames in {res.ElapsedMs:F1} ms · Avg {res.AvgPsnrDb:F2} dB");
+                $"扫描 {res.SampledFrames} 帧 ({res.ElapsedMs:F1} ms) · PSNR {res.AvgPsnrDb:F2} dB · SSIM {res.AvgSsim:F4}",
+                $"Scanned {res.SampledFrames}f in {res.ElapsedMs:F1} ms · PSNR {res.AvgPsnrDb:F2} dB · SSIM {res.AvgSsim:F4}");
             StatusText.Text = BasketStatusText.Text;
         }
         catch (OperationCanceledException)
@@ -2560,10 +2631,11 @@ public sealed partial class PreviewWindow : Window
                 cts.Token.ThrowIfCancellationRequested();
                 if (o.NumFrames == 0) continue;
                 var delta = o.Index == outBIdx ? offsetB : 0;
-                var frameNum = (uint)Math.Clamp((long)_currentFrame + delta, 0, o.NumFrames - 1);
+                var baseFrame = MapExportFrameForOutput(_currentFrame, o, _activeOutput);
+                var frameNum = (uint)Math.Clamp(baseFrame + delta, 0, o.NumFrames - 1);
                 var validCrop = crop is not null && crop.Left + crop.Right < o.Width && crop.Top + crop.Bottom < o.Height ? crop : null;
                 var fileName = $"{o.Index:00}_{SanitizeFileName(o.Name)}_f{frameNum:000000}.png";
-                await _worker.ExportPngAsync(o.Index, frameNum, Path.Combine(dir, fileName), validCrop, cts.Token);
+                await _worker.ExportPngAsync(o.Index, frameNum, Path.Combine(dir, fileName), validCrop, ct: cts.Token);
                 exported++;
             }
             StatusText.Text = L.T(
@@ -2585,9 +2657,13 @@ public sealed partial class PreviewWindow : Window
     }
 
     private void OnExportBasketClicked(object? sender, RoutedEventArgs e) =>
-        RunSafe(() => ExportBasketPngPackAsync(_namingOptions), L.T("批量导出 PNG 失败", "Basket export failed"));
+        RunSafe(() => ExportBasketPngPackAsync(_namingOptions, null, false, false), L.T("批量导出 PNG 失败", "Basket export failed"));
 
-    private async Task ExportBasketPngPackAsync(ComparisonNamingOptions naming)
+    private async Task ExportBasketPngPackAsync(
+        ComparisonNamingOptions naming,
+        IReadOnlyList<int>? selectedOutputIndices,
+        bool applyCurrentView,
+        bool burnFrameInfo)
     {
         if (_activeOutput is null || !_worker.IsRunning || _basket.Items.Count == 0)
         {
@@ -2605,7 +2681,7 @@ public sealed partial class PreviewWindow : Window
         var cts = BeginOperation();
         try
         {
-            var exported = await RenderBasketPngsToDirectoryAsync(dir, naming, ct: cts.Token);
+            var exported = await RenderBasketPngsToDirectoryAsync(dir, naming, selectedOutputIndices: selectedOutputIndices, applyCurrentView: applyCurrentView, burnFrameInfo: burnFrameInfo, ct: cts.Token);
             BasketStatusText.Text = L.T($"已导出 {exported.TotalCount} 张 PNG 到 {dir}", $"Exported {exported.TotalCount} PNG(s) to {dir}");
             StatusText.Text = BasketStatusText.Text;
         }
@@ -2624,7 +2700,13 @@ public sealed partial class PreviewWindow : Window
         }
     }
 
-    private async Task ExportBasketOfflineHtmlAsync(ComparisonNamingOptions naming, HtmlPackageMode mode, string title)
+    private async Task ExportBasketOfflineHtmlAsync(
+        ComparisonNamingOptions naming,
+        HtmlPackageMode mode,
+        string title,
+        IReadOnlyList<int>? selectedOutputIndices,
+        bool applyCurrentView,
+        bool burnFrameInfo)
     {
         if (_activeOutput is null || !_worker.IsRunning || _basket.Items.Count == 0) return;
 
@@ -2649,7 +2731,7 @@ public sealed partial class PreviewWindow : Window
             try
             {
                 BasketStatusText.Text = L.T("正在渲染 PNG 并生成内嵌离线 HTML...", "Rendering PNGs & embedding offline HTML...");
-                var rendered = await RenderBasketPngsToDirectoryAsync(tmpDir, naming, ct: cts.Token);
+                var rendered = await RenderBasketPngsToDirectoryAsync(tmpDir, naming, selectedOutputIndices: selectedOutputIndices, applyCurrentView: applyCurrentView, burnFrameInfo: burnFrameInfo, ct: cts.Token);
                 await OfflineHtmlExporter.WriteAsync(htmlPath, defaultTitle, rendered.HtmlGroups, embedImages: true, cts.Token);
                 BasketStatusText.Text = L.T($"已导出内嵌 HTML ({rendered.TotalCount} 张图) -> {htmlPath}", $"Exported embedded HTML ({rendered.TotalCount} images) -> {htmlPath}");
                 StatusText.Text = BasketStatusText.Text;
@@ -2685,7 +2767,7 @@ public sealed partial class PreviewWindow : Window
                 BasketStatusText.Text = L.T("正在渲染外链 images/ 与 index.html...", "Rendering linked images/ & index.html...");
                 var imgDir = Path.Combine(dir, "images");
                 Directory.CreateDirectory(imgDir);
-                var rendered = await RenderBasketPngsToDirectoryAsync(imgDir, naming, relativePrefix: "images/", ct: cts.Token);
+                var rendered = await RenderBasketPngsToDirectoryAsync(imgDir, naming, relativePrefix: "images/", selectedOutputIndices: selectedOutputIndices, applyCurrentView: applyCurrentView, burnFrameInfo: burnFrameInfo, ct: cts.Token);
                 var htmlPath = Path.Combine(dir, "index.html");
                 await OfflineHtmlExporter.WriteAsync(htmlPath, defaultTitle, rendered.HtmlGroups, embedImages: false, cts.Token);
                 BasketStatusText.Text = L.T($"已导出外链 HTML ({rendered.TotalCount} 张图) -> {htmlPath}", $"Exported linked HTML ({rendered.TotalCount} images) -> {htmlPath}");
@@ -2717,8 +2799,14 @@ public sealed partial class PreviewWindow : Window
         var cts = BeginOperation();
         try
         {
-            BasketStatusText.Text = L.T("正在渲染确定性 zimg PNG 用于 slow.pics 上传...", "Rendering deterministic zimg PNGs for slow.pics...");
-            var rendered = await RenderBasketPngsToDirectoryAsync(tmpDir, req.Naming, ct: cts.Token);
+            BasketStatusText.Text = L.T("正在渲染 PNG 用于 slow.pics 上传...", "Rendering PNGs for slow.pics...");
+            var rendered = await RenderBasketPngsToDirectoryAsync(
+                tmpDir,
+                req.Naming,
+                selectedOutputIndices: req.SelectedOutputIndices,
+                applyCurrentView: req.ApplyCurrentView,
+                burnFrameInfo: req.BurnFrameInfo,
+                ct: cts.Token);
             if (rendered.SlowPicsSources.Count == 0)
             {
                 BasketStatusText.Text = L.T("没有可上传的图片。", "No images rendered for upload.");
@@ -2734,9 +2822,11 @@ public sealed partial class PreviewWindow : Window
                 rendered.SlowPicsSources,
                 req.SlowPicsPublic,
                 req.SlowPicsNsfw,
-                RemoveAfterDays: 0,
+                RemoveAfterDays: req.RemoveAfterDays,
                 req.SlowPicsUsername,
-                req.SlowPicsPassword);
+                req.SlowPicsPassword,
+                req.TmdbId,
+                req.Tags);
 
             var result = await uploader.UploadAsync(uploadReq, progress, cts.Token);
             _lastSlowPicsUrl = result.CollectionUrl;
@@ -2770,41 +2860,67 @@ public sealed partial class PreviewWindow : Window
         string directory,
         ComparisonNamingOptions naming,
         string? relativePrefix = null,
+        IReadOnlyList<int>? selectedOutputIndices = null,
+        bool applyCurrentView = false,
+        bool burnFrameInfo = false,
         CancellationToken ct = default)
     {
         CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
-        var roles = ComparisonNamingRule.ResolveRoles(_outputs);
-        var sourceName = _outputs.Count > 0 ? _outputs[0].Name : null;
-        var encodeName = _outputs.Count > 1 ? _outputs[1].Name : null;
+        var chosenSet = selectedOutputIndices is { Count: > 0 } ? selectedOutputIndices.ToHashSet() : null;
+        var targetOutputs = chosenSet is not null
+            ? _outputs.Where(o => chosenSet.Contains(o.Index)).ToArray()
+            : [.. _outputs];
+        if (targetOutputs.Length == 0) targetOutputs = [.. _outputs];
+
+        var roles = ComparisonNamingRule.ResolveRoles(targetOutputs);
+        var sourceName = targetOutputs.Length > 0 ? targetOutputs[0].Name : null;
+        var encodeName = targetOutputs.Length > 1 ? targetOutputs[1].Name : null;
         var rule = new ComparisonNamingRule(naming, _documentTitle, sourceName, encodeName);
 
         var offsetB = _compareMode != "single" && CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
         var outBIdx = _compareMode != "single" && (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is int ib ? ib : -1;
+        var baseView = applyCurrentView ? CurrentViewParams() : null;
+        var slotAHdr = (CompareSlotAHdrComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "inherit";
+        var outAIdx = _compareMode != "single" && (CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag is int ia ? ia : -1;
 
         var htmlGroups = new List<ComparisonHtmlGroup>(_basket.Items.Count);
-        var perSource = _outputs.Select(o => new List<SlowPicsImageItem>(_basket.Items.Count)).ToArray();
+        var perSource = targetOutputs.Select(_ => new List<SlowPicsImageItem>(_basket.Items.Count)).ToArray();
         var total = 0;
 
         foreach (var item in _basket.Items)
         {
             ct.ThrowIfCancellationRequested();
-            var groupImages = new List<ComparisonHtmlImage>(_outputs.Count);
-            for (var oi = 0; oi < _outputs.Count; oi++)
+            var groupImages = new List<ComparisonHtmlImage>(targetOutputs.Length);
+            for (var oi = 0; oi < targetOutputs.Length; oi++)
             {
                 ct.ThrowIfCancellationRequested();
-                var output = _outputs[oi];
+                var output = targetOutputs[oi];
                 if (output.NumFrames == 0) continue;
                 var delta = output.Index == outBIdx ? offsetB : 0;
-                var targetFrame = (uint)Math.Clamp((long)item.FrameNumber + delta, 0, output.NumFrames - 1);
+                var baseFrame = MapExportFrameForOutput(item.FrameNumber, output, _activeOutput);
+                var targetFrame = (uint)Math.Clamp(baseFrame + delta, 0, output.NumFrames - 1);
                 var outputCrop = crop is not null
                     && crop.Left + crop.Right < output.Width
                     && crop.Top + crop.Bottom < output.Height
                     ? crop
                     : null;
 
+                RenderViewParams? perOutputView = baseView;
+                if (perOutputView is not null)
+                {
+                    if (output.Index == outAIdx && slotAHdr != "inherit")
+                    {
+                        perOutputView = perOutputView with { ToneMapMode = slotAHdr };
+                    }
+                    if (output.Index == outBIdx && (Math.Abs(_compareShiftX) > 0.001f || Math.Abs(_compareShiftY) > 0.001f))
+                    {
+                        perOutputView = perOutputView with { SubpixelOffsetX = _compareShiftX, SubpixelOffsetY = _compareShiftY };
+                    }
+                }
+
                 var fileName = rule.BuildFileName(item.FrameNumber, output.Index, targetFrame, roles[oi], output.Name);
                 var fullPath = Path.Combine(directory, fileName);
-                await _worker.ExportPngAsync(output.Index, targetFrame, fullPath, outputCrop, ct);
+                await _worker.ExportPngAsync(output.Index, targetFrame, fullPath, outputCrop, perOutputView, burnFrameInfo, frameInfoLabel: null, ct);
                 total++;
 
                 var href = relativePrefix is null ? fileName : relativePrefix + fileName;
@@ -2814,15 +2930,28 @@ public sealed partial class PreviewWindow : Window
             htmlGroups.Add(new ComparisonHtmlGroup(item.Label, item.FrameNumber, groupImages));
         }
 
-        var slowPicsSources = new List<SlowPicsSourceGroup>(_outputs.Count);
-        for (var oi = 0; oi < _outputs.Count; oi++)
+        var slowPicsSources = new List<SlowPicsSourceGroup>(targetOutputs.Length);
+        for (var oi = 0; oi < targetOutputs.Length; oi++)
         {
             if (perSource[oi].Count > 0)
             {
-                slowPicsSources.Add(new SlowPicsSourceGroup(_outputs[oi].Name, perSource[oi]));
+                slowPicsSources.Add(new SlowPicsSourceGroup(targetOutputs[oi].Name, perSource[oi]));
             }
         }
         return new BasketRenderPack(total, htmlGroups, slowPicsSources);
+    }
+
+    private long MapExportFrameForOutput(uint primaryFrame, OutputDescriptor target, OutputDescriptor? primary)
+    {
+        if (!_basketTimeSync || primary is null || target.Index == primary.Index) return primaryFrame;
+        if (target.FpsNum <= 0 || target.FpsDen <= 0) return primaryFrame;
+        var primaryFps = primary.FpsNum > 0 && primary.FpsDen > 0
+            ? (double)primary.FpsNum / primary.FpsDen
+            : _basketPrimaryFps;
+        if (primaryFps <= 0.01) return primaryFrame;
+        var targetFps = (double)target.FpsNum / target.FpsDen;
+        if (Math.Abs(targetFps - primaryFps) < 0.005) return primaryFrame;
+        return (long)Math.Round(primaryFrame * targetFps / primaryFps);
     }
 
     private static string SanitizeFileName(string name)
@@ -3287,8 +3416,8 @@ public sealed partial class PreviewWindow : Window
         var cts = BeginOperation();
         try
         {
-            StatusText.Text = L.T("正在估算时间偏移与亚像素位移...", "Estimating temporal offset and subpixel shift...");
-            var res = await _worker.AlignClipsAsync(outAIdx, outBIdx, _currentFrame, maxTemporalOffset: 12, maxSpatialShift: 8, cts.Token);
+            StatusText.Text = L.T("正在估算时间偏移与亚像素位移（最高 ±240 帧）...", "Estimating temporal offset & 0.05px subpixel shift (up to ±240f)...");
+            var res = await _worker.AlignClipsAsync(outAIdx, outBIdx, _currentFrame, maxTemporalOffset: 240, maxSpatialShift: 12, cts.Token);
             if (_isClosing) return;
 
             _suppressUiEvents = true;
@@ -3302,9 +3431,12 @@ public sealed partial class PreviewWindow : Window
             CompareResetShiftButton.IsVisible = hasShift;
             CompareResetShiftButton.Content = $"Shift ({_compareShiftX:+0.##;-0.##;0},{_compareShiftY:+0.##;-0.##;0}) ×";
             UpdateApplyShiftVisibility();
+            var driftTag = Math.Abs(res.DriftFramesPer1000) >= 0.05
+                ? $" · drift {res.DriftFramesPer1000:+0.##;-0.##}f/1kf"
+                : string.Empty;
             StatusText.Text = L.T(
-                $"对齐完成 ({res.ElapsedMs:F1} ms) · ΔB={res.FrameOffsetB}, shift=({_compareShiftX:F2}, {_compareShiftY:F2}) · MAE {res.MaeBefore:F2} → {res.MaeAfter:F2}",
-                $"Aligned in {res.ElapsedMs:F1} ms · ΔB={res.FrameOffsetB}, shift=({_compareShiftX:F2}, {_compareShiftY:F2}) · MAE {res.MaeBefore:F2} → {res.MaeAfter:F2}");
+                $"对齐完成 ({res.ElapsedMs:F1} ms) · ΔB={res.FrameOffsetB}, shift=({_compareShiftX:F2}, {_compareShiftY:F2}){driftTag} · MAE {res.MaeBefore:F2} → {res.MaeAfter:F2}",
+                $"Aligned in {res.ElapsedMs:F1} ms · ΔB={res.FrameOffsetB}, shift=({_compareShiftX:F2}, {_compareShiftY:F2}){driftTag} · MAE {res.MaeBefore:F2} → {res.MaeAfter:F2}");
             ScheduleActiveFrameRender();
         }
         catch (OperationCanceledException)

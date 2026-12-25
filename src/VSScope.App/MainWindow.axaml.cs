@@ -38,7 +38,7 @@ public sealed partial class MainWindow : Window
 
     private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".mkv", ".mp4", ".m2ts", ".ts", ".mov", ".avi", ".webm", ".y4m", ".flv", ".wmv", ".mpg", ".mpeg"
+        ".mkv", ".mp4", ".m2ts", ".ts", ".mov", ".avi", ".webm", ".y4m", ".flv", ".wmv", ".mpg", ".mpeg", ".mpls"
     };
 
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -79,12 +79,15 @@ public sealed partial class MainWindow : Window
     private IReadOnlyList<PipelineNode> _renderedNodes = [];
     private IReadOnlyList<PluginDescriptor> _pluginCatalog = [];
     private IReadOnlyList<ScriptDiagnostic> _latestDiagnostics = [];
+    private ScriptDocument? _latestDiagnosticsDoc;
+    private string? _latestDiagnosticsSnapshot;
     private CompletionWindow? _completionWindow;
     private PreviewWindow? _previewWindow;
 
     private byte[]? _compositorLuid;
     private AppSettings _settings;
     private string? _cliThemeOverride;
+    private string? _activeVsLibraryPath;
     private bool _workerExternalMemorySupported;
     private bool _suppressUiEvents = true;
     private int _untitledCounter = 1;
@@ -596,8 +599,11 @@ public sealed partial class MainWindow : Window
                 path,
                 preferredLuid: _compositorLuid,
                 uiPid: (uint)Environment.ProcessId,
-                cacheBudgetMb: _settings.CacheBudgetMb);
+                cacheBudgetMb: _settings.CacheBudgetMb,
+                vsScriptLibPath: _settings.VsScriptLibPath,
+                pythonExecutablePath: _settings.PythonExecutablePath);
 
+            _activeVsLibraryPath = info.VsLibraryPath;
             _workerExternalMemorySupported = info.ExternalMemorySupported;
             var transport = info.ExternalMemorySupported
                 ? L.T("零拷贝 GPU", "Zero-Copy GPU")
@@ -618,6 +624,7 @@ public sealed partial class MainWindow : Window
         if (_previewWindow is null)
         {
             var win = new PreviewWindow(_worker, _shm, () => _workerExternalMemorySupported, _settings);
+            win.SetLoadedPluginsProvider(() => _pluginCatalog.Select(static p => p.Namespace).ToHashSet(StringComparer.OrdinalIgnoreCase));
             win.ReloadRequested += () => RunSafe(() => ReloadActivePreviewAsync(), L.T("刷新预览失败", "Preview reload failed"));
             win.SettingsRequested += () => RunSafe(() => OpenSettingsDialogAsync(win), L.T("打开设置失败", "Settings dialog failed"));
             win.FocusEditorRequested += () =>
@@ -647,18 +654,29 @@ public sealed partial class MainWindow : Window
             win.SmartRepairRequested += (outputIdx, report) => RunSafe(async () =>
             {
                 var targetDoc = GetPreviewTargetDoc();
+                var hasEdgeFixer = _pluginCatalog.Any(p => string.Equals(p.Namespace, "edgefixer", StringComparison.OrdinalIgnoreCase));
                 var hasFb = _pluginCatalog.Any(p => string.Equals(p.Namespace, "fb", StringComparison.OrdinalIgnoreCase));
                 var desc = _outputs.FirstOrDefault(o => o.Index == outputIdx) ?? _outputs.FirstOrDefault();
+                var mode = hasEdgeFixer
+                    ? DirtyEdgeRepairMode.EdgeFixerContinuity
+                    : (hasFb ? DirtyEdgeRepairMode.FillBorders : DirtyEdgeRepairMode.CropOnly);
                 var res = RepairScriptBuilder.ApplyRepair(
                     targetDoc.Content,
                     outputIdx,
                     report,
-                    useFillBorders: hasFb,
+                    mode,
                     subsamplingW: desc?.SubsamplingW ?? 1,
                     subsamplingH: desc?.SubsamplingH ?? 1);
                 ApplySmartEditResult(targetDoc, res, L.T($"已应用脏边修复 -> '{res.ResolvedVariableName}'。", $"Applied dirty-edge repair -> '{res.ResolvedVariableName}'."));
                 if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
             }, L.T("应用脏边修复失败", "Apply repair failed"));
+            win.SmartRepairWizardRequested += (outputIdx, opts) => RunSafe(async () =>
+            {
+                var targetDoc = GetPreviewTargetDoc();
+                var res = RepairScriptBuilder.ApplyWizard(targetDoc.Content, outputIdx, opts);
+                ApplySmartEditResult(targetDoc, res, L.T($"已应用修复向导 -> '{res.ResolvedVariableName}'。", $"Applied Repair Wizard -> '{res.ResolvedVariableName}'."));
+                if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
+            }, L.T("应用修复向导失败", "Apply Repair Wizard failed"));
             win.InsertFrameNumberRequested += frameNum =>
             {
                 var targetDoc = GetPreviewTargetDoc();
@@ -1615,7 +1633,7 @@ public sealed partial class MainWindow : Window
             FileTypeFilter =
             [
                 new FilePickerFileType(L.T("VapourSynth 脚本", "VapourSynth Scripts")) { Patterns = ["*.vpy", "*.py"] },
-                new FilePickerFileType(L.T("视频文件", "Video Files")) { Patterns = ["*.mkv", "*.mp4", "*.m2ts", "*.ts", "*.mov", "*.avi", "*.webm", "*.y4m"] },
+                new FilePickerFileType(L.T("视频 / 蓝光播放列表", "Video / Blu-ray Playlist")) { Patterns = ["*.mkv", "*.mp4", "*.m2ts", "*.ts", "*.mov", "*.avi", "*.webm", "*.y4m", "*.mpls"] },
                 new FilePickerFileType(L.T("图像文件", "Image Files")) { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.tif", "*.tiff"] },
                 FilePickerFileTypes.All
             ]
@@ -1660,9 +1678,11 @@ public sealed partial class MainWindow : Window
         var ext = Path.GetExtension(path);
         if (MediaExtensions.Contains(ext) || ImageExtensions.Contains(ext))
         {
-            var draft = ImageExtensions.Contains(ext)
-                ? ScriptPipeline.BuildMultiSourceDraft([path])
-                : ScriptPipeline.BuildDraftForMediaFile(path);
+            var draft = string.Equals(ext, ".mpls", StringComparison.OrdinalIgnoreCase)
+                ? RepairScriptBuilder.BuildMplsSourceDraft(path)
+                : (ImageExtensions.Contains(ext)
+                    ? ScriptPipeline.BuildMultiSourceDraft([path])
+                    : ScriptPipeline.BuildDraftForMediaFile(path));
             OpenOrCreateTab($"{Path.GetFileNameWithoutExtension(path)}.vpy", draft, null);
             if (autoEvaluateMedia) await EvaluateAndRenderAsync();
             return;
@@ -1790,16 +1810,21 @@ public sealed partial class MainWindow : Window
 
     private async Task OpenSettingsDialogAsync(Window owner)
     {
-        var dlg = new SettingsWindow(_settings);
+        var dlg = new SettingsWindow(
+            _settings,
+            _activeVsLibraryPath,
+            generateStubCallback: () => _pluginCatalog.Count > 0 ? VapourSynthStubGenerator.WriteStubFile(_pluginCatalog) : null);
         await dlg.ShowDialog(owner);
         if (dlg.SavedSettings is { } updated)
         {
-            var prevBudget = _settings.CacheBudgetMb;
+            var needRestart = updated.CacheBudgetMb != _settings.CacheBudgetMb
+                || !string.Equals(updated.VsScriptLibPath, _settings.VsScriptLibPath, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(updated.PythonExecutablePath, _settings.PythonExecutablePath, StringComparison.OrdinalIgnoreCase);
             _cliThemeOverride = null;
             ApplySettings(updated, persist: true);
-            if (updated.CacheBudgetMb != prevBudget && _worker.IsRunning)
+            if (needRestart)
             {
-                StatusText.Text = L.T("设置已保存，正在重启 Worker 以应用新缓存上限...", "Settings saved — restarting worker to apply new cache budget...");
+                StatusText.Text = L.T("设置已保存，正在重启 Worker 以应用新运行时/缓存配置...", "Settings saved — restarting worker to apply runtime/cache settings...");
                 await RestartWorkerCoreAsync();
             }
             else
@@ -2245,6 +2270,7 @@ public sealed partial class MainWindow : Window
         flyout.Items.Clear();
         var lib = UserLibraryStore.Load();
 
+        var loadedNs = _pluginCatalog.Select(static p => p.Namespace).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var builtInMenu = new MenuItem { Header = L.T("内置滤镜片段", "Built-in Filter Snippets") };
         foreach (var group in UserLibraryStore.BuiltInSnippets.GroupBy(static s => s.Category ?? "General"))
         {
@@ -2261,7 +2287,18 @@ public sealed partial class MainWindow : Window
             foreach (var snippet in group)
             {
                 var captured = snippet;
-                var item = new MenuItem { Header = captured.Name };
+                var displayName = !string.IsNullOrWhiteSpace(captured.NameZh)
+                    ? L.T(captured.NameZh!, captured.Name)
+                    : captured.Name;
+                var missing = UserLibraryStore.GetMissingPlugins(captured, loadedNs);
+                var header = missing.Count > 0
+                    ? $"{displayName}  ⚠ ({L.T("缺", "missing")}: {string.Join(", ", missing)})"
+                    : displayName;
+                var item = new MenuItem { Header = header };
+                if (missing.Count > 0)
+                {
+                    ToolTip.SetTip(item, L.T($"当前 VapourSynth 环境未检测到插件：{string.Join(", ", missing)}", $"Missing VapourSynth plugin(s): {string.Join(", ", missing)}"));
+                }
                 item.Click += (_, _) => ApplySnippetToActiveScript(captured);
                 catMenu.Items.Add(item);
             }
@@ -2758,6 +2795,7 @@ public sealed partial class MainWindow : Window
                 $"{res.PluginCount} 个插件 · {_allPluginFunctions.Count} 个函数 ({res.ElapsedMs:F2} ms)",
                 $"{res.PluginCount} plugins · {_allPluginFunctions.Count} funcs ({res.ElapsedMs:F2} ms)");
             RefreshPluginFilter();
+            if (InsertMenuButton.Flyout is MenuFlyout insertFlyout) PopulateInsertMenu(insertFlyout);
             ScheduleDiagnostics();
         }
         catch (Exception ex)
@@ -2820,12 +2858,19 @@ public sealed partial class MainWindow : Window
     private async Task ExecuteDiagnoseRequestAsync((string Content, string Filename) req, CancellationToken ct)
     {
         if (!_worker.IsRunning) return;
+        var targetDoc = _activeDoc;
         var res = await _worker.DiagnoseScriptAsync(req.Content, req.Filename, ct).ConfigureAwait(false);
         if (_isClosing) return;
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (!ReferenceEquals(_activeDoc, targetDoc) || !string.Equals(_activeDoc.Content, req.Content, StringComparison.Ordinal))
+            {
+                return;
+            }
             _latestDiagnostics = res.Diagnostics;
+            _latestDiagnosticsDoc = targetDoc;
+            _latestDiagnosticsSnapshot = req.Content;
             var errs = res.Diagnostics.Count(d => d.Severity == "error");
             var warns = res.Diagnostics.Count(d => d.Severity == "warning");
             if (errs > 0)
@@ -2846,7 +2891,59 @@ public sealed partial class MainWindow : Window
                 DiagnosticsBadgeButton.Foreground = this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray;
                 ToolTip.SetTip(DiagnosticsBadgeButton, L.T("无语法或 VapourSynth 插件警告", "No syntax or VapourSynth plugin warnings"));
             }
+            RebuildDiagnosticsQuickFixMenu();
         });
+    }
+
+    private void RebuildDiagnosticsQuickFixMenu()
+    {
+        var fixable = _latestDiagnostics.Where(static d => !string.IsNullOrWhiteSpace(d.QuickFixReplacement)).ToList();
+        if (fixable.Count == 0)
+        {
+            DiagnosticsBadgeButton.ContextFlyout = null;
+            return;
+        }
+        var flyout = new MenuFlyout();
+        foreach (var diag in fixable.Take(8))
+        {
+            var captured = diag;
+            var item = new MenuItem
+            {
+                Header = $"L{captured.Line}: {captured.QuickFixLabel ?? captured.QuickFixReplacement} ({captured.Message})"
+            };
+            item.Click += (_, _) => ApplyDiagnosticQuickFix(captured);
+            flyout.Items.Add(item);
+        }
+        DiagnosticsBadgeButton.ContextFlyout = flyout;
+    }
+
+    private void ApplyDiagnosticQuickFix(ScriptDiagnostic diag)
+    {
+        if (string.IsNullOrEmpty(diag.QuickFixReplacement)) return;
+        if (!ReferenceEquals(_activeDoc, _latestDiagnosticsDoc)) return;
+        var editor = ActiveEditor;
+        var doc = editor.Document;
+        if (doc is null || !string.Equals(doc.Text, _latestDiagnosticsSnapshot, StringComparison.Ordinal))
+        {
+            StatusText.Text = L.T("脚本内容已变更，正在重新诊断后才可应用快速修复。", "Script changed since diagnostics ran; re-diagnosing before Quick-Fix.");
+            ScheduleDiagnostics();
+            return;
+        }
+        if (diag.Line < 1 || diag.Line > doc.LineCount) return;
+
+        var lineSeg = doc.GetLineByNumber((int)diag.Line);
+        var startCol = Math.Clamp((int)diag.Column - 1, 0, lineSeg.Length);
+        var endCol = Math.Clamp((int)diag.EndColumn - 1, startCol, lineSeg.Length);
+        var offset = lineSeg.Offset + startCol;
+        var len = Math.Max(0, endCol - startCol);
+        doc.Replace(offset, len, diag.QuickFixReplacement);
+        _latestDiagnostics = [];
+        _latestDiagnosticsSnapshot = null;
+        DiagnosticsBadgeButton.ContextFlyout = null;
+        JumpToEditorLine((int)diag.Line, (int)diag.Column);
+        StatusText.Text = L.T(
+            $"已应用快速修复 (L{diag.Line})：{diag.QuickFixLabel ?? diag.QuickFixReplacement}",
+            $"Applied Quick-Fix (L{diag.Line}): {diag.QuickFixLabel ?? diag.QuickFixReplacement}");
     }
 
     private void OnDiagnosticsBadgeClicked(object? sender, RoutedEventArgs e)
@@ -2858,7 +2955,10 @@ public sealed partial class MainWindow : Window
         }
         foreach (var d in _latestDiagnostics)
         {
-            AppendLog($"[{d.Severity.ToUpperInvariant()}] line {d.Line}, col {d.Column}: {d.Message}");
+            var fixHint = !string.IsNullOrWhiteSpace(d.QuickFixLabel)
+                ? $"  [Quick-Fix: {d.QuickFixLabel} — right-click badge]"
+                : string.Empty;
+            AppendLog($"[{d.Severity.ToUpperInvariant()}] line {d.Line}, col {d.Column}: {d.Message}{fixHint}");
         }
         LogExpander.IsExpanded = true;
 

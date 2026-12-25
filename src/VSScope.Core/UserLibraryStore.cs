@@ -10,7 +10,9 @@ public sealed record UserSnippet(
     [property: JsonPropertyName("output_variable")] string? OutputVariable = null,
     [property: JsonPropertyName("import_line")] string? ImportLine = null,
     [property: JsonPropertyName("is_pinned")] bool IsPinned = false,
-    [property: JsonPropertyName("category")] string? Category = null);
+    [property: JsonPropertyName("category")] string? Category = null,
+    [property: JsonPropertyName("name_zh")] string? NameZh = null,
+    [property: JsonPropertyName("required_plugins")] string[]? RequiredPlugins = null);
 
 public sealed record UserScriptTemplate(
     [property: JsonPropertyName("id")] string Id,
@@ -34,40 +36,50 @@ public static class UserLibraryStore
     public static IReadOnlyList<UserSnippet> BuiltInSnippets { get; } =
     [
         // Source Loaders
-        new("builtin-src-bs", "BestSource (bs.VideoSource)", "{target} = core.bs.VideoSource(r\"video.mkv\")", "src", null, false, "Source"),
-        new("builtin-src-lsmas", "L-SMASH (lsmas.LWLibavSource)", "{target} = core.lsmas.LWLibavSource(r\"video.mkv\")", "src", null, false, "Source"),
-        new("builtin-src-ffms2", "FFMS2 (ffms2.Source)", "{target} = core.ffms2.Source(r\"video.mkv\")", "src", null, false, "Source"),
+        new("builtin-src-bs", "BestSource (bs.VideoSource)", "{target} = core.bs.VideoSource(r\"video.mkv\")", "src", null, false, "Source", "BestSource 视频源 (bs.VideoSource)", ["bs"]),
+        new("builtin-src-lsmas", "L-SMASH (lsmas.LWLibavSource)", "{target} = core.lsmas.LWLibavSource(r\"video.mkv\")", "src", null, false, "Source", "L-SMASH 视频源 (lsmas.LWLibavSource)", ["lsmas"]),
+        new("builtin-src-ffms2", "FFMS2 (ffms2.Source)", "{target} = core.ffms2.Source(r\"video.mkv\")", "src", null, false, "Source", "FFMS2 视频源 (ffms2.Source)", ["ffms2"]),
 
         // Bit-Depth, Crop & Resize
-        new("builtin-crop", "Crop (std.CropRel)", "{target} = core.std.CropRel({var}, left=0, right=0, top=0, bottom=0)", "cropped", null, false, "Geometry"),
-        new("builtin-resize-1080", "Resize 1080p (Spline36)", "{target} = core.resize.Spline36({var}, width=1920, height=1080)", "resized", null, false, "Geometry"),
-        new("builtin-resize-720", "Resize 720p (Spline36)", "{target} = core.resize.Spline36({var}, width=1280, height=720)", "resized", null, false, "Geometry"),
-        new("builtin-depth-16", "Promote to 16-bit (YUV420P16)", "{target} = core.resize.Point({var}, format=vs.YUV420P16)", "clip16", null, false, "Geometry"),
-        new("builtin-dither-10", "Dither to 10-bit (Error Diffusion)", "{target} = core.resize.Point({var}, format=vs.YUV420P10, dither_type=\"error_diffusion\")", "out10", null, false, "Geometry"),
+        new("builtin-crop", "Crop (std.CropRel)", "{target} = core.std.CropRel({var}, left=0, right=0, top=0, bottom=0)", "cropped", null, false, "Geometry", "相对裁切 (std.CropRel)", ["std"]),
+        new("builtin-edgefix", "EdgeFixer (edgefixer.Continuity)", "{target} = core.edgefixer.Continuity({var}, left=2, top=2, right=2, bottom=2)", "fixed", null, false, "Geometry", "脏边修复 (edgefixer.Continuity)", ["edgefixer"]),
+        new("builtin-resize-1080", "Resize 1080p (Spline36)", "{target} = core.resize.Spline36({var}, width=1920, height=1080)", "resized", null, false, "Geometry", "缩放到 1080p (Spline36)", ["resize"]),
+        new("builtin-resize-720", "Resize 720p (Spline36)", "{target} = core.resize.Spline36({var}, width=1280, height=720)", "resized", null, false, "Geometry", "缩放到 720p (Spline36)", ["resize"]),
+        new("builtin-depth-16", "Promote to 16-bit (YUV420P16)", "{target} = core.resize.Point({var}, format=vs.YUV420P16)", "clip16", null, false, "Geometry", "升位深至 16-bit (YUV420P16)", ["resize"]),
+        new("builtin-dither-10", "Dither to 10-bit (Error Diffusion)", "{target} = core.resize.Point({var}, format=vs.YUV420P10, dither_type=\"error_diffusion\")", "out10", null, false, "Geometry", "抖动输出 10-bit (Error Diffusion)", ["resize"]),
 
         // Denoise & Deband (JET / Modern Encoding)
-        new("builtin-deband", "Deband (neo_f3kdb)", "{target} = core.neo_f3kdb.Deband({var}, range=15, y=48, cb=32, cr=32, grainy=24, grainc=0, keep_tv_range=True)", "deband", null, false, "Denoise & Deband"),
-        new("builtin-deband-placebo", "Deband (placebo.Deband)", "{target} = core.placebo.Deband({var}, iterations=2, threshold=4.0, radius=16.0, grain=6.0)", "deband", null, false, "Denoise & Deband"),
-        new("builtin-denoise-bm3d", "Denoise (vsdenoise BM3D)", "{target} = BM3D.denoise({var}, sigma=1.2, tr=2)", "denoised", "from vsdenoise import BM3D", false, "Denoise & Deband"),
-        new("builtin-denoise-dft", "Denoise (DFTTest)", "{target} = core.dfttest.DFTTest({var}, sigma=2.0, tbsize=3)", "denoised", null, false, "Denoise & Deband"),
-        new("builtin-denoise-mv", "Denoise (vsdenoise MVTools)", "{target} = MVTools.denoise({var}, thSAD=120, tr=2)", "denoised", "from vsdenoise import MVTools", false, "Denoise & Deband"),
+        new("builtin-deband", "Deband (neo_f3kdb)", "{target} = core.neo_f3kdb.Deband({var}, range=15, y=48, cb=32, cr=32, grainy=24, grainc=0, keep_tv_range=True)", "deband", null, false, "Denoise & Deband", "去色带 (neo_f3kdb)", ["neo_f3kdb"]),
+        new("builtin-deband-placebo", "Deband (placebo.Deband)", "{target} = core.placebo.Deband({var}, iterations=2, threshold=4.0, radius=16.0, grain=6.0)", "deband", null, false, "Denoise & Deband", "去色带 (placebo.Deband)", ["placebo"]),
+        new("builtin-denoise-bm3d", "Denoise (vsdenoise BM3D)", "{target} = BM3D.denoise({var}, sigma=1.2, tr=2)", "denoised", "from vsdenoise import BM3D", false, "Denoise & Deband", "降噪 (vsdenoise BM3D)", null),
+        new("builtin-denoise-dft", "Denoise (DFTTest)", "{target} = core.dfttest.DFTTest({var}, sigma=2.0, tbsize=3)", "denoised", null, false, "Denoise & Deband", "频域降噪 (dfttest.DFTTest)", ["dfttest"]),
+        new("builtin-denoise-mv", "Denoise (vsdenoise MVTools)", "{target} = MVTools.denoise({var}, thSAD=120, tr=2)", "denoised", "from vsdenoise import MVTools", false, "Denoise & Deband", "运动补偿降噪 (vsdenoise MVTools)", ["mv"]),
 
         // AA, Mask, Deinterlace & IVTC
-        new("builtin-aa-eedi3", "Anti-Aliasing (vsaa Eedi3)", "{target} = Eedi3().aa({var})", "aa", "from vsaa import Eedi3", false, "AA / IVTC / Mask"),
-        new("builtin-aa-nnedi3", "Anti-Aliasing (vsaa Nnedi3)", "{target} = Nnedi3().aa({var})", "aa", "from vsaa import Nnedi3", false, "AA / IVTC / Mask"),
-        new("builtin-mask-prewitt", "Edge Mask (Prewitt + MaskedMerge)", "mask = core.std.Prewitt({var})\n{target} = core.std.MaskedMerge({var}, flt, mask)", "merged", null, false, "AA / IVTC / Mask"),
-        new("builtin-deint-bwdif", "Deinterlace (bwdif.Bwdif)", "{target} = core.bwdif.Bwdif({var}, field=1)", "deint", null, false, "AA / IVTC / Mask"),
-        new("builtin-deint-qtgmc", "Deinterlace (havsfunc QTGMC)", "{target} = haf.QTGMC({var}, Preset=\"Slow\", TFF=True, FPSDivisor=2)", "deint", "import havsfunc as haf", false, "AA / IVTC / Mask"),
-        new("builtin-ivtc-vivtc", "IVTC (VFM + VDecimate)", "{target} = core.vivtc.VFM({var}, order=1)\n{target} = core.vivtc.VDecimate({target})", "ivtc", null, false, "AA / IVTC / Mask"),
+        new("builtin-aa-eedi3", "Anti-Aliasing (vsaa Eedi3)", "{target} = Eedi3().aa({var})", "aa", "from vsaa import Eedi3", false, "AA / IVTC / Mask", "反锯齿 (vsaa Eedi3)", null),
+        new("builtin-aa-nnedi3", "Anti-Aliasing (vsaa Nnedi3)", "{target} = Nnedi3().aa({var})", "aa", "from vsaa import Nnedi3", false, "AA / IVTC / Mask", "反锯齿 (vsaa Nnedi3)", null),
+        new("builtin-mask-prewitt", "Edge Mask (Prewitt + MaskedMerge)", "mask = core.std.Prewitt({var})\n{target} = core.std.MaskedMerge({var}, flt, mask)", "merged", null, false, "AA / IVTC / Mask", "边缘蒙版融合 (Prewitt + MaskedMerge)", ["std"]),
+        new("builtin-deint-bwdif", "Deinterlace (bwdif.Bwdif)", "{target} = core.bwdif.Bwdif({var}, field=1)", "deint", null, false, "AA / IVTC / Mask", "反交错 (bwdif.Bwdif)", ["bwdif"]),
+        new("builtin-deint-qtgmc", "Deinterlace (havsfunc QTGMC)", "{target} = haf.QTGMC({var}, Preset=\"Slow\", TFF=True, FPSDivisor=2)", "deint", "import havsfunc as haf", false, "AA / IVTC / Mask", "高质量反交错 (havsfunc QTGMC)", null),
+        new("builtin-ivtc-vivtc", "IVTC (VFM + VDecimate)", "{target} = core.vivtc.VFM({var}, order=1)\n{target} = core.vivtc.VDecimate({target})", "ivtc", null, false, "AA / IVTC / Mask", "反胶片过带 IVTC (vivtc)", ["vivtc"]),
 
         // Color Props & Utilities
-        new("builtin-props-709", "Tag BT.709 SDR Props", "{target} = core.std.SetFrameProps({var}, _Matrix=1, _Transfer=1, _Primaries=1, _Range=0, _ChromaLocation=0)", "tagged", null, false, "Color & Utility"),
-        new("builtin-props-hdr10", "Tag BT.2020 HDR10 PQ Props", "{target} = core.std.SetFrameProps({var}, _Matrix=9, _Transfer=16, _Primaries=9, _Range=0, _ChromaLocation=2)", "hdr", null, false, "Color & Utility"),
-        new("builtin-scdetect", "Tag Scene Changes (misc.SCDetect)", "{target} = core.misc.SCDetect({var}, threshold=0.1)", "sc", null, false, "Color & Utility"),
-        new("builtin-boxblur", "Light Blur (std.BoxBlur)", "{target} = core.std.BoxBlur({var}, hradius=1, vradius=1, hpasses=1, vpasses=1)", "blurred", null, false, "Color & Utility"),
-        new("builtin-select-every", "SelectRangeEvery (Sampling)", "{target} = core.std.SelectRangeEvery({var}, cycle=500, length=25)", "sampled", null, false, "Color & Utility"),
-        new("builtin-masked-merge", "MaskedMerge (Clip + Mask)", "{target} = core.std.MaskedMerge({var}, flt, mask)", "merged", null, false, "Color & Utility")
+        new("builtin-props-709", "Tag BT.709 SDR Props", "{target} = core.std.SetFrameProps({var}, _Matrix=1, _Transfer=1, _Primaries=1, _Range=0, _ChromaLocation=0)", "tagged", null, false, "Color & Utility", "标记 BT.709 SDR 色彩属性", ["std"]),
+        new("builtin-props-hdr10", "Tag BT.2020 HDR10 PQ Props", "{target} = core.std.SetFrameProps({var}, _Matrix=9, _Transfer=16, _Primaries=9, _Range=0, _ChromaLocation=2)", "hdr", null, false, "Color & Utility", "标记 BT.2020 HDR10 PQ 属性", ["std"]),
+        new("builtin-scdetect", "Tag Scene Changes (misc.SCDetect)", "{target} = core.misc.SCDetect({var}, threshold=0.1)", "sc", null, false, "Color & Utility", "场景切换标记 (misc.SCDetect)", ["misc"]),
+        new("builtin-boxblur", "Light Blur (std.BoxBlur)", "{target} = core.std.BoxBlur({var}, hradius=1, vradius=1, hpasses=1, vpasses=1)", "blurred", null, false, "Color & Utility", "轻度模糊 (std.BoxBlur)", ["std"]),
+        new("builtin-select-every", "SelectRangeEvery (Sampling)", "{target} = core.std.SelectRangeEvery({var}, cycle=500, length=25)", "sampled", null, false, "Color & Utility", "周期抽帧 (std.SelectRangeEvery)", ["std"]),
+        new("builtin-masked-merge", "MaskedMerge (Clip + Mask)", "{target} = core.std.MaskedMerge({var}, flt, mask)", "merged", null, false, "Color & Utility", "蒙版混合 (std.MaskedMerge)", ["std"])
     ];
+
+    public static IReadOnlyList<string> GetMissingPlugins(UserSnippet snippet, IReadOnlySet<string> loadedNamespaces)
+    {
+        if (snippet.RequiredPlugins is null || snippet.RequiredPlugins.Length == 0 || loadedNamespaces.Count == 0)
+        {
+            return [];
+        }
+        return snippet.RequiredPlugins.Where(ns => !loadedNamespaces.Contains(ns)).ToArray();
+    }
 
     private static readonly Lock SaveSync = new();
 

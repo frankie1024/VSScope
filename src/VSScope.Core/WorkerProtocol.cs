@@ -8,7 +8,8 @@ public sealed record WorkerReadyInfo(
     int VsScriptApiVersion,
     string? GpuName,
     byte[]? GpuLuid,
-    bool ExternalMemorySupported);
+    bool ExternalMemorySupported,
+    string? VsLibraryPath = null);
 
 public sealed record SharedSurfaceInfo(
     [property: JsonPropertyName("surface_id")] ulong SurfaceId,
@@ -91,13 +92,15 @@ public sealed record WorstFrameEntry(
     [property: JsonPropertyName("frame_b")] uint FrameB,
     [property: JsonPropertyName("psnr_db")] double PsnrDb,
     [property: JsonPropertyName("mae")] double Mae,
-    [property: JsonPropertyName("max_diff")] double MaxDiff);
+    [property: JsonPropertyName("max_diff")] double MaxDiff,
+    [property: JsonPropertyName("ssim")] double Ssim = 1.0);
 
 public sealed record WorstFramesResult(
     uint SampledFrames,
     double AvgPsnrDb,
     double ElapsedMs,
-    IReadOnlyList<WorstFrameEntry> Worst);
+    IReadOnlyList<WorstFrameEntry> Worst,
+    double AvgSsim = 1.0);
 
 public sealed record AlignClipsResult(
     int FrameOffsetB,
@@ -105,14 +108,17 @@ public sealed record AlignClipsResult(
     float ShiftY,
     double MaeBefore,
     double MaeAfter,
-    double ElapsedMs);
+    double ElapsedMs,
+    double DriftFramesPer1000 = 0.0);
 
 public sealed record ScriptDiagnostic(
     [property: JsonPropertyName("line")] uint Line,
     [property: JsonPropertyName("column")] uint Column,
     [property: JsonPropertyName("end_column")] uint EndColumn,
     [property: JsonPropertyName("severity")] string Severity,
-    [property: JsonPropertyName("message")] string Message);
+    [property: JsonPropertyName("message")] string Message,
+    [property: JsonPropertyName("quick_fix_label")] string? QuickFixLabel = null,
+    [property: JsonPropertyName("quick_fix_replacement")] string? QuickFixReplacement = null);
 
 public sealed record ScriptDiagnosticsResult(
     double ElapsedMs,
@@ -286,7 +292,10 @@ internal sealed record WorkerExportPngRequest(
     [property: JsonPropertyName("output_index")] int OutputIndex,
     [property: JsonPropertyName("frame_number")] uint FrameNumber,
     [property: JsonPropertyName("path")] string Path,
-    [property: JsonPropertyName("crop")] CropRect? Crop);
+    [property: JsonPropertyName("crop")] CropRect? Crop,
+    [property: JsonPropertyName("view")] RenderViewParams? View = null,
+    [property: JsonPropertyName("burn_frame_info")] bool BurnFrameInfo = false,
+    [property: JsonPropertyName("frame_info_label")] string? FrameInfoLabel = null);
 
 internal sealed record WorkerExportCompositePngRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
@@ -306,7 +315,10 @@ internal sealed record WorkerScanWorstFramesRequest(
     [property: JsonPropertyName("output_b")] int OutputB,
     [property: JsonPropertyName("offset_b")] int OffsetB,
     [property: JsonPropertyName("sample_count")] uint SampleCount,
-    [property: JsonPropertyName("top_k")] uint TopK);
+    [property: JsonPropertyName("top_k")] uint TopK,
+    [property: JsonPropertyName("skip_intro_pct")] float SkipIntroPct = 0.0f,
+    [property: JsonPropertyName("skip_outro_pct")] float SkipOutroPct = 0.0f,
+    [property: JsonPropertyName("metric")] string Metric = "psnr");
 
 internal sealed record WorkerAlignClipsRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
@@ -329,7 +341,11 @@ internal sealed record WorkerSampleComparisonFramesRequest(
     [property: JsonPropertyName("light_count")] uint LightCount,
     [property: JsonPropertyName("picture_types")] string[] PictureTypes,
     [property: JsonPropertyName("require_same_pict_type")] bool RequireSamePictType,
-    [property: JsonPropertyName("skip_combed")] bool SkipCombed);
+    [property: JsonPropertyName("skip_combed")] bool SkipCombed,
+    [property: JsonPropertyName("seed")] ulong? Seed = null,
+    [property: JsonPropertyName("min_spacing")] uint MinSpacing = 0,
+    [property: JsonPropertyName("exclude_frames")] uint[]? ExcludeFrames = null,
+    [property: JsonPropertyName("time_sync")] bool TimeSync = false);
 
 internal sealed record WorkerScanDirtyEdgesRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
