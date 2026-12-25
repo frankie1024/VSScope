@@ -51,7 +51,7 @@ public sealed partial class ShortcutsWindow : Window
         [
             ("Ctrl+0 / Ctrl+1", L.T("适应窗口 / 100% 物理 1:1", "Fit to viewport / 100% physical 1:1")),
             ("+ / - / 滚轮", L.T("放大 / 缩小视口", "Zoom in / out")),
-            ("F / Shift+F", L.T("循环切换诊断滤镜", "Cycle diagnostic display filters")),
+            ("F / Shift+F", L.T("循环切换视图模式（原始 / Y / U / V / 暗部提亮 / Solar / 边缘 / 合法范围）", "Cycle view modes (Original / Y / U / V / ShadowBoost / Solar / Edge / Legal Range)")),
             ("Alt+F", L.T("一键还原原始直出画面", "Reset to direct original view")),
             ("A / Shift+A", L.T("循环切换 Alpha 叠加模式", "Cycle Alpha overlay mode")),
             ("Z（按住） / Shift+Z", L.T("临时按住放大镜 / 持久开关放大镜", "Hold temporary loupe / toggle persistent loupe")),

@@ -1186,10 +1186,50 @@ public sealed partial class PreviewWindow : Window
 
     private void CycleDisplayFilter(bool reverse)
     {
-        var count = FilterComboBox.Items.Count;
-        if (count <= 0) return;
-        var cur = Math.Max(0, FilterComboBox.SelectedIndex);
-        FilterComboBox.SelectedIndex = (cur + (reverse ? -1 : 1) + count) % count;
+        // Exact FlowEncode 8-mode cycle: Original -> Plane 0 -> Plane 1 -> Plane 2 -> ShadowBoost -> Solar -> EdgeHighlight -> LegalRangeAlert
+        var isGray = _activeOutput?.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase) == true;
+        (string Plane, string Filter)[] cycle = isGray
+            ?
+            [
+                ("color", "none"),
+                ("plane0", "none"),
+                ("color", "shadow_boost"),
+                ("color", "solar"),
+                ("color", "edge_highlight"),
+                ("color", "legal_range_alert")
+            ]
+            :
+            [
+                ("color", "none"),
+                ("plane0", "none"),
+                ("plane1", "none"),
+                ("plane2", "none"),
+                ("color", "shadow_boost"),
+                ("color", "solar"),
+                ("color", "edge_highlight"),
+                ("color", "legal_range_alert")
+            ];
+
+        var curPlane = (PlaneComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "color";
+        var curFilter = (FilterComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "none";
+        var curIdx = Array.FindIndex(cycle, m =>
+            string.Equals(m.Plane, curPlane, StringComparison.Ordinal)
+            && string.Equals(m.Filter, curFilter, StringComparison.Ordinal));
+        if (curIdx < 0) curIdx = 0;
+
+        var next = cycle[(curIdx + (reverse ? -1 : 1) + cycle.Length) % cycle.Length];
+        _suppressUiEvents = true;
+        try
+        {
+            SelectComboByTag(PlaneComboBox, next.Plane, fallbackIndex: 0);
+            SelectComboByTag(FilterComboBox, next.Filter, fallbackIndex: 0);
+            UpdateFilterGainVisibility();
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+        ScheduleActiveFrameRender();
     }
 
     private void CycleAlphaMode(bool reverse)
