@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -52,139 +53,122 @@ public static partial class FeBridgeClient
     }
 
     /// <summary>
-    /// Launches FlowEncode, waits until both its bridge pipe and MainWindow are ready (avoiding cold-start races),
-    /// then delivers the encode_script payload over the bridge pipe.
+    /// Resolves an on-disk .vpy path to pass directly to `FlowEncode.exe &lt;script.vpy&gt;`.
+    /// Uses the original file when it exists and matches the cleaned script; otherwise writes a UTF-8 staged copy
+    /// under VSScope's `fe-handoff` directory (preserving the original working directory for relative media paths).
     /// </summary>
-    public static async Task<(bool Sent, string? Reply, bool Launched)> TryLaunchAndSendAsync(
-        FeBridgeMessage message,
-        string flowEncodeExecutable,
-        string pipeName = DefaultPipeName,
-        Action? onBeforeSend = null,
-        int maxWaitMs = 15000,
-        CancellationToken ct = default)
+    public static string? ResolveOrStageScriptPathForLaunch(
+        string? scriptPath,
+        string cleanedScript,
+        string? handoffDirectory = null)
     {
-        if (string.IsNullOrWhiteSpace(flowEncodeExecutable) || !File.Exists(flowEncodeExecutable))
+        if (string.IsNullOrWhiteSpace(cleanedScript)) return null;
+
+        var normalizedCleaned = cleanedScript.Replace("\r\n", "\n");
+        var hasDiskFile = !string.IsNullOrWhiteSpace(scriptPath) && File.Exists(scriptPath);
+        if (hasDiskFile)
         {
-            return (false, null, false);
+            var fullPath = Path.GetFullPath(scriptPath!);
+            var ext = Path.GetExtension(fullPath);
+            if (ext.Equals(".vpy", StringComparison.OrdinalIgnoreCase) || ext.Equals(".py", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var diskText = File.ReadAllText(fullPath).Replace("\r\n", "\n");
+                    if (string.Equals(diskText, normalizedCleaned, StringComparison.Ordinal))
+                    {
+                        return fullPath;
+                    }
+                }
+                catch { }
+            }
         }
 
-        Process? proc = null;
         try
         {
+            var dir = string.IsNullOrWhiteSpace(handoffDirectory)
+                ? Path.Combine(AppSettingsStore.GetConfigDirectory(), "fe-handoff")
+                : handoffDirectory;
+            Directory.CreateDirectory(dir);
+
+            var stem = !string.IsNullOrWhiteSpace(scriptPath)
+                ? Path.GetFileNameWithoutExtension(scriptPath)
+                : "vsscope_encode";
+            var safeStem = new string(stem.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '_').ToArray()).Trim('_');
+            if (string.IsNullOrWhiteSpace(safeStem)) safeStem = "vsscope_encode";
+
+            var contentToWrite = cleanedScript;
+            var origDir = !string.IsNullOrWhiteSpace(scriptPath) ? Path.GetDirectoryName(scriptPath) : null;
+            if (!string.IsNullOrWhiteSpace(origDir) && Directory.Exists(origDir))
+            {
+                var escDir = origDir.Replace("\\", "\\\\").Replace("\"", "\\\"");
+                var preamble =
+                    $"import os as __vsscope_os, sys as __vsscope_sys\n" +
+                    $"__vsscope_os.chdir(\"{escDir}\")\n" +
+                    $"if \"{escDir}\" not in __vsscope_sys.path: __vsscope_sys.path.insert(0, \"{escDir}\")\n";
+                var lines = cleanedScript.Replace("\r\n", "\n").Split('\n').ToList();
+                var insertAt = 0;
+                while (insertAt < lines.Count)
+                {
+                    var t = lines[insertAt].TrimStart();
+                    if (t.Length == 0 || t.StartsWith('#') || t.StartsWith("from __future__ import", StringComparison.Ordinal))
+                    {
+                        insertAt++;
+                        continue;
+                    }
+                    break;
+                }
+                lines.Insert(insertAt, preamble.TrimEnd('\n'));
+                contentToWrite = string.Join('\n', lines);
+            }
+
+            var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(contentToWrite));
+            var shortHash = Convert.ToHexString(hashBytes.AsSpan(0, 4)).ToLowerInvariant();
+            var stagedPath = Path.Combine(dir, $"{safeStem}_{shortHash}.vpy");
+            AppSettingsStore.WriteAllTextAtomic(stagedPath, contentToWrite);
+            return stagedPath;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Launches `FlowEncode.exe &lt;script.vpy&gt;` directly so both FlowEncode 3.6.0 and 3.7+/3.8+
+    /// receive the script via `AppLaunchActivation`, wait for `MainWindow` initialization, and navigate
+    /// straight to the Encoding page (or forward to an existing FE 3.6 instance via single-instance IPC).
+    /// </summary>
+    public static bool TryLaunchWithScript(
+        string flowEncodeExecutable,
+        string scriptFilePath,
+        Action? onBeforeLaunch = null)
+    {
+        if (string.IsNullOrWhiteSpace(flowEncodeExecutable)
+            || !File.Exists(flowEncodeExecutable)
+            || string.IsNullOrWhiteSpace(scriptFilePath)
+            || !File.Exists(scriptFilePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            onBeforeLaunch?.Invoke();
             var psi = new ProcessStartInfo
             {
                 FileName = flowEncodeExecutable,
                 WorkingDirectory = Path.GetDirectoryName(flowEncodeExecutable) ?? Environment.CurrentDirectory,
                 UseShellExecute = false
             };
-            proc = Process.Start(psi);
-            if (proc is null)
-            {
-                return (false, null, false);
-            }
+            psi.ArgumentList.Add(scriptFilePath);
+            using var proc = Process.Start(psi);
+            return proc is not null;
         }
         catch
         {
-            return (false, null, false);
+            return false;
         }
-
-        using (proc)
-        {
-            var sw = Stopwatch.StartNew();
-            var ping = new FeBridgeMessage("ping", null, null, null);
-            var pipeReady = false;
-            var windowReadyAtMs = -1L;
-
-            while (sw.ElapsedMilliseconds < maxWaitMs && !ct.IsCancellationRequested)
-            {
-                if (!pipeReady)
-                {
-                    var (ok, _) = await TrySendAsync(ping, pipeName, timeoutMs: 250, ct).ConfigureAwait(false);
-                    if (ok) pipeReady = true;
-                }
-
-                if (pipeReady)
-                {
-                    var hasWindow = false;
-                    try
-                    {
-                        if (!proc.HasExited)
-                        {
-                            proc.Refresh();
-                            hasWindow = proc.MainWindowHandle != 0;
-                        }
-                        else
-                        {
-                            // Single-instance handoff exited after forwarding to an existing FE instance; check any running FlowEncode window.
-                            hasWindow = HasAnyRunningFlowEncodeWindow();
-                        }
-                    }
-                    catch
-                    {
-                        hasWindow = HasAnyRunningFlowEncodeWindow();
-                    }
-
-                    if (hasWindow)
-                    {
-                        if (windowReadyAtMs < 0)
-                        {
-                            windowReadyAtMs = sw.ElapsedMilliseconds;
-                        }
-                        // Give MainWindow constructor + DispatcherQueue a short settle window after HWND creation.
-                        if (sw.ElapsedMilliseconds - windowReadyAtMs >= 250)
-                        {
-                            onBeforeSend?.Invoke();
-                            var (sent, reply) = await TrySendAsync(message, pipeName, timeoutMs: 1500, ct).ConfigureAwait(false);
-                            if (sent)
-                            {
-                                return (true, reply, true);
-                            }
-                        }
-                    }
-                    else if (sw.ElapsedMilliseconds >= 4500)
-                    {
-                        // Fallback if MainWindowHandle isn't reported (e.g. non-standard shell) but pipe is alive
-                        onBeforeSend?.Invoke();
-                        var (sent, reply) = await TrySendAsync(message, pipeName, timeoutMs: 1500, ct).ConfigureAwait(false);
-                        if (sent)
-                        {
-                            return (true, reply, true);
-                        }
-                    }
-                }
-
-                try
-                {
-                    await Task.Delay(200, ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-            }
-
-            return (false, null, true);
-        }
-    }
-
-    private static bool HasAnyRunningFlowEncodeWindow()
-    {
-        try
-        {
-            foreach (var p in Process.GetProcessesByName("FlowEncode"))
-            {
-                try
-                {
-                    if (p.MainWindowHandle != 0) return true;
-                }
-                finally
-                {
-                    p.Dispose();
-                }
-            }
-        }
-        catch { }
-        return false;
     }
 
     /// <summary>
@@ -334,6 +318,7 @@ public static partial class FeBridgeClient
                     {
                         var nameLen = (uint)nameBuf.Length;
                         var rc = RegEnumKeyExW(hParent, idx, nameBuf, ref nameLen, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                        if (rc == 234) continue; // ERROR_MORE_DATA: skip unusually long unrelated key name
                         if (rc != 0) break;
                         var subName = new string(nameBuf, 0, (int)nameLen);
                         var fullSub = $@"{parent}\{subName}";

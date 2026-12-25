@@ -1543,6 +1543,17 @@ public sealed class WorkbenchCoreTests
             Assert.Equal(fakeFeExe, FeBridgeClient.NormalizeFlowEncodeExe($"\"{fakeFeExe}\",0"));
             Assert.Equal(fakeFeExe, FeBridgeClient.NormalizeFlowEncodeExe(fakeFeDir));
             Assert.Null(FeBridgeClient.NormalizeFlowEncodeExe(Path.Combine(tmpDir, "Missing.exe")));
+
+            var savedVpy = Path.Combine(tmpDir, "clean_ep01.vpy");
+            await File.WriteAllTextAsync(savedVpy, "src = 1\n");
+            // Matching on-disk script returns original path directly
+            Assert.Equal(savedVpy, FeBridgeClient.ResolveOrStageScriptPathForLaunch(savedVpy, "src = 1\n", Path.Combine(tmpDir, "handoff")));
+            // Modified/unsaved script writes a staged .vpy preserving original working dir
+            var staged = FeBridgeClient.ResolveOrStageScriptPathForLaunch(savedVpy, "src = 2\n", Path.Combine(tmpDir, "handoff"));
+            Assert.NotNull(staged);
+            Assert.EndsWith(".vpy", staged);
+            Assert.NotEqual(savedVpy, staged);
+            Assert.Contains("src = 2", await File.ReadAllTextAsync(staged!));
         }
         finally
         {

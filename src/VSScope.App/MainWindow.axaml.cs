@@ -111,6 +111,7 @@ public sealed partial class MainWindow : AppWindow
     private bool _checkingUnsavedClose;
     private string? _fePipeName;
     private bool _feInstalledDetected;
+    private bool _isSendingToFe;
     private ScriptDocument? _previewBoundDoc;
     private (ScriptDocument Doc, string MediaPath)? _quickCompareState;
     private StickyPreviewTarget? _stickyPreviewTarget;
@@ -3710,97 +3711,97 @@ public sealed partial class MainWindow : AppWindow
 
     private async Task SendOrExportCleanScriptAsync()
     {
-        if (!OperatingSystem.IsWindows()) return;
+        if (!OperatingSystem.IsWindows() || _isSendingToFe) return;
         if (string.IsNullOrWhiteSpace(_activeDoc.Content))
         {
             StatusText.Text = L.T("脚本为空。", "Script is empty.");
             return;
         }
 
-        var report = SmartScriptEditor.AnalyzeEncodePreflight(_activeDoc.Content);
-        var scriptToSend = _activeDoc.Content;
-        var autoFixed = false;
-
-        if (report.HasAnyIssue)
+        _isSendingToFe = true;
+        try
         {
-            AppendLog($"[Preflight] {report.FormatSummary()}");
-            var dlg = new PreflightDialog(report);
-            await dlg.ShowDialog(this);
-            if (dlg.Choice == PreflightChoice.Cancel)
+            var report = SmartScriptEditor.AnalyzeEncodePreflight(_activeDoc.Content);
+            var scriptToSend = _activeDoc.Content;
+            var autoFixed = false;
+
+            if (report.HasAnyIssue)
             {
-                StatusText.Text = L.T("已取消发送压制。", "Encode send cancelled.");
-                return;
-            }
-            if (dlg.Choice == PreflightChoice.AutoFixAndContinue)
-            {
-                scriptToSend = SmartScriptEditor.AutoFixForEncode(_activeDoc.Content);
-                if (!string.Equals(_activeDoc.Content, scriptToSend, StringComparison.Ordinal))
+                AppendLog($"[Preflight] {report.FormatSummary()}");
+                var dlg = new PreflightDialog(report);
+                await dlg.ShowDialog(this);
+                if (dlg.Choice == PreflightChoice.Cancel)
                 {
-                    var textDoc = GetOrCreateTextDocument(_activeDoc);
-                    textDoc.Replace(0, textDoc.TextLength, scriptToSend);
-                }
-                autoFixed = true;
-            }
-        }
-
-        var pipe = !string.IsNullOrWhiteSpace(_fePipeName) ? _fePipeName : _settings.FePipeName;
-        var msg = new FeBridgeMessage("encode_script", _activeDoc.FilePath, scriptToSend, "ready");
-        // Grant FlowEncode OS foreground activation permission BEFORE sending so it can restore & focus its window.
-        PlatformWindowHelper.AllowAnyForegroundActivation();
-        var (sent, reply) = await FeBridgeClient.TrySendAsync(msg, pipe);
-        if (sent)
-        {
-            PlatformWindowHelper.TryRestoreAndFocusExternalProcess("FlowEncode");
-            StatusText.Text = string.IsNullOrWhiteSpace(reply)
-                ? L.T($"已将脚本发送至 FlowEncode ({pipe})。", $"Sent script to FlowEncode ({pipe}).")
-                : $"FlowEncode: {reply}";
-            return;
-        }
-
-        // FlowEncode is not running yet — auto-detect & launch it, wait until ready, then send directly into Encoding page.
-        var feExe = FeBridgeClient.TryDetectFlowEncodeExecutable();
-        if (!string.IsNullOrWhiteSpace(feExe))
-        {
-            _feInstalledDetected = true;
-            SendToFeButton.IsVisible = true;
-            SendToFeButton.IsEnabled = false;
-            StatusText.Text = L.T("正在唤起 FlowEncode 并发送压制脚本...", "Launching FlowEncode and sending encode script...");
-            try
-            {
-                var (launchedSent, launchedReply, launched) = await FeBridgeClient.TryLaunchAndSendAsync(
-                    msg,
-                    feExe,
-                    pipe,
-                    onBeforeSend: PlatformWindowHelper.AllowAnyForegroundActivation);
-                if (launchedSent)
-                {
-                    PlatformWindowHelper.TryRestoreAndFocusExternalProcess("FlowEncode");
-                    StatusText.Text = string.IsNullOrWhiteSpace(launchedReply)
-                        ? L.T("已唤起 FlowEncode 并进入压制页面。", "Launched FlowEncode and opened encoding page.")
-                        : $"FlowEncode: {launchedReply}";
+                    StatusText.Text = L.T("已取消发送压制。", "Encode send cancelled.");
                     return;
                 }
-                if (launched)
+                if (dlg.Choice == PreflightChoice.AutoFixAndContinue)
                 {
-                    PlatformWindowHelper.TryRestoreAndFocusExternalProcess("FlowEncode");
+                    scriptToSend = SmartScriptEditor.AutoFixForEncode(_activeDoc.Content);
+                    if (!string.Equals(_activeDoc.Content, scriptToSend, StringComparison.Ordinal))
+                    {
+                        var textDoc = GetOrCreateTextDocument(_activeDoc);
+                        textDoc.Replace(0, textDoc.TextLength, scriptToSend);
+                    }
+                    autoFixed = true;
                 }
             }
-            finally
+
+            var pipe = !string.IsNullOrWhiteSpace(_fePipeName) ? _fePipeName : _settings.FePipeName;
+            var msg = new FeBridgeMessage("encode_script", _activeDoc.FilePath, scriptToSend, "ready");
+            // Grant FlowEncode OS foreground activation permission BEFORE sending so it can restore & focus its window.
+            PlatformWindowHelper.AllowAnyForegroundActivation();
+            var (sent, reply) = await FeBridgeClient.TrySendAsync(msg, pipe);
+            if (sent)
             {
-                if (!_isClosing) SendToFeButton.IsEnabled = true;
+                PlatformWindowHelper.TryRestoreAndFocusExternalProcess("FlowEncode");
+                StatusText.Text = string.IsNullOrWhiteSpace(reply)
+                    ? L.T($"已将脚本发送至 FlowEncode ({pipe})。", $"Sent script to FlowEncode ({pipe}).")
+                    : $"FlowEncode: {reply}";
+                return;
+            }
+
+            // FlowEncode is not listening on VSBridge (either closed or running v3.6.0) — launch `FlowEncode.exe <script.vpy>`
+            // directly so FE's AppLaunchActivation loads the script and navigates straight to the Encoding page.
+            var feExe = FeBridgeClient.TryDetectFlowEncodeExecutable();
+            if (!string.IsNullOrWhiteSpace(feExe))
+            {
+                var handoffPath = FeBridgeClient.ResolveOrStageScriptPathForLaunch(_activeDoc.FilePath, scriptToSend);
+                if (!string.IsNullOrWhiteSpace(handoffPath))
+                {
+                    _feInstalledDetected = true;
+                    SendToFeButton.IsVisible = true;
+                    if (FeBridgeClient.TryLaunchWithScript(feExe, handoffPath, PlatformWindowHelper.AllowAnyForegroundActivation))
+                    {
+                        // If an existing FE 3.6 instance was already minimized/backgrounded, also restore & focus it after handoff.
+                        _ = Task.Run(async () =>
+                        {
+                            await Task.Delay(350).ConfigureAwait(false);
+                            PlatformWindowHelper.TryRestoreAndFocusExternalProcess("FlowEncode");
+                        });
+                        StatusText.Text = L.T(
+                            $"已唤起 FlowEncode 并加载 {Path.GetFileName(handoffPath)} 进入压制页面。",
+                            $"Launched FlowEncode with {Path.GetFileName(handoffPath)} into encoding page.");
+                        return;
+                    }
+                }
+            }
+
+            if (Clipboard is not null)
+            {
+                await Clipboard.SetTextAsync(scriptToSend);
+                StatusText.Text = autoFixed
+                    ? L.T($"预检已自动修复并更新编辑器 — 已复制干净压制脚本到剪贴板。", "Preflight auto-fixed in editor — copied clean encode script to clipboard.")
+                    : L.T("预检通过 — 已复制压制脚本到剪贴板。", "Preflight OK — copied encode script to clipboard.");
+            }
+            else
+            {
+                StatusText.Text = L.T($"预检：{report.FormatSummary()}", $"Preflight: {report.FormatSummary()}");
             }
         }
-
-        if (Clipboard is not null)
+        finally
         {
-            await Clipboard.SetTextAsync(scriptToSend);
-            StatusText.Text = autoFixed
-                ? L.T($"预检已自动修复并更新编辑器 — 已复制干净压制脚本到剪贴板。", "Preflight auto-fixed in editor — copied clean encode script to clipboard.")
-                : L.T("预检通过 — 已复制压制脚本到剪贴板。", "Preflight OK — copied encode script to clipboard.");
-        }
-        else
-        {
-            StatusText.Text = L.T($"预检：{report.FormatSummary()}", $"Preflight: {report.FormatSummary()}");
+            _isSendingToFe = false;
         }
     }
 
