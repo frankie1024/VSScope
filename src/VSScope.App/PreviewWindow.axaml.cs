@@ -259,9 +259,9 @@ public sealed partial class PreviewWindow : Window
         WirePreviewFocusReturnHandlers();
         Activated += (_, _) => UpdateWindowImeState();
         Deactivated += (_, _) => CancelHoldStates();
-        PropsSearchBox.AddHandler(InputElement.GotFocusEvent, (_, _) => PlatformWindowHelper.SetImeEnabled(this, true), RoutingStrategies.Tunnel);
+        PropsSearchBox.GotFocus += (_, _) => PlatformWindowHelper.SetImeEnabled(this, true);
         PropsSearchBox.LostFocus += (_, _) => PlatformWindowHelper.SetImeEnabled(this, ChapterRenameBox.IsKeyboardFocusWithin);
-        ChapterRenameBox.AddHandler(InputElement.GotFocusEvent, (_, _) => PlatformWindowHelper.SetImeEnabled(this, true), RoutingStrategies.Tunnel);
+        ChapterRenameBox.GotFocus += (_, _) => PlatformWindowHelper.SetImeEnabled(this, true);
         ChapterRenameBox.LostFocus += (_, _) => PlatformWindowHelper.SetImeEnabled(this, PropsSearchBox.IsKeyboardFocusWithin);
         PropertyChanged += (_, ev) =>
         {
@@ -1551,7 +1551,7 @@ public sealed partial class PreviewWindow : Window
 
         // Return focus after timeline scrubbing so Space / Left / Right keep controlling playback & step size.
         FrameSlider.AddHandler(InputElement.PointerReleasedEvent, (_, _) => RequestPreviewFocus(), RoutingStrategies.Bubble, handledEventsToo: true);
-        FrameSlider.AddHandler(InputElement.PointerCaptureLostEvent, (_, _) => RequestPreviewFocus(), RoutingStrategies.Bubble, handledEventsToo: true);
+        FrameSlider.AddHandler(InputElement.PointerCaptureLostEvent, (_, _) => RequestPreviewFocus(), RoutingStrategies.Direct | RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     private void OnPreviewInputEnterKeyDown(object? sender, KeyEventArgs e)
