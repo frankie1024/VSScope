@@ -320,7 +320,7 @@
                     <Border x:Name="LeftPaneActiveBar" Grid.Row="0" Background="{DynamicResource AppAccentBrush}" />
                     <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="10,4">
                       <TextBlock x:Name="LeftPaneTitleText" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                      <ComboBox x:Name="LeftPaneTabCombo" Grid.Column="1" Classes="compact" MinWidth="130" FontSize="11.5" SelectionChanged="OnLeftPaneTabComboChanged" />
+                      <ComboBox x:Name="LeftPaneTabCombo" Grid.Column="1" Classes="compact" Width="168" FontSize="11.5" SelectionChanged="OnLeftPaneTabComboChanged" />
                     </Grid>
                   </Grid>
                 </Border>
@@ -345,7 +345,7 @@
                     <Border x:Name="RightPaneActiveBar" Grid.Row="0" Background="Transparent" />
                     <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Margin="10,4">
                       <TextBlock x:Name="RightPaneTitleText" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                      <ComboBox x:Name="RightPaneTabCombo" Grid.Column="1" Classes="compact" MinWidth="130" FontSize="11.5" SelectionChanged="OnRightPaneTabComboChanged" />
+                      <ComboBox x:Name="RightPaneTabCombo" Grid.Column="1" Classes="compact" Width="168" FontSize="11.5" SelectionChanged="OnRightPaneTabComboChanged" />
                       <Button x:Name="CloseSplitBtn" Grid.Column="2" Classes="iconBtn" Width="24" Height="24" Click="OnCloseSplitClicked">
                         <ui:SymbolIcon Symbol="Dismiss" FontSize="11" />
                       </Button>
@@ -448,6 +448,7 @@
                     Grid.Column="2"
                     Classes="subtle"
                     MinHeight="22"
+                    MinWidth="72"
                     Padding="6,1"
                     Content="OK"
                     FontFamily="{StaticResource AppMonoFont}"
@@ -458,6 +459,7 @@
                           Grid.Column="3"
                           Classes="subtle"
                           MinHeight="22"
+                          MinWidth="46"
                           Padding="6,1"
                           FontSize="11"
                           Click="OnLogToggleClicked" />
@@ -467,6 +469,8 @@
                        FontFamily="{StaticResource AppMonoFont}"
                        FontSize="11"
                        Foreground="{DynamicResource SubtleTextBrush}"
+                       MinWidth="112"
+                       TextAlignment="Right"
                        VerticalAlignment="Center"
                        Text="Ln 1, Col 1" />
 
@@ -475,6 +479,8 @@
                        FontFamily="{StaticResource AppMonoFont}"
                        FontSize="11"
                        Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                       MinWidth="72"
+                       TextAlignment="Right"
                        Cursor="Hand"
                        VerticalAlignment="Center"
                        PointerPressed="OnPreviewStateTextPressed" />

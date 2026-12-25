@@ -180,6 +180,7 @@
       <Setter Property="Padding" Value="8,3" />
       <Setter Property="FontSize" Value="12" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="TextBlock.TextTrimming" Value="CharacterEllipsis" />
     </Style>
   </Application.Styles>
 </Application>

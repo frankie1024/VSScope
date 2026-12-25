@@ -420,10 +420,10 @@
           <!-- Zero-Occlusion 1px Edge Inspection Mask Switcher -->
           <Border Classes="segTrack">
             <StackPanel Orientation="Horizontal" Spacing="1">
-              <ToggleButton x:Name="CropMaskBracketsBtn" Classes="segItem" Content="Brackets" IsChecked="True" Tag="brackets" Click="OnCropMaskStyleClicked" />
-              <ToggleButton x:Name="CropMaskGrayBtn" Classes="segItem" Content="Gray" Tag="matte_gray" Click="OnCropMaskStyleClicked" />
-              <ToggleButton x:Name="CropMaskBlackBtn" Classes="segItem" Content="Black" Tag="matte_black" Click="OnCropMaskStyleClicked" />
-              <ToggleButton x:Name="CropMaskHiddenBtn" Classes="segItem" Content="Hide" Tag="hidden" Click="OnCropMaskStyleClicked" />
+              <ToggleButton x:Name="CropMaskBracketsBtn" Classes="segItem" MinWidth="54" Content="Brackets" IsChecked="True" Tag="brackets" Click="OnCropMaskStyleClicked" />
+              <ToggleButton x:Name="CropMaskGrayBtn" Classes="segItem" MinWidth="46" Content="Gray" Tag="matte_gray" Click="OnCropMaskStyleClicked" />
+              <ToggleButton x:Name="CropMaskBlackBtn" Classes="segItem" MinWidth="46" Content="Black" Tag="matte_black" Click="OnCropMaskStyleClicked" />
+              <ToggleButton x:Name="CropMaskHiddenBtn" Classes="segItem" MinWidth="46" Content="Hide" Tag="hidden" Click="OnCropMaskStyleClicked" />
             </StackPanel>
           </Border>
 
@@ -432,7 +432,7 @@
           <Button x:Name="CropAutoDetectButton" Classes="subtle" Content="Auto Detect" Click="OnCropAutoDetectClicked" />
           <Button x:Name="CropScanEdgesButton" Classes="subtle" Content="Scan Edges" Click="OnScanDirtyEdgesClicked" />
           <Button x:Name="CropApplyRepairButton" Classes="accentSubtle" Content="Apply Repair" IsVisible="False" Click="OnApplyDirtyEdgeRepairClicked" />
-          <Button x:Name="CropInsertBtn" Classes="accentSubtle" Content="Insert std.Crop" Click="OnInsertCropClicked" />
+          <Button x:Name="CropInsertBtn" Classes="accentSubtle" MinWidth="104" Content="Insert std.Crop" Click="OnInsertCropClicked" />
 
           <DropDownButton x:Name="CropMoreDropDown" Classes="subtle" Content="More">
             <DropDownButton.Flyout>
@@ -476,7 +476,7 @@
         <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
           <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
           <TextBlock Text="A" FontWeight="SemiBold" Foreground="{DynamicResource CompareSlotABrush}" VerticalAlignment="Center" />
-          <ComboBox x:Name="CompareOutputAComboBox" Classes="compact" MinWidth="124" MaxWidth="176" SelectionChanged="OnCompareOptionChanged" />
+          <ComboBox x:Name="CompareOutputAComboBox" Classes="compact" Width="164" HorizontalContentAlignment="Left" SelectionChanged="OnCompareOptionChanged" />
           <ComboBox x:Name="CompareSlotAHdrComboBox" Classes="compact" Width="96" SelectedIndex="0" SelectionChanged="OnCompareOptionChanged">
             <ComboBoxItem x:Name="CompareSlotAHdrInheritItem" Content="A: Same" Tag="inherit" />
             <ComboBoxItem x:Name="CompareSlotAHdrRawItem" Content="A: Direct" Tag="passthrough" />
@@ -489,12 +489,12 @@
           </Button>
 
           <TextBlock Text="B" FontWeight="SemiBold" Foreground="{DynamicResource CompareSlotBBrush}" VerticalAlignment="Center" />
-          <ComboBox x:Name="CompareOutputBComboBox" Classes="compact" MinWidth="124" MaxWidth="176" SelectionChanged="OnCompareOptionChanged" />
+          <ComboBox x:Name="CompareOutputBComboBox" Classes="compact" Width="164" HorizontalContentAlignment="Left" SelectionChanged="OnCompareOptionChanged" />
 
           <Border Width="1" Height="16" Margin="2,0" Background="{DynamicResource CardBorderBrush}" />
 
           <!-- Clean Alignment Popover (FlowEncode pattern — zero wrapping!) -->
-          <DropDownButton x:Name="CompareAlignPopoverBtn" Classes="subtle" Content="Align">
+          <DropDownButton x:Name="CompareAlignPopoverBtn" Classes="subtle" MinWidth="84" Content="Align">
             <DropDownButton.Flyout>
               <Flyout Placement="TopEdgeAlignedLeft">
                 <StackPanel Width="290" Spacing="10" Margin="4">
@@ -538,7 +538,7 @@
 
           <StackPanel x:Name="WipeControlsPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsVisible="False">
             <Button x:Name="WipeCenterBtn" Classes="subtle" Content="Center" Click="OnWipeCenterClicked" />
-            <TextBlock x:Name="WipePercentText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Text="50%" VerticalAlignment="Center" />
+            <TextBlock x:Name="WipePercentText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" Width="38" Text="50%" VerticalAlignment="Center" />
           </StackPanel>
 
           <StackPanel x:Name="DiffControlsPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsVisible="False">
@@ -547,7 +547,7 @@
               <ComboBoxItem x:Name="DiffSignedItem" Content="Signed" Tag="signed" />
               <ComboBoxItem x:Name="DiffHeatItem" Content="Heatmap" Tag="heatmap" />
             </ComboBox>
-            <ComboBox x:Name="DiffGainComboBox" Classes="compact" Width="92" SelectedIndex="2" SelectionChanged="OnCompareOptionChanged">
+            <ComboBox x:Name="DiffGainComboBox" Classes="compact" Width="96" SelectedIndex="2" SelectionChanged="OnCompareOptionChanged">
               <ComboBoxItem Content="1×" Tag="1" />
               <ComboBoxItem Content="2×" Tag="2" />
               <ComboBoxItem Content="4×" Tag="4" />
@@ -558,9 +558,9 @@
           </StackPanel>
 
           <StackPanel x:Name="BlinkControlsPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsVisible="False">
-            <Button x:Name="BlinkToggleSlotButton" Classes="subtle" Content="Show: A" Click="OnBlinkManualFlipClicked" />
+            <Button x:Name="BlinkToggleSlotButton" Classes="subtle" Width="74" Content="Show: A" Click="OnBlinkManualFlipClicked" />
             <ToggleButton x:Name="BlinkAutoToggle" Classes="subtle" Content="Auto Blink" Click="OnBlinkAutoToggled" />
-            <ComboBox x:Name="BlinkIntervalComboBox" Classes="compact" Width="82" SelectedIndex="1" SelectionChanged="OnBlinkIntervalChanged">
+            <ComboBox x:Name="BlinkIntervalComboBox" Classes="compact" Width="86" SelectedIndex="1" SelectionChanged="OnBlinkIntervalChanged">
               <ComboBoxItem Content="300 ms" Tag="300" />
               <ComboBoxItem Content="500 ms" Tag="500" />
               <ComboBoxItem Content="1000 ms" Tag="1000" />
@@ -596,7 +596,7 @@
                      FontSize="11.5"
                      Foreground="{DynamicResource SubtleTextBrush}"
                      Text="00:00:00.000"
-                     MinWidth="84"
+                     Width="86"
                      VerticalAlignment="Center" />
 
           <!-- Full-Width Timeline Track (Scene spans + Gold chapter ticks + Slider) -->
@@ -605,7 +605,7 @@
             <Slider x:Name="FrameSlider" Minimum="0" Maximum="0" Value="0" ValueChanged="OnFrameSliderChanged" VerticalAlignment="Center" />
           </Grid>
 
-          <!-- Integrated Frame Number Jump + Total Frames (Saves 100px on Command Deck!) -->
+          <!-- Integrated Frame Number Jump + Total Frames (Fixed widths prevent slider jitter) -->
           <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
             <NumericUpDown x:Name="FrameNumberBox"
                            Classes="compact"
@@ -621,7 +621,8 @@
                        FontSize="11.5"
                        Foreground="{DynamicResource SubtleTextBrush}"
                        Text="/ 0"
-                       MinWidth="54"
+                       Width="76"
+                       TextTrimming="CharacterEllipsis"
                        VerticalAlignment="Center" />
           </StackPanel>
 
@@ -657,8 +658,8 @@
               <DropDownButton x:Name="PlaybackSpeedDropDown"
                               Classes="subtle"
                               Content="1×"
-                              Padding="6,2"
-                              MinWidth="40"
+                              Padding="4,2"
+                              Width="54"
                               FontFamily="{StaticResource AppMonoFont}"
                               FontSize="11.5">
                 <DropDownButton.Flyout>
@@ -675,13 +676,14 @@
 
               <Border Width="1" Height="16" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
 
-              <NumericUpDown x:Name="StepSizeBox" Classes="compact" Width="54" Minimum="1" Maximum="10000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" FontFamily="{StaticResource AppMonoFont}" ValueChanged="OnStepSizeChanged" />
-              <Button x:Name="StepUnitToggleBtn" Classes="subtle" Content="f" Padding="5,2" MinWidth="24" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Click="OnStepUnitToggled" />
+              <NumericUpDown x:Name="StepSizeBox" Classes="compact" Width="52" Minimum="1" Maximum="10000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" FontFamily="{StaticResource AppMonoFont}" ValueChanged="OnStepSizeChanged" />
+              <Button x:Name="StepUnitToggleBtn" Classes="subtle" Content="f" Padding="0,2" Width="28" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Click="OnStepUnitToggled" />
 
               <Border Width="1" Height="16" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
 
-              <!-- Compact Chapters Flyout (avoids wasting 190px when no chapters loaded) -->
-              <DropDownButton x:Name="ChaptersDropDownBtn" Classes="subtle" Content="Chapters" Padding="7,3">
+              <!-- Compact Fixed-Width Chapters Flyout (zero layout shift on chapter switch) -->
+              <DropDownButton x:Name="ChaptersDropDownBtn" Classes="subtle" Width="76" Padding="6,3">
+                <TextBlock x:Name="ChaptersDropDownLabel" Text="Chapters" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 <DropDownButton.Flyout>
                   <Flyout Placement="TopEdgeAlignedLeft">
                     <StackPanel Width="264" Spacing="8" Margin="2">
@@ -719,17 +721,17 @@
               </DropDownButton>
             </StackPanel>
 
-            <!-- Center Zone: Output Switcher + 1-Click Calm Monochrome Segmented Compare + Pin Snapshot -->
+            <!-- Center Zone: Fixed-Width Output Switcher + Fixed-Cell Segmented Compare + Pin Snapshot -->
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-              <ComboBox x:Name="OutputSelectorComboBox" Classes="compact" MinWidth="112" MaxWidth="168" SelectionChanged="OnOutputSelectionChanged" />
+              <ComboBox x:Name="OutputSelectorComboBox" Classes="compact" Width="156" HorizontalContentAlignment="Left" SelectionChanged="OnOutputSelectionChanged" />
 
               <Border Classes="segTrack">
                 <StackPanel Orientation="Horizontal" Spacing="1">
-                  <ToggleButton x:Name="SegCompareSingle" Classes="segItem" Content="Single" IsChecked="True" Tag="single" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareWipe" Classes="segItem" Content="Wipe" Tag="wipe" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareSbs" Classes="segItem" Content="SxS" Tag="side_by_side" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareDiff" Classes="segItem" Content="Diff" Tag="difference" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareBlink" Classes="segItem" Content="Blink" Tag="blink" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareSingle" Classes="segItem" MinWidth="44" Content="Single" IsChecked="True" Tag="single" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareWipe" Classes="segItem" MinWidth="44" Content="Wipe" Tag="wipe" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareSbs" Classes="segItem" MinWidth="44" Content="SxS" Tag="side_by_side" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareDiff" Classes="segItem" MinWidth="44" Content="Diff" Tag="difference" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareBlink" Classes="segItem" MinWidth="44" Content="Blink" Tag="blink" Click="OnCompareSegmentClicked" />
                 </StackPanel>
               </Border>
 
@@ -755,8 +757,8 @@
 
               <Border Width="1" Height="16" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
 
-              <DropDownButton x:Name="ViewMenuDropDown" Classes="subtle" Padding="7,3">
-                <StackPanel Orientation="Horizontal" Spacing="5">
+              <DropDownButton x:Name="ViewMenuDropDown" Classes="subtle" Width="66" Padding="6,3">
+                <StackPanel Orientation="Horizontal" Spacing="4">
                   <Ellipse x:Name="ViewActiveDot" Width="6" Height="6" Fill="{DynamicResource AppWarningBrush}" IsVisible="False" VerticalAlignment="Center" />
                   <TextBlock x:Name="ViewMenuLabel" Text="View" FontSize="12" VerticalAlignment="Center" />
                 </StackPanel>
@@ -840,7 +842,8 @@
                 </DropDownButton.Flyout>
               </DropDownButton>
 
-              <DropDownButton x:Name="ZoomDropDownButton" Classes="subtle" Content="Fit" Padding="6,3" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5">
+              <DropDownButton x:Name="ZoomDropDownButton" Classes="subtle" Width="88" Padding="6,3" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5">
+                <TextBlock x:Name="ZoomDropDownLabel" Text="Fit" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 <DropDownButton.Flyout>
                   <MenuFlyout Placement="TopEdgeAlignedRight">
                     <MenuItem x:Name="ZoomFitMenuItem" Header="Fit (Ctrl+0)" Tag="fit" Click="OnZoomPresetClicked" />

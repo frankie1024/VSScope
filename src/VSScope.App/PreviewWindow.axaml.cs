@@ -236,6 +236,7 @@ public sealed partial class PreviewWindow : Window
         Opened += (_, _) => RunSafe(async () =>
         {
             ApplyFullscreenPresentation(true, recordRestoreState: false);
+            UpdateResponsiveDeckLayout();
             PreviewHost.Focus();
             await EnsureGpuInteropReadyAsync();
             if (_activeOutput is not null)
@@ -1264,16 +1265,23 @@ public sealed partial class PreviewWindow : Window
 
     private void UpdateResponsiveDeckLayout()
     {
-        var narrow = Bounds.Width > 0 && Bounds.Width < 1080;
+        var w = Bounds.Width > 0 ? Bounds.Width : Width;
+        var narrow = w < 1160;
+        var ultraNarrow = w < 1000;
+
         FirstFrameBtn.IsVisible = !narrow;
         LastFrameBtn.IsVisible = !narrow;
-        OutputSelectorComboBox.MaxWidth = narrow ? 128 : 168;
-        var segPad = narrow ? new Thickness(6, 2) : new Thickness(8, 2);
-        SegCompareSingle.Padding = segPad;
-        SegCompareWipe.Padding = segPad;
-        SegCompareSbs.Padding = segPad;
-        SegCompareDiff.Padding = segPad;
-        SegCompareBlink.Padding = segPad;
+        OutputSelectorComboBox.Width = ultraNarrow ? 114 : (narrow ? 132 : 156);
+        ChaptersDropDownBtn.Width = ultraNarrow ? 58 : (narrow ? 66 : 76);
+        ZoomDropDownButton.Width = ultraNarrow ? 74 : (narrow ? 82 : 88);
+
+        var segPad = narrow ? new Thickness(5, 2) : new Thickness(8, 2);
+        var segMinW = ultraNarrow ? 36.0 : (narrow ? 40.0 : 44.0);
+        foreach (var seg in new[] { SegCompareSingle, SegCompareWipe, SegCompareSbs, SegCompareDiff, SegCompareBlink })
+        {
+            seg.Padding = segPad;
+            seg.MinWidth = segMinW;
+        }
     }
 
     private void OnCollapseDeckClicked(object? sender, RoutedEventArgs e) => ApplyDeckState(1);
@@ -1337,19 +1345,13 @@ public sealed partial class PreviewWindow : Window
     {
         if (_chapters.Count == 0)
         {
-            ChaptersDropDownBtn.Content = L.T("章节", "Chapters");
+            ChaptersDropDownLabel.Text = L.T("章节", "Chapters");
             return;
         }
         var active = _chapters.LastOrDefault(c => c.FrameNumber <= _currentFrame);
-        if (active is not null)
-        {
-            var shortName = active.Name.Length > 10 ? active.Name[..10] + "…" : active.Name;
-            ChaptersDropDownBtn.Content = shortName;
-        }
-        else
-        {
-            ChaptersDropDownBtn.Content = L.T($"章节 ({_chapters.Count})", $"Chapters ({_chapters.Count})");
-        }
+        ChaptersDropDownLabel.Text = active is not null
+            ? active.Name
+            : L.T($"章节 ({_chapters.Count})", $"Chapters ({_chapters.Count})");
     }
 
     private void OnExitPreviewClicked(object? sender, RoutedEventArgs e) => Close();
@@ -1463,7 +1465,18 @@ public sealed partial class PreviewWindow : Window
         }
         SetCropBoxes(_canonicalCrop);
         ClampToolCoordinates(found.Width, found.Height);
-        PopulateOutputSelector();
+
+        // Sync selection index without clearing ComboBox.Items (clearing inside SelectionChanged crashes Avalonia).
+        _suppressUiEvents = true;
+        try
+        {
+            SelectComboByTag(OutputSelectorComboBox, found.Index, fallbackIndex: 0);
+        }
+        finally
+        {
+            _suppressUiEvents = false;
+        }
+
         ConfigureTimelineBounds(found);
         UpdateCropOverlayVisual(PreviewHost.CurrentDisplayRect);
         ScheduleActiveFrameRender();
@@ -1998,8 +2011,8 @@ public sealed partial class PreviewWindow : Window
     {
         var pct = (int)Math.Round(PreviewHost.EffectiveZoomFactor * 100.0);
         if (pct <= 0) pct = 100;
-        ZoomDropDownButton.Content = PreviewHost.FitToViewport
-            ? $"{L.T("适应", "Fit")} ({pct}%)"
+        ZoomDropDownLabel.Text = PreviewHost.FitToViewport
+            ? $"{L.T("适应", "Fit")} {pct}%"
             : $"{pct}%";
     }
 

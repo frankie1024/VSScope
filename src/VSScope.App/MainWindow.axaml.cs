@@ -1000,7 +1000,8 @@ public sealed partial class MainWindow : AppWindow
         }
         _isRightPaneActive = false;
         _activeDoc = _leftDoc!;
-        SyncEditorPanesFromState();
+        // Defer ComboBox repopulation until after SelectionChanged finishes so Avalonia never clears active popup items mid-event.
+        Dispatcher.UIThread.Post(SyncEditorPanesFromState);
     }
 
     private void OnRightPaneTabComboChanged(object? sender, SelectionChangedEventArgs e)
@@ -1016,7 +1017,7 @@ public sealed partial class MainWindow : AppWindow
         }
         _isRightPaneActive = true;
         _activeDoc = _rightDoc!;
-        SyncEditorPanesFromState();
+        Dispatcher.UIThread.Post(SyncEditorPanesFromState);
     }
 
     private void OnCloseSplitClicked(object? sender, RoutedEventArgs e) => ExitSplitMode();
