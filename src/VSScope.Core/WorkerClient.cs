@@ -642,7 +642,7 @@ public sealed class WorkerClient : IAsyncDisposable
                     // Notify the worker's dedicated stdin reader thread to abort this exact request immediately.
                     try
                     {
-                        proc.StandardInput.WriteLine($"{{\"type\":\"cancel_op\",\"request_id\":{requestId}}}");
+                        proc.StandardInput.WriteLine($"{{\"cmd\":\"cancel_op\",\"request_id\":{requestId}}}");
                         proc.StandardInput.Flush();
                     }
                     catch { }

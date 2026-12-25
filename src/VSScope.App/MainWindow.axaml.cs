@@ -78,6 +78,7 @@ public sealed partial class MainWindow : AppWindow
     private bool _isRightPaneActive;
     private bool _wordWrap;
     private bool _isEvaluating;
+    private bool _evalCancelledByUser;
     private bool _pendingReloadAfterEval;
     private IReadOnlyList<OutputDescriptor> _outputs = [];
     private IReadOnlyList<PipelineNode> _renderedNodes = [];
@@ -660,6 +661,8 @@ public sealed partial class MainWindow : AppWindow
         EncodeBtnLabel.Text = L.T("压制 (F9)", "Encode (F9)");
         ToolTip.SetTip(SendToFeButton, L.T("清理预览代码并发送到 FlowEncode (F9)", "Clean preview helpers and send script to FlowEncode (F9)"));
         PreviewBtnLabel.Text = L.T("预览", "Preview");
+        CancelEvalBtnLabel.Text = L.T("停止", "Stop");
+        ToolTip.SetTip(CancelEvalButton, L.T("中止当前脚本求值并重启预览引擎", "Abort script evaluation and restart preview engine"));
         ToolTip.SetTip(EvalPreviewButton, L.T("运行脚本并打开/刷新预览 (F5)", "Evaluate and hot-reload preview (F5)"));
         ToolTip.SetTip(NewTabButton, L.T("新建标签页 (Ctrl+N)", "New Tab (Ctrl+N)"));
         ToolTip.SetTip(DiagnosticsBadgeButton, L.T("点击查看并跳转到第一条诊断", "Click to view and jump to first diagnostic"));
@@ -3167,6 +3170,15 @@ public sealed partial class MainWindow : AppWindow
         return EvaluateScriptContentAsync(doc.Content, null, autoWipe, doc);
     }
 
+    private void OnCancelEvalClicked(object? sender, RoutedEventArgs e)
+    {
+        if (!_isEvaluating) return;
+        _evalCancelledByUser = true;
+        _pendingReloadAfterEval = false;
+        StatusText.Text = L.T("正在中止脚本求值...", "Aborting script evaluation...");
+        _worker.ForceKill();
+    }
+
     private async Task EvaluateScriptContentAsync(string scriptContent, string? bannerLabel, bool enableCompareWipe = false, ScriptDocument? targetDoc = null)
     {
         if (_isEvaluating)
@@ -3176,8 +3188,10 @@ public sealed partial class MainWindow : AppWindow
         }
         var doc = targetDoc ?? _activeDoc;
         _isEvaluating = true;
+        _evalCancelledByUser = false;
         _pendingReloadAfterEval = false;
         EvalProgressBar.IsVisible = true;
+        CancelEvalButton.IsVisible = true;
         EvalPreviewButton.IsEnabled = false;
         PreviewNodeCursorBtn.IsEnabled = false;
         SendToFeButton.IsEnabled = false;
@@ -3216,12 +3230,21 @@ public sealed partial class MainWindow : AppWindow
         }
         catch (Exception ex)
         {
-            ReportError(L.T("脚本错误（已保留编辑器内容）", "Script error (editor preserved)"), ex.Message);
+            if (_evalCancelledByUser)
+            {
+                StatusText.Text = L.T("已中止脚本求值，可重新按 F5 预览。", "Script evaluation aborted — press F5 to preview again.");
+            }
+            else
+            {
+                ReportError(L.T("脚本错误（已保留编辑器内容）", "Script error (editor preserved)"), ex.Message);
+            }
         }
         finally
         {
             _isEvaluating = false;
+            _evalCancelledByUser = false;
             EvalProgressBar.IsVisible = false;
+            CancelEvalButton.IsVisible = false;
             EvalPreviewButton.IsEnabled = true;
             PreviewNodeCursorBtn.IsEnabled = true;
             SendToFeButton.IsEnabled = true;

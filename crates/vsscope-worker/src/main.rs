@@ -110,19 +110,26 @@ fn fetch_cached_alpha_frame(
     Some(alpha)
 }
 
+static IPC_IN: OnceLock<File> = OnceLock::new();
 static IPC_OUT: OnceLock<Mutex<BufWriter<File>>> = OnceLock::new();
 
-/// Duplicates the process's original stdout pipe into a private IPC handle and redirects
-/// OS fd 1 (and Win32 STD_OUTPUT_HANDLE) to stderr so arbitrary Python `print()` or
-/// third-party VapourSynth plugin `printf()` calls can never corrupt the JSON-lines IPC stream.
-fn isolate_ipc_stdout() {
+/// Duplicates the process's original stdin & stdout pipes into private IPC handles and redirects
+/// OS fd 0 / STD_INPUT_HANDLE to NUL (or /dev/null) and OS fd 1 / STD_OUTPUT_HANDLE to stderr.
+///
+/// Isolating stdout prevents Python `print()` or VapourSynth plugin `printf()` from corrupting
+/// JSON-lines IPC. Isolating stdin prevents Windows NPFS.sys kernel deadlocks when third-party
+/// DLLs (e.g. MinGW-compiled `libscipy_openblas64` loaded by `numpy`/`awsmfunc`) call
+/// `GetFileType(STD_INPUT_HANDLE)` inside `DllMain` while our reader thread is blocked in `ReadFile`.
+fn isolate_ipc_stdio() {
     #[cfg(windows)]
     {
         use std::ffi::c_void;
-        use std::os::windows::io::FromRawHandle;
+        use std::os::windows::io::{FromRawHandle, IntoRawHandle};
+        const STD_INPUT_HANDLE: u32 = (-10i32) as u32;
         const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
         const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
         const DUPLICATE_SAME_ACCESS: u32 = 2;
+        const O_RDONLY: i32 = 0;
 
         #[link(name = "kernel32")]
         unsafe extern "system" {
@@ -140,14 +147,41 @@ fn isolate_ipc_stdout() {
             ) -> i32;
         }
         unsafe extern "C" {
+            fn _open_osfhandle(osfhandle: isize, flags: i32) -> i32;
             fn _dup2(fd1: i32, fd2: i32) -> i32;
+            fn _close(fd: i32) -> i32;
         }
 
         unsafe {
+            let proc = GetCurrentProcess();
+
+            // 1. Isolate stdin pipe into IPC_IN and point fd 0 + STD_INPUT_HANDLE to NUL.
+            let h_in = GetStdHandle(STD_INPUT_HANDLE);
+            if !h_in.is_null() && h_in != (-1isize as *mut c_void) {
+                let mut dup_in: *mut c_void = std::ptr::null_mut();
+                if DuplicateHandle(proc, h_in, proc, &mut dup_in, 0, 0, DUPLICATE_SAME_ACCESS) != 0
+                    && !dup_in.is_null()
+                {
+                    if let Ok(nul_std) = File::open("NUL") {
+                        let _ = SetStdHandle(STD_INPUT_HANDLE, nul_std.into_raw_handle());
+                    }
+                    if let Ok(nul_crt) = File::open("NUL") {
+                        let nul_fd = _open_osfhandle(nul_crt.into_raw_handle() as isize, O_RDONLY);
+                        if nul_fd >= 0 {
+                            let _ = _dup2(nul_fd, 0);
+                            if nul_fd != 0 {
+                                let _ = _close(nul_fd);
+                            }
+                        }
+                    }
+                    let _ = IPC_IN.set(File::from_raw_handle(dup_in));
+                }
+            }
+
+            // 2. Isolate stdout pipe into IPC_OUT and point fd 1 + STD_OUTPUT_HANDLE to stderr.
             let h_out = GetStdHandle(STD_OUTPUT_HANDLE);
             let h_err = GetStdHandle(STD_ERROR_HANDLE);
             if !h_out.is_null() && h_out != (-1isize as *mut c_void) {
-                let proc = GetCurrentProcess();
                 let mut dup_out: *mut c_void = std::ptr::null_mut();
                 if DuplicateHandle(proc, h_out, proc, &mut dup_out, 0, 0, DUPLICATE_SAME_ACCESS) != 0
                     && !dup_out.is_null()
@@ -164,16 +198,23 @@ fn isolate_ipc_stdout() {
 
     #[cfg(unix)]
     {
-        use std::os::unix::io::FromRawFd;
+        use std::os::unix::io::{AsRawFd, FromRawFd};
         unsafe extern "C" {
             fn dup(oldfd: i32) -> i32;
             fn dup2(oldfd: i32, newfd: i32) -> i32;
         }
         unsafe {
-            let saved = dup(1);
-            if saved >= 0 {
+            let saved_in = dup(0);
+            if saved_in >= 0 {
+                if let Ok(devnull) = File::open("/dev/null") {
+                    let _ = dup2(devnull.as_raw_fd(), 0);
+                }
+                let _ = IPC_IN.set(File::from_raw_fd(saved_in));
+            }
+            let saved_out = dup(1);
+            if saved_out >= 0 {
                 let _ = dup2(2, 1);
-                let _ = IPC_OUT.set(Mutex::new(BufWriter::with_capacity(64 * 1024, File::from_raw_fd(saved))));
+                let _ = IPC_OUT.set(Mutex::new(BufWriter::with_capacity(64 * 1024, File::from_raw_fd(saved_out))));
             }
         }
     }
@@ -189,7 +230,7 @@ fn main() {
         return;
     }
 
-    isolate_ipc_stdout();
+    isolate_ipc_stdio();
 
     if let Err(e) = run_ipc_loop() {
         eprintln!("vsscope-worker fatal error: {e}");
@@ -261,11 +302,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
         std::thread::Builder::new()
             .name("vsscope-ipc-reader".into())
             .spawn(move || {
-                let stdin = io::stdin();
-                for line in stdin.lock().lines() {
-                    let Ok(line) = line else { break };
+                let handle_line = |line: String| -> bool {
                     if line.trim().is_empty() {
-                        continue;
+                        return true;
                     }
                     match serde_json::from_str::<WorkerRequest>(&line) {
                         Ok(WorkerRequest::CancelOp { request_id }) => {
@@ -280,6 +319,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                                 guard.1.insert(request_id);
                             }
+                            true
                         }
                         Ok(req) => {
                             let is_shutdown = matches!(req, WorkerRequest::Shutdown);
@@ -290,15 +330,31 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                             let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
                             guard.0.push_back(req);
                             cvar.notify_one();
-                            if is_shutdown {
-                                break;
-                            }
+                            !is_shutdown
                         }
                         Err(e) => {
                             let _ = emit(&WorkerResponse::Error {
                                 request_id: 0,
                                 message: format!("Invalid IPC request: {e}"),
                             });
+                            true
+                        }
+                    }
+                };
+
+                if let Some(ipc_in) = IPC_IN.get().and_then(|f| f.try_clone().ok()) {
+                    for line in io::BufReader::new(ipc_in).lines() {
+                        let Ok(line) = line else { break };
+                        if !handle_line(line) {
+                            break;
+                        }
+                    }
+                } else {
+                    let stdin = io::stdin();
+                    for line in stdin.lock().lines() {
+                        let Ok(line) = line else { break };
+                        if !handle_line(line) {
+                            break;
                         }
                     }
                 }

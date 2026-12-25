@@ -183,6 +183,13 @@
               </StackPanel>
             </Button>
 
+            <Button x:Name="CancelEvalButton" Classes="subtle" Click="OnCancelEvalClicked" IsVisible="False">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <ui:SymbolIcon Symbol="Stop" FontSize="13" Foreground="{DynamicResource AppWarningBrush}" />
+                <TextBlock x:Name="CancelEvalBtnLabel" Text="Stop" FontSize="12" Foreground="{DynamicResource AppWarningBrush}" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
             <Button x:Name="EvalPreviewButton" Classes="accentSubtle" Click="OnEvalClicked">
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <ui:SymbolIcon Symbol="Play" FontSize="14" />
