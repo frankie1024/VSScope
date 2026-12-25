@@ -152,7 +152,13 @@ public static class SnapshotPathHelper
 
         if (Path.IsPathRooted(rendered))
         {
-            return rendered;
+            var dir = Path.GetDirectoryName(rendered);
+            var fileName = SanitizeToken(Path.GetFileName(rendered));
+            if (!fileName.EndsWith($".{safeExt}", StringComparison.OrdinalIgnoreCase))
+            {
+                fileName += $".{safeExt}";
+            }
+            return string.IsNullOrWhiteSpace(dir) ? fileName : Path.Combine(dir, fileName);
         }
 
         var parts = rendered.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
@@ -198,6 +204,13 @@ public static class SnapshotPathHelper
         return full;
     }
 
+    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
     private static string SanitizeToken(string value)
     {
         var invalid = Path.GetInvalidFileNameChars();
@@ -207,6 +220,15 @@ public static class SnapshotPathHelper
             sb.Append(invalid.Contains(ch) ? '_' : ch);
         }
         var cleaned = sb.ToString().Trim(' ', '.');
-        return string.IsNullOrWhiteSpace(cleaned) ? "frame" : cleaned;
+        if (string.IsNullOrWhiteSpace(cleaned))
+        {
+            return "frame";
+        }
+        var stem = Path.GetFileNameWithoutExtension(cleaned);
+        if (ReservedDeviceNames.Contains(stem))
+        {
+            cleaned = $"_{cleaned}";
+        }
+        return cleaned;
     }
 }

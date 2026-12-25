@@ -27,8 +27,27 @@ public sealed record UserLibraryDocument(
     public static UserLibraryDocument Empty { get; } = new([], []);
 }
 
-[JsonSourceGenerationOptions(WriteIndented = true)]
+internal sealed record FlowEncodeLegacySnippet(
+    [property: JsonPropertyName("id")] string? Id,
+    [property: JsonPropertyName("name")] string? Name,
+    [property: JsonPropertyName("code")] string? Code,
+    [property: JsonPropertyName("outputVariable")] string? OutputVariable = null,
+    [property: JsonPropertyName("importLine")] string? ImportLine = null,
+    [property: JsonPropertyName("isPinned")] bool IsPinned = false);
+
+internal sealed record FlowEncodeLegacyTemplate(
+    [property: JsonPropertyName("id")] string? Id,
+    [property: JsonPropertyName("name")] string? Name,
+    [property: JsonPropertyName("content")] string? Content,
+    [property: JsonPropertyName("isPinned")] bool IsPinned = false);
+
+internal sealed record FlowEncodeLegacyLibraryDocument(
+    [property: JsonPropertyName("snippets")] IReadOnlyList<FlowEncodeLegacySnippet>? Snippets,
+    [property: JsonPropertyName("scriptTemplates")] IReadOnlyList<FlowEncodeLegacyTemplate>? ScriptTemplates);
+
+[JsonSourceGenerationOptions(WriteIndented = true, PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(UserLibraryDocument))]
+[JsonSerializable(typeof(FlowEncodeLegacyLibraryDocument))]
 internal sealed partial class UserLibraryJsonContext : JsonSerializerContext;
 
 public static class UserLibraryStore
@@ -85,6 +104,14 @@ public static class UserLibraryStore
 
     public static string GetDefaultPath() => Path.Combine(AppSettingsStore.GetConfigDirectory(), "user_library.json");
 
+    public static string? GetFlowEncodeLegacyPath()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(localAppData)) return null;
+        return Path.Combine(localAppData, "FlowEncode", "data", "vapoursynth-user-library.json");
+    }
+
     public static UserLibraryDocument Load(string? filePath = null)
     {
         lock (SaveSync)
@@ -93,14 +120,83 @@ public static class UserLibraryStore
         }
     }
 
+    /// <summary>
+    /// Imports snippets and script templates from a FlowEncode camelCase `vapoursynth-user-library.json` file
+    /// into VSScope's snake_case `user_library.json` (merging without overwriting existing VSScope items).
+    /// </summary>
+    public static int TryMigrateFromFlowEncode(string feLibraryPath, string? targetFilePath = null)
+    {
+        lock (SaveSync)
+        {
+            var imported = LoadFlowEncodeLegacyFile(feLibraryPath);
+            if (imported.Snippets.Count == 0 && imported.ScriptTemplates.Count == 0)
+            {
+                return 0;
+            }
+
+            var targetPath = targetFilePath ?? GetDefaultPath();
+            var existing = File.Exists(targetPath) ? LoadExistingNativeFile(targetPath) : UserLibraryDocument.Empty;
+
+            var snippets = existing.Snippets.ToList();
+            var seenSnippetIds = new HashSet<string>(snippets.Select(static s => s.Id), StringComparer.Ordinal);
+            var seenSnippetNames = new HashSet<string>(snippets.Select(static s => s.Name), StringComparer.OrdinalIgnoreCase);
+            var added = 0;
+            foreach (var s in imported.Snippets)
+            {
+                if (seenSnippetIds.Contains(s.Id) || seenSnippetNames.Contains(s.Name)) continue;
+                snippets.Add(s);
+                seenSnippetIds.Add(s.Id);
+                seenSnippetNames.Add(s.Name);
+                added++;
+            }
+
+            var templates = existing.ScriptTemplates.ToList();
+            var seenTplIds = new HashSet<string>(templates.Select(static t => t.Id), StringComparer.Ordinal);
+            var seenTplNames = new HashSet<string>(templates.Select(static t => t.Name), StringComparer.OrdinalIgnoreCase);
+            foreach (var t in imported.ScriptTemplates)
+            {
+                if (seenTplIds.Contains(t.Id) || seenTplNames.Contains(t.Name)) continue;
+                templates.Add(t);
+                seenTplIds.Add(t.Id);
+                seenTplNames.Add(t.Name);
+                added++;
+            }
+
+            if (added > 0 || !File.Exists(targetPath))
+            {
+                SaveCore(new UserLibraryDocument(SortSnippets(snippets), SortTemplates(templates)), targetPath);
+            }
+            return added;
+        }
+    }
+
     private static UserLibraryDocument LoadCore(string? filePath = null)
     {
         var path = filePath ?? GetDefaultPath();
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        if (string.IsNullOrWhiteSpace(path))
         {
             return UserLibraryDocument.Empty;
         }
 
+        if (!File.Exists(path))
+        {
+            if (filePath is null && GetFlowEncodeLegacyPath() is { } fePath && File.Exists(fePath))
+            {
+                var migrated = LoadFlowEncodeLegacyFile(fePath);
+                if (migrated.Snippets.Count > 0 || migrated.ScriptTemplates.Count > 0)
+                {
+                    try { SaveCore(migrated, path); } catch { }
+                    return migrated;
+                }
+            }
+            return UserLibraryDocument.Empty;
+        }
+
+        return LoadExistingNativeFile(path);
+    }
+
+    private static UserLibraryDocument LoadExistingNativeFile(string path)
+    {
         try
         {
             var json = File.ReadAllText(path);
@@ -126,6 +222,44 @@ public static class UserLibraryStore
                     Name = t.Name.Trim(),
                     Content = t.Content.ReplaceLineEndings("\n")
                 }));
+
+            return new UserLibraryDocument(snippets, templates);
+        }
+        catch
+        {
+            return UserLibraryDocument.Empty;
+        }
+    }
+
+    private static UserLibraryDocument LoadFlowEncodeLegacyFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return UserLibraryDocument.Empty;
+        }
+        try
+        {
+            var json = File.ReadAllText(path);
+            var parsed = JsonSerializer.Deserialize(json, UserLibraryJsonContext.Default.FlowEncodeLegacyLibraryDocument);
+            if (parsed is null) return UserLibraryDocument.Empty;
+
+            var snippets = SortSnippets((parsed.Snippets ?? [])
+                .Where(static s => !string.IsNullOrWhiteSpace(s.Name) && !string.IsNullOrWhiteSpace(s.Code))
+                .Select(static s => new UserSnippet(
+                    Id: string.IsNullOrWhiteSpace(s.Id) ? Guid.NewGuid().ToString("N") : s.Id.Trim(),
+                    Name: s.Name!.Trim(),
+                    Code: s.Code!.ReplaceLineEndings("\n").Trim('\n'),
+                    OutputVariable: SmartScriptEditor.IsValidIdentifier(s.OutputVariable) ? s.OutputVariable!.Trim() : null,
+                    ImportLine: string.IsNullOrWhiteSpace(s.ImportLine) ? null : s.ImportLine.Trim(),
+                    IsPinned: s.IsPinned)));
+
+            var templates = SortTemplates((parsed.ScriptTemplates ?? [])
+                .Where(static t => !string.IsNullOrWhiteSpace(t.Name) && !string.IsNullOrWhiteSpace(t.Content))
+                .Select(static t => new UserScriptTemplate(
+                    Id: string.IsNullOrWhiteSpace(t.Id) ? Guid.NewGuid().ToString("N") : t.Id.Trim(),
+                    Name: t.Name!.Trim(),
+                    Content: t.Content!.ReplaceLineEndings("\n"),
+                    IsPinned: t.IsPinned)));
 
             return new UserLibraryDocument(snippets, templates);
         }

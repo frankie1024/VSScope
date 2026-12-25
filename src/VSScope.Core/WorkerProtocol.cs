@@ -181,7 +181,17 @@ public sealed record DirtyEdgeReport(
     [property: JsonPropertyName("dirty_bottom")] uint DirtyBottom,
     [property: JsonPropertyName("confidence")] double Confidence,
     [property: JsonPropertyName("sampled_frames")] uint SampledFrames,
-    [property: JsonPropertyName("summary")] string Summary);
+    [property: JsonPropertyName("summary")] string Summary,
+    [property: JsonPropertyName("variable_crop")] bool VariableCrop = false,
+    [property: JsonPropertyName("variable_crop_delta")] uint VariableCropDelta = 0,
+    [property: JsonPropertyName("variable_crop_frames")] IReadOnlyList<uint>? VariableCropFrames = null,
+    [property: JsonPropertyName("interlace_detected")] bool InterlaceDetected = false,
+    [property: JsonPropertyName("interlace_recommendation")] string? InterlaceRecommendation = null,
+    [property: JsonPropertyName("combing_score")] double CombingScore = 0.0,
+    [property: JsonPropertyName("combing_frames")] IReadOnlyList<uint>? CombingFrames = null,
+    [property: JsonPropertyName("aliasing_detected")] bool AliasingDetected = false,
+    [property: JsonPropertyName("aliasing_score")] uint AliasingScore = 0,
+    [property: JsonPropertyName("aliasing_frames")] IReadOnlyList<uint>? AliasingFrames = null);
 
 public sealed record DirtyEdgesScannedResult(
     double ElapsedMs,

@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace VSScope.Core;
@@ -156,5 +158,187 @@ public static partial class ChapterHelper
         }
         seconds = h * 3600.0 + min * 60.0 + sec + frac;
         return true;
+    }
+
+    public static bool IsChapterMediaContainer(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        return Path.GetExtension(path).ToLowerInvariant() is ".mkv" or ".mp4" or ".m4v" or ".mov" or ".m2ts" or ".ts" or ".webm";
+    }
+
+    public static IReadOnlyList<ChapterEntry> ParseFfprobeChaptersJson(
+        string json,
+        long fpsNum,
+        long fpsDen,
+        uint maxFrame = uint.MaxValue)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("chapters", out var chaptersEl)
+                || chaptersEl.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+
+            var fps = fpsNum > 0 && fpsDen > 0 ? (double)fpsNum / fpsDen : 24.0;
+            var results = new List<ChapterEntry>();
+            var seenFrames = new HashSet<uint>();
+            var idx = 0;
+
+            foreach (var item in chaptersEl.EnumerateArray())
+            {
+                idx++;
+                double seconds = 0.0;
+                var hasTime = false;
+                if (item.TryGetProperty("start_time", out var stEl))
+                {
+                    if (stEl.ValueKind == JsonValueKind.String
+                        && double.TryParse(stEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedSec)
+                        && double.IsFinite(parsedSec))
+                    {
+                        seconds = parsedSec;
+                        hasTime = true;
+                    }
+                    else if (stEl.ValueKind == JsonValueKind.Number && stEl.TryGetDouble(out var numSec) && double.IsFinite(numSec))
+                    {
+                        seconds = numSec;
+                        hasTime = true;
+                    }
+                }
+                if (!hasTime) continue;
+
+                var rawFrame = Math.Round(Math.Max(0.0, seconds) * fps, MidpointRounding.AwayFromZero);
+                var frame = double.IsFinite(rawFrame)
+                    ? (uint)Math.Clamp(rawFrame, 0.0, (double)maxFrame)
+                    : maxFrame;
+                if (!seenFrames.Add(frame)) continue;
+
+                string? title = null;
+                if (item.TryGetProperty("tags", out var tagsEl) && tagsEl.ValueKind == JsonValueKind.Object)
+                {
+                    if (tagsEl.TryGetProperty("title", out var tEl) && tEl.ValueKind == JsonValueKind.String)
+                    {
+                        title = tEl.GetString();
+                    }
+                    else if (tagsEl.TryGetProperty("TITLE", out var tUpper) && tUpper.ValueKind == JsonValueKind.String)
+                    {
+                        title = tUpper.GetString();
+                    }
+                }
+
+                var cleanName = title?.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (string.IsNullOrWhiteSpace(cleanName))
+                {
+                    cleanName = $"Chapter {idx:00}";
+                }
+                results.Add(new ChapterEntry(frame, cleanName));
+            }
+
+            results.Sort((a, b) => a.FrameNumber.CompareTo(b.FrameNumber));
+            return results;
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    public static string? ResolveFfprobePath()
+    {
+        var exeName = OperatingSystem.IsWindows() ? "ffprobe.exe" : "ffprobe";
+        var local = Path.Combine(AppContext.BaseDirectory, exeName);
+        if (File.Exists(local)) return local;
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrWhiteSpace(pathEnv))
+        {
+            foreach (var rawDir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                try
+                {
+                    var candidate = Path.Combine(rawDir.Trim('"'), exeName);
+                    if (File.Exists(candidate)) return candidate;
+                }
+                catch { }
+            }
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrWhiteSpace(localAppData))
+            {
+                var feFfprobe = Path.Combine(localAppData, "FlowEncode", "tools", "ffmpeg", "ffprobe.exe");
+                if (File.Exists(feFfprobe)) return feFfprobe;
+            }
+        }
+        return null;
+    }
+
+    public static async Task<IReadOnlyList<ChapterEntry>> TryExtractEmbeddedChaptersAsync(
+        string mediaFilePath,
+        long fpsNum,
+        long fpsDen,
+        uint maxFrame = uint.MaxValue,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(mediaFilePath) || !File.Exists(mediaFilePath) || !IsChapterMediaContainer(mediaFilePath))
+        {
+            return [];
+        }
+        var ffprobe = ResolveFfprobePath();
+        if (string.IsNullOrWhiteSpace(ffprobe)) return [];
+
+        try
+        {
+            using var proc = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = ffprobe,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                }
+            };
+            proc.StartInfo.ArgumentList.Add("-v");
+            proc.StartInfo.ArgumentList.Add("error");
+            proc.StartInfo.ArgumentList.Add("-show_chapters");
+            proc.StartInfo.ArgumentList.Add("-of");
+            proc.StartInfo.ArgumentList.Add("json");
+            proc.StartInfo.ArgumentList.Add("-i");
+            proc.StartInfo.ArgumentList.Add(mediaFilePath);
+
+            if (!proc.Start()) return [];
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+            try
+            {
+                await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch
+            {
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                return [];
+            }
+
+            var stdout = await stdoutTask.ConfigureAwait(false);
+            _ = await stderrTask.ConfigureAwait(false);
+            if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout)) return [];
+
+            return ParseFfprobeChaptersJson(stdout, fpsNum, fpsDen, maxFrame);
+        }
+        catch
+        {
+            return [];
+        }
     }
 }

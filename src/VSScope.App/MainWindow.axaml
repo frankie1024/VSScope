@@ -157,6 +157,7 @@
                   </MenuItem>
                   <MenuItem x:Name="ReplaceMenuItem" Header="Replace..." InputGesture="Ctrl+H" Click="OnShowReplaceClicked" />
                   <MenuItem x:Name="GoToLineMenuItem" Header="Go To Line..." InputGesture="Ctrl+G" Click="OnShowGoToLineClicked" />
+                  <MenuItem x:Name="GotoDefinitionMenuItem" Header="Go to Definition" InputGesture="F12" Click="OnGotoDefinitionClicked" />
                   <Separator />
                   <MenuItem x:Name="ToggleSmartSamplingMenuItem" Header="Sample Preview (SelectRangeEvery)" Click="OnToggleSmartSamplingClicked" />
                   <MenuItem x:Name="ToggleAbCompareMenuItem" Header="Before / After Compare (Cursor)" Click="OnToggleAbCompareClicked" />

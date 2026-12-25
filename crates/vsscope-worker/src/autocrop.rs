@@ -90,22 +90,35 @@ pub fn detect_auto_crop_cancellable(
     Ok((crop, sampled))
 }
 
-/// Computes conservative black-border auto-crop over an already-decoded batch of frames
-/// (avoids decoding frames twice in `scan_dirty_edges`).
-pub fn detect_auto_crop_from_frames(
-    frames: &[VsFrameRef],
+pub struct AutoCropBatchResult {
+    pub crop: CropRect,
+    pub variable_crop: bool,
+    pub variable_crop_delta: u32,
+    pub variable_crop_frames: Vec<u32>,
+}
+
+/// Computes conservative black-border auto-crop AND detects variable aspect-ratio borders
+/// over an already-decoded batch of `(frame_number, frame)` pairs.
+pub fn detect_auto_crop_and_variance_from_frames(
+    frames: &[(u32, VsFrameRef)],
     subsampling_w: u32,
     subsampling_h: u32,
-) -> (CropRect, u32) {
+) -> AutoCropBatchResult {
     let mut min_left = u32::MAX;
     let mut min_right = u32::MAX;
     let mut min_top = u32::MAX;
     let mut min_bottom = u32::MAX;
+    let mut max_left = 0u32;
+    let mut max_right = 0u32;
+    let mut max_top = 0u32;
+    let mut max_bottom = 0u32;
+    let mut widest_frame: Option<(u32, u32)> = None;
+    let mut narrowest_frame: Option<(u32, u32)> = None;
     let mut min_frame_w = u32::MAX;
     let mut min_frame_h = u32::MAX;
     let mut sampled = 0u32;
 
-    for frame in frames {
+    for (frame_num, frame) in frames {
         let fw = frame.width(0);
         let fh = frame.height(0);
         if fw < 16 || fh < 16 {
@@ -120,34 +133,66 @@ pub fn detect_auto_crop_from_frames(
         min_right = min_right.min(c.right);
         min_top = min_top.min(c.top);
         min_bottom = min_bottom.min(c.bottom);
-        sampled += 1;
-
-        if min_left == 0 && min_right == 0 && min_top == 0 && min_bottom == 0 {
-            break;
+        max_left = max_left.max(c.left);
+        max_right = max_right.max(c.right);
+        max_top = max_top.max(c.top);
+        max_bottom = max_bottom.max(c.bottom);
+        let sum = c.left + c.right + c.top + c.bottom;
+        if widest_frame.is_none_or(|(_, best)| sum < best) {
+            widest_frame = Some((*frame_num, sum));
         }
+        if narrowest_frame.is_none_or(|(_, best)| sum > best) {
+            narrowest_frame = Some((*frame_num, sum));
+        }
+        sampled += 1;
     }
 
     if sampled == 0
         || min_left.saturating_add(min_right) >= min_frame_w
         || min_top.saturating_add(min_bottom) >= min_frame_h
     {
-        return (CropRect::default(), sampled);
+        return AutoCropBatchResult {
+            crop: CropRect::default(),
+            variable_crop: false,
+            variable_crop_delta: 0,
+            variable_crop_frames: Vec::new(),
+        };
+    }
+
+    let delta_l = max_left.saturating_sub(min_left);
+    let delta_r = max_right.saturating_sub(min_right);
+    let delta_t = max_top.saturating_sub(min_top);
+    let delta_b = max_bottom.saturating_sub(min_bottom);
+    let max_side_delta = delta_l.max(delta_r).max(delta_t).max(delta_b);
+    let variable_crop = sampled >= 2 && max_side_delta >= 8;
+    let mut variable_crop_frames = Vec::new();
+    if variable_crop {
+        if let Some((f, _)) = widest_frame {
+            variable_crop_frames.push(f);
+        }
+        if let Some((f, _)) = narrowest_frame
+            && !variable_crop_frames.contains(&f)
+        {
+            variable_crop_frames.push(f);
+        }
     }
 
     let mod_x = 1u32 << subsampling_w.min(3);
     let mod_y = 1u32 << subsampling_h.min(3);
-    (
-        CropRect {
+    AutoCropBatchResult {
+        crop: CropRect {
             left: (min_left / mod_x) * mod_x,
             right: (min_right / mod_x) * mod_x,
             top: (min_top / mod_y) * mod_y,
             bottom: (min_bottom / mod_y) * mod_y,
         },
-        sampled,
-    )
+        variable_crop,
+        variable_crop_delta: if variable_crop { max_side_delta } else { 0 },
+        variable_crop_frames,
+    }
 }
 
-fn detect_frame_black_borders(frame: &VsFrameRef) -> Option<CropRect> {
+pub(crate) fn detect_frame_black_borders(frame: &VsFrameRef) -> Option<CropRect> {
     let fmt = frame.format();
     let w = frame.width(0) as usize;
     let h = frame.height(0) as usize;

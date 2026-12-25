@@ -49,8 +49,8 @@ public sealed partial class RepairWizardWindow : Window
         }
 
         Title = L.T("画面诊断与修复向导 — VSScope", "Video Repair & Diagnostic Wizard — VSScope");
-        TitleText.Text = L.T("组合脏边修复、反交错/IVTC、反锯齿与去色带", "Combine Dirty-Edge Fix, IVTC/Deinterlace, AA & Deband");
-        DeepScanBtn.Content = L.T("深度扫描脏边 (24 帧)", "Deep Edge Scan (24f)");
+        TitleText.Text = L.T("自动诊断黑边/可变黑边、脏边、隔行拉丝与锯齿并组合修复", "Auto-diagnose borders, dirty edges, combing & aliasing and build repair pipeline");
+        DeepScanBtn.Content = L.T("深度诊断扫描 (36 帧)", "Deep Diagnostic Scan (36f)");
         DeepScanBtn.IsVisible = deepScanCallback is not null;
 
         LblEdgeMode.Text = L.T("黑边/脏边处理", "Border / Edge Fix");
@@ -86,8 +86,46 @@ public sealed partial class RepairWizardWindow : Window
             else EdgeModeComboBox.SelectedIndex = 2;
         }
 
+        if (_report is not null)
+        {
+            ApplyAutoRecommendations(_report, loadedPlugins);
+        }
+
         _suppressUiEvents = false;
         UpdateSummaryAndPreview();
+    }
+
+    private void ApplyAutoRecommendations(DirtyEdgeReport report, IReadOnlySet<string>? loadedPlugins = null)
+    {
+        var prev = _suppressUiEvents;
+        _suppressUiEvents = true;
+        try
+        {
+            if (report.InterlaceDetected && DeinterlaceComboBox.SelectedIndex == 0)
+            {
+                if (string.Equals(report.InterlaceRecommendation, "vivtc", StringComparison.OrdinalIgnoreCase)
+                    && (loadedPlugins is not { Count: > 0 } || loadedPlugins.Contains("vivtc")))
+                {
+                    DeinterlaceComboBox.SelectedIndex = 1; // vivtc IVTC
+                }
+                else if (loadedPlugins is not { Count: > 0 } || loadedPlugins.Contains("bwdif"))
+                {
+                    DeinterlaceComboBox.SelectedIndex = 2; // bwdif
+                }
+                else
+                {
+                    DeinterlaceComboBox.SelectedIndex = 3; // QTGMC
+                }
+            }
+            if (report.AliasingDetected && AaComboBox.SelectedIndex == 0)
+            {
+                AaComboBox.SelectedIndex = 2; // vsaa Nnedi3 (balanced default)
+            }
+        }
+        finally
+        {
+            _suppressUiEvents = prev;
+        }
     }
 
     private RepairWizardOptions BuildOptions()
@@ -136,10 +174,9 @@ public sealed partial class RepairWizardWindow : Window
         else
         {
             EdgeSummaryText.Text = _report is not null
-                ? L.T($"已扫描 ({_report.SampledFrames} 帧，置信度 {_report.Confidence:P0})：{_report.Summary}",
-                      $"Scanned ({_report.SampledFrames}f, conf {_report.Confidence:P0}): {_report.Summary}")
-                : L.T("尚未扫描脏边 — 可点击右侧「深度扫描」或直接勾选下方修复预设。",
-                      "No edge scan yet — click Deep Edge Scan or choose presets below.");
+                ? FormatReportSummary(_report)
+                : L.T("尚未运行诊断扫描 — 可点击右侧「深度诊断扫描」自动检测黑边、可变黑边、脏边、隔行拉丝与锯齿。",
+                      "No diagnostic scan yet — click Deep Diagnostic Scan to auto-detect borders, variable crop, dirty edges, combing & aliasing.");
         }
 
         var opts = BuildOptions();
@@ -168,7 +205,7 @@ public sealed partial class RepairWizardWindow : Window
 
         DeepScanBtn.IsEnabled = false;
         _scanError = null;
-        EdgeSummaryText.Text = L.T("正在深度扫描 24 帧黑边与 Y/U/V 脏边...", "Running 24-frame deep border & dirty-edge scan...");
+        EdgeSummaryText.Text = L.T("正在深度扫描 36 帧（黑边/可变黑边、Y/U/V 脏边、隔行拉丝、锯齿）...", "Running 36-frame deep scan (borders, variable crop, Y/U/V dirty edges, combing & aliasing)...");
         try
         {
             var scanned = await _deepScanCallback(cts.Token);
@@ -176,6 +213,7 @@ public sealed partial class RepairWizardWindow : Window
             if (scanned is not null)
             {
                 _report = scanned;
+                ApplyAutoRecommendations(scanned);
             }
         }
         catch (OperationCanceledException)
@@ -198,6 +236,35 @@ public sealed partial class RepairWizardWindow : Window
                 UpdateSummaryAndPreview();
             }
         }
+    }
+
+    private static string FormatReportSummary(DirtyEdgeReport r)
+    {
+        var lines = new List<string>(4)
+        {
+            L.T($"已扫描 {r.SampledFrames} 帧（置信度 {r.Confidence:P0}）：{r.Summary}",
+                $"Scanned {r.SampledFrames}f (conf {r.Confidence:P0}): {r.Summary}")
+        };
+        if (r.VariableCrop)
+        {
+            var fList = r.VariableCropFrames is { Count: > 0 } ? $" (#{string.Join(", #", r.VariableCropFrames)})" : string.Empty;
+            lines.Add(L.T($"⚠ 检测到可变黑边（差异 ≥ {r.VariableCropDelta} px）{fList} — 建议核对画幅切换帧，勿盲目全局裁切。",
+                          $"⚠ Variable borders detected (Δ≥{r.VariableCropDelta}px){fList} — verify aspect-ratio changes before cropping."));
+        }
+        if (r.InterlaceDetected)
+        {
+            var rec = string.Equals(r.InterlaceRecommendation, "vivtc", StringComparison.OrdinalIgnoreCase) ? "vivtc IVTC" : "bwdif";
+            var fList = r.CombingFrames is { Count: > 0 } ? $" (#{string.Join(", #", r.CombingFrames)})" : string.Empty;
+            lines.Add(L.T($"⚠ 检测到隔行/拉丝（峰值 {r.CombingScore:F2}%）{fList} — 已自动推荐 {rec}。",
+                          $"⚠ Interlacing / combing detected (peak {r.CombingScore:F2}%){fList} — recommended: {rec}."));
+        }
+        if (r.AliasingDetected)
+        {
+            var fList = r.AliasingFrames is { Count: > 0 } ? $" (#{string.Join(", #", r.AliasingFrames)})" : string.Empty;
+            lines.Add(L.T($"⚠ 检测到斜线锯齿（{r.AliasingScore} 处）{fList} — 已自动推荐反锯齿 (AA)。",
+                          $"⚠ Diagonal aliasing / staircase detected ({r.AliasingScore} tiles){fList} — recommended: AA."));
+        }
+        return string.Join(Environment.NewLine, lines);
     }
 
     private void OnCancelClicked(object? sender, RoutedEventArgs e) => Close();

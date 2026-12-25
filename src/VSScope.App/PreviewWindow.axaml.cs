@@ -162,6 +162,8 @@ public sealed partial class PreviewWindow : Window
     private string _activePlaneFamily = "yuv";
     private uint? _renamingChapterFrame;
     private CancellationTokenSource? _opCts;
+    private CancellationTokenSource? _embeddedChapterCts;
+    private string? _lastEmbeddedChapterMedia;
 
     public event Action? ReloadRequested;
     public event Action? FocusEditorRequested;
@@ -302,6 +304,7 @@ public sealed partial class PreviewWindow : Window
                 cts.Dispose();
                 _opCts = null;
             }
+            CancelEmbeddedChapterProbe();
             _playbackTimer.Stop();
             _blinkTimer.Stop();
             _renderScheduler.Dispose();
@@ -671,7 +674,8 @@ public sealed partial class PreviewWindow : Window
         string? titleHint,
         bool enableCompareWipe = false,
         string? sessionScriptPath = null,
-        bool preserveSessionBinding = false)
+        bool preserveSessionBinding = false,
+        string? sourceMediaPath = null)
     {
         StopPlayback();
         CancelHoldStates();
@@ -728,6 +732,7 @@ public sealed partial class PreviewWindow : Window
         _currentFrame = preferredFrame;
         if (sessionChanged && _sessionScriptPath is not null)
         {
+            _lastEmbeddedChapterMedia = null;
             _outputLastFrames.Clear();
             _basketTimeSync = false;
             _basketPrimaryOutputIndex = null;
@@ -800,7 +805,51 @@ public sealed partial class PreviewWindow : Window
         StatusText.Text = L.T(
             $"[{_activeOutput.Index}] {_activeOutput.Name}（共 {outputs.Count} 路输出）",
             $"[{_activeOutput.Index}] {_activeOutput.Name} ({outputs.Count} output{(outputs.Count == 1 ? "" : "s")})");
+        if (!string.IsNullOrWhiteSpace(sourceMediaPath)
+            && _chapters.Count == 0
+            && !string.Equals(_lastEmbeddedChapterMedia, sourceMediaPath, cmp))
+        {
+            _lastEmbeddedChapterMedia = sourceMediaPath;
+            StartEmbeddedChapterProbe(sourceMediaPath, _activeOutput, _sessionScriptPath);
+        }
         ScheduleActiveFrameRender();
+    }
+
+    private void CancelEmbeddedChapterProbe()
+    {
+        var prev = Interlocked.Exchange(ref _embeddedChapterCts, null);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch { }
+            prev.Dispose();
+        }
+    }
+
+    private void StartEmbeddedChapterProbe(string mediaPath, OutputDescriptor output, string? expectedSessionPath)
+    {
+        CancelEmbeddedChapterProbe();
+        var cts = new CancellationTokenSource();
+        _embeddedChapterCts = cts;
+        var fpsNum = output.FpsNum > 0 ? output.FpsNum : 24000;
+        var fpsDen = output.FpsDen > 0 ? output.FpsDen : 1001;
+        var maxFrame = output.NumFrames > 0 ? output.NumFrames - 1 : uint.MaxValue;
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        _ = Task.Run(async () =>
+        {
+            var chapters = await ChapterHelper.TryExtractEmbeddedChaptersAsync(mediaPath, fpsNum, fpsDen, maxFrame, cts.Token).ConfigureAwait(false);
+            if (chapters.Count == 0 || cts.IsCancellationRequested) return;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_isClosing || cts.IsCancellationRequested) return;
+                if (!string.Equals(_sessionScriptPath, expectedSessionPath, cmp) || _chapters.Count > 0) return;
+                _chapters.AddRange(chapters);
+                UpdateChapterUi();
+                StatusText.Text = L.T(
+                    $"已自动读取 {Path.GetFileName(mediaPath)} 的 {chapters.Count} 个内嵌章节。",
+                    $"Auto-loaded {chapters.Count} embedded chapter(s) from {Path.GetFileName(mediaPath)}.");
+            });
+        });
     }
 
     public void ResetForWorkerRestart()
@@ -2154,10 +2203,11 @@ public sealed partial class PreviewWindow : Window
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = L.T("导入 OGM 章节", "Import OGM Chapters"),
+            Title = L.T("导入 OGM 章节或 MKV/MP4 内嵌章节", "Import OGM or Embedded MKV/MP4 Chapters"),
             AllowMultiple = false,
             FileTypeFilter =
             [
+                new FilePickerFileType(L.T("章节或视频文件", "Chapter / Media File")) { Patterns = ["*.txt", "*.mkv", "*.mp4", "*.m4v", "*.mov", "*.m2ts", "*.ts", "*.webm"] },
                 new FilePickerFileType(L.T("OGM 章节文件", "OGM Chapter File")) { Patterns = ["*.txt"] },
                 FilePickerFileTypes.All
             ]
@@ -2165,11 +2215,26 @@ public sealed partial class PreviewWindow : Window
         var path = files.FirstOrDefault()?.TryGetLocalPath();
         if (string.IsNullOrWhiteSpace(path)) return;
 
-        var text = await File.ReadAllTextAsync(path);
         var fpsNum = _activeOutput?.FpsNum ?? 24000;
         var fpsDen = _activeOutput?.FpsDen ?? 1001;
         var maxFrame = _activeOutput is { NumFrames: > 0 } ? _activeOutput.NumFrames - 1 : uint.MaxValue;
-        var parsed = ChapterHelper.ParseOgmChapters(text, fpsNum, fpsDen, maxFrame);
+        IReadOnlyList<ChapterEntry> parsed;
+        if (ChapterHelper.IsChapterMediaContainer(path))
+        {
+            parsed = await ChapterHelper.TryExtractEmbeddedChaptersAsync(path, fpsNum, fpsDen, maxFrame);
+            if (parsed.Count == 0)
+            {
+                StatusText.Text = L.T(
+                    $"{Path.GetFileName(path)} 中未检测到内嵌章节（或未安装 ffprobe）。",
+                    $"No embedded chapters found in {Path.GetFileName(path)} (or ffprobe unavailable).");
+                return;
+            }
+        }
+        else
+        {
+            var text = await File.ReadAllTextAsync(path);
+            parsed = ChapterHelper.ParseOgmChapters(text, fpsNum, fpsDen, maxFrame);
+        }
         _chapters.Clear();
         _chapters.AddRange(parsed);
         UpdateChapterUi();
@@ -2401,8 +2466,23 @@ public sealed partial class PreviewWindow : Window
 
     private void ApplyCustomZoomFromBox()
     {
-        if (CustomZoomBox.Value is not { } val) return;
-        var pct = Math.Clamp((double)val, 12.0, 3200.0);
+        double pct;
+        var rawText = CustomZoomBox.Text?.Trim().TrimEnd('%').Trim();
+        if (!string.IsNullOrEmpty(rawText)
+            && double.TryParse(rawText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            && double.IsFinite(parsed))
+        {
+            pct = Math.Clamp(parsed, 12.0, 3200.0);
+        }
+        else if (CustomZoomBox.Value is { } val)
+        {
+            pct = Math.Clamp((double)val, 12.0, 3200.0);
+        }
+        else
+        {
+            return;
+        }
+        CustomZoomBox.Value = (decimal)Math.Round(pct);
         PreviewHost.SetZoom(fit: false, factor: pct / 100.0);
         ZoomDropDownButton.Flyout?.Hide();
     }
@@ -2749,7 +2829,7 @@ public sealed partial class PreviewWindow : Window
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, scanCt);
                 try
                 {
-                    var res = await _worker.ScanDirtyEdgesAsync(activeIdx, sampleCount: 24, maxEdgeLines: 6, linked.Token);
+                    var res = await _worker.ScanDirtyEdgesAsync(activeIdx, sampleCount: 36, maxEdgeLines: 6, linked.Token);
                     if (_isClosing || scanCt.IsCancellationRequested) return null;
                     _lastDirtyEdgeReport = res.Report;
                     if (!res.Report.Crop.IsEmpty)
@@ -4231,9 +4311,12 @@ public sealed partial class PreviewWindow : Window
         var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
         var hasShift = Math.Abs(_compareShiftX) > 0.01f || Math.Abs(_compareShiftY) > 0.01f;
         var hasAny = offsetB != 0 || hasShift;
+        var showApply = !_isQuickCompareActive && hasAny;
         CompareAlignActionsRow.IsVisible = hasAny;
-        CompareApplyShiftButton.IsVisible = !_isQuickCompareActive && hasAny;
+        CompareApplyShiftButton.IsVisible = showApply;
         CompareCopyShiftButton.IsVisible = hasAny;
+        Grid.SetColumn(CompareCopyShiftButton, showApply ? 1 : 0);
+        Grid.SetColumnSpan(CompareCopyShiftButton, showApply ? 1 : 2);
         UpdateCompareAlignBadge();
     }
 

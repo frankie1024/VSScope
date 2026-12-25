@@ -243,6 +243,80 @@ public static partial class CompletionHelper
         return new string(buf);
     }
 
+    [GeneratedRegex(@"(?:^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\.([A-Za-z_][A-Za-z0-9_]*)$")]
+    private static partial Regex HoverNsFuncRegex();
+
+    public static PythonHoverInfo? QueryVsApiHover(
+        string scriptText,
+        int caretOffset,
+        IReadOnlyList<PluginDescriptor> plugins)
+    {
+        if (string.IsNullOrEmpty(scriptText) || plugins.Count == 0 || caretOffset < 0) return null;
+        var clamped = Math.Clamp(caretOffset, 0, scriptText.Length);
+        var lineStart = scriptText.LastIndexOf('\n', Math.Max(0, clamped - 1)) + 1;
+        var lineEnd = scriptText.IndexOf('\n', clamped);
+        if (lineEnd < 0) lineEnd = scriptText.Length;
+        var line = scriptText[lineStart..lineEnd];
+        var col = clamped - lineStart;
+        if (col < 0 || col > line.Length) return null;
+
+        // Expand identifier under cursor
+        var end = col;
+        while (end < line.Length && (char.IsLetterOrDigit(line[end]) || line[end] == '_')) end++;
+        if (end == 0) return null;
+
+        var slice = line[..end];
+        var m = HoverNsFuncRegex().Match(slice);
+        if (m.Success)
+        {
+            var ns = m.Groups[1].Value;
+            var fnName = m.Groups[2].Value;
+            var plugin = plugins.FirstOrDefault(p => p.Namespace.Equals(ns, StringComparison.Ordinal));
+            var fn = plugin?.Functions.FirstOrDefault(f => f.Name.Equals(fnName, StringComparison.Ordinal));
+            if (plugin is not null && fn is not null)
+            {
+                var sig = $"{plugin.Namespace}.{fn.Name}({fn.Arguments}) -> {(string.IsNullOrWhiteSpace(fn.ReturnType) ? "clip:vnode" : fn.ReturnType)}";
+                return new PythonHoverInfo($"{plugin.Namespace}.{fn.Name}", sig, $"{plugin.Name} ({plugin.Identifier})");
+            }
+        }
+        return null;
+    }
+
+    public static PythonDefinitionLocation? FindLocalDefinition(string scriptText, int caretOffset)
+    {
+        if (string.IsNullOrEmpty(scriptText) || caretOffset < 0) return null;
+        var clamped = Math.Clamp(caretOffset, 0, scriptText.Length);
+        var lineStart = scriptText.LastIndexOf('\n', Math.Max(0, clamped - 1)) + 1;
+        var lineEnd = scriptText.IndexOf('\n', clamped);
+        if (lineEnd < 0) lineEnd = scriptText.Length;
+        var line = scriptText[lineStart..lineEnd];
+        var col = clamped - lineStart;
+
+        var start = col;
+        while (start > 0 && (char.IsLetterOrDigit(line[start - 1]) || line[start - 1] == '_')) start--;
+        var end = col;
+        while (end < line.Length && (char.IsLetterOrDigit(line[end]) || line[end] == '_')) end++;
+        if (end <= start) return null;
+
+        // Do not match member after '.' as a local top-level variable
+        if (start > 0 && line[start - 1] == '.') return null;
+
+        var ident = line[start..end];
+        var currentLine = PythonIntellisenseService.OffsetToLineCol(scriptText, clamped).Line;
+        var lines = scriptText.Replace("\r\n", "\n").Split('\n');
+        var escaped = Regex.Escape(ident);
+        var defRegex = new Regex($@"^(?:[ \t]*def\s+{escaped}\s*\(|[ \t]*class\s+{escaped}\b|{escaped}\s*=(?!=))");
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (i + 1 == currentLine) continue;
+            if (defRegex.IsMatch(lines[i]))
+            {
+                return new PythonDefinitionLocation(null, i + 1, 0, ident, IsCurrentBuffer: true);
+            }
+        }
+        return null;
+    }
+
     private static bool IsEscaped(string text, int index)
     {
         var backslashes = 0;

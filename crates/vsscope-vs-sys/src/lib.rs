@@ -933,6 +933,9 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
                 return Err(VsError::EvalFailed("VapourSynth resize plugin not available".into()));
             }
             let args = unsafe { (vsapi_fn!(&self.runtime, createMap))() };
+            if args.is_null() {
+                return Err(VsError::EvalFailed("VapourSynth createMap returned null".into()));
+            }
             unsafe {
                 (vsapi_fn!(&self.runtime, mapSetNode))(args, c"clip".as_ptr(), slot.node, 0);
                 (vsapi_fn!(&self.runtime, mapSetInt))(args, c"format".as_ptr(), gray10_id as i64, 0);
@@ -952,6 +955,9 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
                     return Err(VsError::EvalFailed("VapourSynth std plugin not available".into()));
                 }
                 let args = unsafe { (vsapi_fn!(&self.runtime, createMap))() };
+                if args.is_null() {
+                    return Err(VsError::EvalFailed("VapourSynth createMap returned null".into()));
+                }
                 unsafe {
                     (vsapi_fn!(&self.runtime, mapSetNode))(args, c"clips".as_ptr(), cur_node, 0);
                     (vsapi_fn!(&self.runtime, mapSetInt))(args, c"planes".as_ptr(), 0, 0);
@@ -970,6 +976,12 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
                     return Err(VsError::EvalFailed("VapourSynth resize plugin not available".into()));
                 }
                 let args = unsafe { (vsapi_fn!(&self.runtime, createMap))() };
+                if args.is_null() {
+                    if let Some(yn) = temp_y {
+                        unsafe { (vsapi_fn!(&self.runtime, freeNode))(yn) };
+                    }
+                    return Err(VsError::EvalFailed("VapourSynth createMap returned null".into()));
+                }
                 unsafe {
                     (vsapi_fn!(&self.runtime, mapSetNode))(args, c"clip".as_ptr(), cur_node, 0);
                     (vsapi_fn!(&self.runtime, mapSetInt))(args, c"format".as_ptr(), gray10_id as i64, 0);
@@ -990,6 +1002,12 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         };
 
         let c_args = unsafe { (vsapi_fn!(&self.runtime, createMap))() };
+        if c_args.is_null() {
+            if let Some(inter) = owned_intermediate {
+                unsafe { (vsapi_fn!(&self.runtime, freeNode))(inter) };
+            }
+            return Err(VsError::EvalFailed("VapourSynth createMap returned null".into()));
+        }
         unsafe {
             (vsapi_fn!(&self.runtime, mapSetNode))(c_args, c"clip".as_ptr(), luma10_node, 0);
         }

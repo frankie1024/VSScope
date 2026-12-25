@@ -1423,5 +1423,121 @@ public sealed class WorkbenchCoreTests
             42,
             "00:00:01.750");
         Assert.Equal("ep01_test_Source_A_f000042_00-00-01.750.png", fileName);
+
+        // Rooted template enforces .png extension and guards Windows reserved device names
+        var rooted = SnapshotPathHelper.BuildSuggestedFileName(
+            Path.Combine(Path.GetTempPath(), "CON"),
+            null,
+            "doc.vpy",
+            "out0",
+            0,
+            1,
+            "00:00:00.042");
+        Assert.EndsWith("_CON.png", rooted);
+    }
+
+    [Fact]
+    public async Task FlowEncodeMigration_EmbeddedChapters_And_PythonIntellisense_Work()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"vsscope_parity_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            // 1. FlowEncode camelCase user library auto-migration to VSScope snake_case user_library.json
+            var feJson = """
+            {
+              "snippets": [
+                {
+                  "id": "fe-snip-1",
+                  "name": "My Deband",
+                  "code": "{target} = core.neo_f3kdb.Deband({var})",
+                  "outputVariable": "debanded",
+                  "importLine": "import vapoursynth as vs",
+                  "isPinned": true
+                }
+              ],
+              "scriptTemplates": [
+                {
+                  "id": "fe-tpl-1",
+                  "name": "Anime 1080p",
+                  "content": "import vapoursynth as vs\ncore = vs.core\n",
+                  "isPinned": true
+                }
+              ]
+            }
+            """;
+            var fePath = Path.Combine(tmpDir, "vapoursynth-user-library.json");
+            var vsPath = Path.Combine(tmpDir, "user_library.json");
+            await File.WriteAllTextAsync(fePath, feJson);
+
+            var added = UserLibraryStore.TryMigrateFromFlowEncode(fePath, vsPath);
+            Assert.Equal(2, added);
+            var migrated = UserLibraryStore.Load(vsPath);
+            Assert.Single(migrated.Snippets);
+            Assert.Equal("debanded", migrated.Snippets[0].OutputVariable);
+            Assert.True(migrated.Snippets[0].IsPinned);
+            Assert.Single(migrated.ScriptTemplates);
+            Assert.Equal("Anime 1080p", migrated.ScriptTemplates[0].Name);
+            // Re-running migration does not duplicate
+            Assert.Equal(0, UserLibraryStore.TryMigrateFromFlowEncode(fePath, vsPath));
+
+            // 2. ffprobe embedded chapters JSON parsing + source media extraction
+            var ffprobeJson = """
+            {
+              "chapters": [
+                { "id": 0, "start_time": "0.000000", "tags": { "title": "Opening" } },
+                { "id": 1, "start_time": "90.000000", "tags": { "title": "Part A" } },
+                { "id": 2, "start_time": "600.500000" }
+              ]
+            }
+            """;
+            var chapters = ChapterHelper.ParseFfprobeChaptersJson(ffprobeJson, 24, 1, maxFrame: 20000);
+            Assert.Equal(3, chapters.Count);
+            Assert.Equal(0u, chapters[0].FrameNumber);
+            Assert.Equal("Opening", chapters[0].Name);
+            Assert.Equal(2160u, chapters[1].FrameNumber);
+            Assert.Equal("Part A", chapters[1].Name);
+            Assert.Equal(14412u, chapters[2].FrameNumber);
+            Assert.Equal("Chapter 03", chapters[2].Name);
+
+            var mkvPath = Path.Combine(tmpDir, "sample.mkv");
+            await File.WriteAllBytesAsync(mkvPath, [0]);
+            var vpyText = $"src = core.lsmas.LWLibavSource(r\"{mkvPath}\")\nsrc.set_output()\n";
+            Assert.Equal(mkvPath, ScriptPipeline.ExtractPrimarySourceMediaPath(vpyText, Path.Combine(tmpDir, "ep.vpy")));
+
+            // 3. VSAPI hover & local Go-to-Definition
+            PluginDescriptor[] plugins =
+            [
+                new("std", "com.vapoursynth.std", "Standard", [new("CropRel", "clip:vnode;left:int:opt;", "clip:vnode;")])
+            ];
+            var hover = CompletionHelper.QueryVsApiHover("clip = core.std.CropRel(src)", 20, plugins);
+            Assert.NotNull(hover);
+            Assert.Contains("std.CropRel", hover!.Signature);
+
+            const string localScript = "def my_filter(c):\n    return c\nout = my_filter(src)\n";
+            var defIdx = localScript.LastIndexOf("my_filter", StringComparison.Ordinal) + 2;
+            var localDef = CompletionHelper.FindLocalDefinition(localScript, defIdx);
+            Assert.NotNull(localDef);
+            Assert.True(localDef!.IsCurrentBuffer);
+            Assert.Equal(1, localDef.Line);
+
+            // 4. Python third-party / stdlib package completion & hover via PythonIntellisenseService
+            if (PythonIntellisenseService.ResolvePythonExecutable() is not null)
+            {
+                using var pySvc = new PythonIntellisenseService();
+                const string pyCode = "import math as m\nval = m.sq";
+                var comp = await pySvc.CompleteAsync(pyCode, pyCode.Length, null);
+                Assert.Contains(comp.Items, i => i.Label == "sqrt");
+
+                const string pyHoverCode = "import math as m\nval = m.sqrt(4)\n";
+                var pyHover = await pySvc.HoverAsync(pyHoverCode, pyHoverCode.IndexOf("sqrt", StringComparison.Ordinal) + 1, null);
+                Assert.NotNull(pyHover);
+                Assert.Contains("sqrt", pyHover!.Signature ?? pyHover.Title);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
     }
 }

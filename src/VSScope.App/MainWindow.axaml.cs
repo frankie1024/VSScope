@@ -90,6 +90,9 @@ public sealed partial class MainWindow : AppWindow
     private string? _latestDiagnosticsSnapshot;
     private CompletionWindow? _completionWindow;
     private PreviewWindow? _previewWindow;
+    private readonly PythonIntellisenseService _pythonIntellisense = new();
+    private CancellationTokenSource? _completionCts;
+    private CancellationTokenSource? _hoverCts;
 
     private byte[]? _compositorLuid;
     private AppSettings _settings;
@@ -266,6 +269,8 @@ public sealed partial class MainWindow : AppWindow
         {
             if (ev.Text == ".") TriggerCompletion(SecondaryEditor.TextArea);
         };
+        WireEditorHover(ScriptEditor);
+        WireEditorHover(SecondaryEditor);
 
         _worker.StderrReceived += line => Dispatcher.UIThread.Post(() => AppendLog($"[worker] {line}"));
 
@@ -333,6 +338,9 @@ public sealed partial class MainWindow : AppWindow
             SaveWindowGeometry();
             _completionWindow?.Close();
             _previewWindow?.Close();
+            CancelAndDispose(ref _completionCts);
+            CancelAndDispose(ref _hoverCts);
+            _pythonIntellisense.Dispose();
             _diagDebounceTimer.Stop();
             _diagScheduler.Dispose();
             _shm.Dispose();
@@ -766,6 +774,10 @@ public sealed partial class MainWindow : AppWindow
                 pythonExecutablePath: _settings.PythonExecutablePath);
 
             _activeVsLibraryPath = info.VsLibraryPath;
+            _pythonIntellisense.SetVapourSynthLibraryPath(
+                !string.IsNullOrWhiteSpace(_settings.PythonExecutablePath)
+                    ? _settings.PythonExecutablePath
+                    : info.VsLibraryPath);
             _workerExternalMemorySupported = info.ExternalMemorySupported;
             RuntimeBadge.Text = info.VsVersion;
             ToolTip.SetTip(RuntimeBadge, $"{info.VsVersion} · {info.GpuName ?? "CPU"}");
@@ -2408,6 +2420,12 @@ public sealed partial class MainWindow : AppWindow
             TriggerCompletion(SecondaryEditor.TextArea.IsFocused ? SecondaryEditor.TextArea : ScriptEditor.TextArea);
             return;
         }
+        if (e.Key == Key.F12 && !ctrl && !shift && !alt && (ScriptEditor.TextArea.IsFocused || SecondaryEditor.TextArea.IsFocused))
+        {
+            e.Handled = true;
+            RunSafe(GotoDefinitionAtCaretAsync, L.T("跳转定义失败", "Go to definition failed"));
+            return;
+        }
         if (ctrl && e.Key is Key.OemQuestion or Key.Divide && (ScriptEditor.TextArea.IsFocused || SecondaryEditor.TextArea.IsFocused))
         {
             e.Handled = true;
@@ -2560,7 +2578,13 @@ public sealed partial class MainWindow : AppWindow
         var win = EnsurePreviewWindowOpen();
         var doc = GetPreviewTargetDoc();
         _previewBoundDoc = doc;
-        win.UpdateOutputs(_outputs, doc.ActiveOutputIndex, doc.CurrentFrame, doc.DisplayTitle, sessionScriptPath: doc.FilePath);
+        win.UpdateOutputs(
+            _outputs,
+            doc.ActiveOutputIndex,
+            doc.CurrentFrame,
+            doc.DisplayTitle,
+            sessionScriptPath: doc.FilePath,
+            sourceMediaPath: ScriptPipeline.ExtractPrimarySourceMediaPath(doc.Content, doc.FilePath));
         UpdatePreviewStateText();
     }
 
@@ -2844,8 +2868,9 @@ public sealed partial class MainWindow : AppWindow
             ? L.T("✓ 叠加帧信息 FrameInfo (已开启)", "✓ FrameInfo Overlay (Active)")
             : L.T("叠加帧信息 (FrameInfo)", "FrameInfo Overlay");
         AnalyzeRepairsQuickMenuItem.Header = L.T("黑边与脏边快速分析", "Quick Edge & Border Scan");
-        AnalyzeRepairsDeepMenuItem.Header = L.T("全片深度脏边扫描 (36 帧)", "Deep Edge & Border Scan (36f)");
+        AnalyzeRepairsDeepMenuItem.Header = L.T("全片深度诊断扫描 (36 帧)", "Deep Diagnostic Scan (36f)");
         CheckBluraySeamsMenuItem.Header = L.T("蓝光 MPLS 接缝检查...", "Inspect Blu-ray MPLS Seams...");
+        GotoDefinitionMenuItem.Header = L.T("跳转到定义", "Go to Definition");
         ToggleWordWrapMenuItem.Header = _wordWrap
             ? L.T("✓ 自动换行 (Alt+Z)", "✓ Word Wrap (Alt+Z)")
             : L.T("自动换行 (Alt+Z)", "Word Wrap (Alt+Z)");
@@ -3322,7 +3347,8 @@ public sealed partial class MainWindow : AppWindow
                 bannerLabel ?? doc.DisplayTitle,
                 enableCompareWipe,
                 sessionScriptPath: doc.FilePath,
-                preserveSessionBinding: _stickyPreviewTarget is not null);
+                preserveSessionBinding: _stickyPreviewTarget is not null,
+                sourceMediaPath: ScriptPipeline.ExtractPrimarySourceMediaPath(doc.Content, doc.FilePath));
             UpdatePreviewStateText();
 
             var label = bannerLabel ?? $"[{eval.Outputs[0].Index}] {eval.Outputs[0].Name}";
@@ -3388,12 +3414,139 @@ public sealed partial class MainWindow : AppWindow
         }
     }
 
+    private void OnGotoDefinitionClicked(object? sender, RoutedEventArgs e) =>
+        RunSafe(GotoDefinitionAtCaretAsync, L.T("跳转定义失败", "Go to definition failed"));
+
+    private async Task GotoDefinitionAtCaretAsync()
+    {
+        var editor = ActiveEditor;
+        var text = editor.Document.Text;
+        var offset = editor.CaretOffset;
+        var scriptPath = _activeDoc.FilePath;
+
+        var loc = await _pythonIntellisense.GotoDefinitionAsync(text, offset, scriptPath);
+        if (_isClosing) return;
+        if (loc is null)
+        {
+            StatusText.Text = L.T("未找到当前符号的定义位置。", "No definition found for symbol at cursor.");
+            return;
+        }
+
+        if (loc.IsCurrentBuffer)
+        {
+            JumpToEditorLine(loc.Line);
+            StatusText.Text = L.T($"已跳转至 '{loc.Name}' 定义（第 {loc.Line} 行）。", $"Jumped to '{loc.Name}' definition (line {loc.Line}).");
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(loc.FilePath) && File.Exists(loc.FilePath))
+        {
+            var content = await File.ReadAllTextAsync(loc.FilePath);
+            if (_isClosing) return;
+            OpenOrCreateTab(Path.GetFileName(loc.FilePath), content, loc.FilePath);
+            JumpToEditorLine(loc.Line);
+            StatusText.Text = L.T(
+                $"已打开 {Path.GetFileName(loc.FilePath)}:{loc.Line} ({loc.Name})",
+                $"Opened {Path.GetFileName(loc.FilePath)}:{loc.Line} ({loc.Name})");
+        }
+    }
+
+    private static void CancelAndDispose(ref CancellationTokenSource? field)
+    {
+        var prev = Interlocked.Exchange(ref field, null);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch { }
+            prev.Dispose();
+        }
+    }
+
+    private void WireEditorHover(AvaloniaEdit.TextEditor editor)
+    {
+        editor.PointerHover += (_, ev) =>
+        {
+            if (_isClosing) return;
+            var pos = editor.GetPositionFromPoint(ev.GetPosition(editor));
+            if (pos is null) return;
+            var doc = editor.Document;
+            if (pos.Value.Line < 1 || pos.Value.Line > doc.LineCount) return;
+            var offset = doc.GetOffset(pos.Value.Location);
+            var text = doc.Text;
+            var scriptPath = ReferenceEquals(editor, SecondaryEditor) ? _rightDoc?.FilePath : _leftDoc?.FilePath ?? _activeDoc.FilePath;
+
+            var vsHover = CompletionHelper.QueryVsApiHover(text, offset, _pluginCatalog);
+            if (vsHover is not null)
+            {
+                ShowEditorHoverTooltip(editor, vsHover);
+                return;
+            }
+
+            CancelAndDispose(ref _hoverCts);
+            var cts = new CancellationTokenSource();
+            _hoverCts = cts;
+            _ = Task.Run(async () =>
+            {
+                var pyHover = await _pythonIntellisense.HoverAsync(text, offset, scriptPath, cts.Token).ConfigureAwait(false);
+                if (pyHover is null || cts.IsCancellationRequested) return;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_isClosing || cts.IsCancellationRequested) return;
+                    ShowEditorHoverTooltip(editor, pyHover);
+                });
+            });
+        };
+        editor.PointerHoverStopped += (_, _) =>
+        {
+            CancelAndDispose(ref _hoverCts);
+            ToolTip.SetIsOpen(editor.TextArea, false);
+            ToolTip.SetTip(editor.TextArea, null);
+        };
+    }
+
+    private static void ShowEditorHoverTooltip(AvaloniaEdit.TextEditor editor, PythonHoverInfo info)
+    {
+        var header = !string.IsNullOrWhiteSpace(info.Signature) ? info.Signature : info.Title;
+        var tipText = !string.IsNullOrWhiteSpace(info.Docstring)
+            ? $"{header}\n\n{info.Docstring}"
+            : header;
+        ToolTip.SetTip(editor.TextArea, tipText);
+        ToolTip.SetIsOpen(editor.TextArea, true);
+    }
+
     private void TriggerCompletion(AvaloniaEdit.Editing.TextArea textArea)
     {
-        if (_pluginCatalog.Count == 0) return;
-        var query = CompletionHelper.Query(textArea.Document.Text, textArea.Caret.Offset, _pluginCatalog);
-        if (query.Items.Count == 0) return;
+        var docText = textArea.Document.Text;
+        var caretOffset = textArea.Caret.Offset;
+        if (_pluginCatalog.Count > 0)
+        {
+            var query = CompletionHelper.Query(docText, caretOffset, _pluginCatalog);
+            if (query.Items.Count > 0)
+            {
+                ShowCompletionWindow(textArea, query);
+                return;
+            }
+        }
 
+        // Fall back asynchronously to third-party Python package introspection (Jedi / importlib+inspect)
+        CancelAndDispose(ref _completionCts);
+        var cts = new CancellationTokenSource();
+        _completionCts = cts;
+        var scriptPath = ReferenceEquals(textArea, SecondaryEditor.TextArea) ? _rightDoc?.FilePath : _leftDoc?.FilePath ?? _activeDoc.FilePath;
+        _ = Task.Run(async () =>
+        {
+            var pyQuery = await _pythonIntellisense.CompleteAsync(docText, caretOffset, scriptPath, cts.Token).ConfigureAwait(false);
+            if (pyQuery.Items.Count == 0 || cts.IsCancellationRequested) return;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_isClosing || cts.IsCancellationRequested) return;
+                if (textArea.Caret.Offset != caretOffset || !string.Equals(textArea.Document.Text, docText, StringComparison.Ordinal)) return;
+                ShowCompletionWindow(textArea, pyQuery);
+            });
+        });
+    }
+
+    private void ShowCompletionWindow(AvaloniaEdit.Editing.TextArea textArea, CompletionQueryResult query)
+    {
         _completionWindow?.Close();
         var window = new CompletionWindow(textArea) { StartOffset = query.ReplaceStartOffset };
         foreach (var item in query.Items)

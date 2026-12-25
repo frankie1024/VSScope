@@ -39,14 +39,24 @@ pub fn scan_dirty_edges_cancellable(
             confidence: 0.0,
             sampled_frames: 0,
             summary: "Clip too small or empty".into(),
+            variable_crop: false,
+            variable_crop_delta: 0,
+            variable_crop_frames: Vec::new(),
+            interlace_detected: false,
+            interlace_recommendation: None,
+            combing_score: 0.0,
+            combing_frames: Vec::new(),
+            aliasing_detected: false,
+            aliasing_score: 0,
+            aliasing_frames: Vec::new(),
         });
     }
 
-    // Decode evenly spaced frames ONCE and reuse them for both autocrop and dirty-edge voting.
-    let count = sample_count.clamp(4, 24).min(out.num_frames);
+    // Decode evenly spaced frames ONCE and reuse them for autocrop, variable-border, dirty-edge, combing, and staircase scans.
+    let count = sample_count.clamp(4, 36).min(out.num_frames);
     let margin = (out.num_frames / 20).min(out.num_frames.saturating_sub(1) / 2);
     let span = out.num_frames.saturating_sub(1).saturating_sub(margin * 2);
-    let mut frames = Vec::with_capacity(count as usize);
+    let mut frames: Vec<(u32, VsFrameRef)> = Vec::with_capacity(count as usize);
     for i in 0..count {
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             return Err(VsError::EvalFailed("Operation cancelled".into()));
@@ -56,10 +66,11 @@ pub fn scan_dirty_edges_cancellable(
         } else {
             margin + ((span as u64 * i as u64) / (count as u64 - 1)) as u32
         };
-        frames.push(session.get_frame(output_index, frame_num)?);
+        frames.push((frame_num, session.get_frame(output_index, frame_num)?));
     }
 
-    let (crop, _) = autocrop::detect_auto_crop_from_frames(&frames, out.subsampling_w, out.subsampling_h);
+    let crop_batch = autocrop::detect_auto_crop_and_variance_from_frames(&frames, out.subsampling_w, out.subsampling_h);
+    let crop = crop_batch.crop;
     let max_lines = max_edge_lines.clamp(1, 6) as usize;
     let mut votes = [[0u32; 6]; 4];
     let mut eligible = [0u32; 4];
@@ -69,8 +80,13 @@ pub fn scan_dirty_edges_cancellable(
     let sub_w = out.subsampling_w.min(2) as usize;
     let sub_h = out.subsampling_h.min(2) as usize;
     let mut sampled_frames = 0u32;
+    let mut field_tagged_frames = 0u32;
+    let mut combed_hits: Vec<(f64, u32)> = Vec::new();
+    let mut max_comb_pct = 0.0f64;
+    let mut alias_hits: Vec<(u32, u32)> = Vec::new();
+    let mut total_alias_tiles = 0u32;
 
-    for frame in &frames {
+    for (frame_num, frame) in &frames {
         let fw = frame.width(0);
         let fh = frame.height(0);
         if fw < 32 || fh < 32 {
@@ -91,15 +107,40 @@ pub fn scan_dirty_edges_cancellable(
         let y0 = crop.top as usize;
         let y1 = (fh - crop.bottom) as usize;
 
-        // 0=Left, 1=Right, 2=Top, 3=Bottom
-        analyze_vertical_side(&plane, x0, y0, y1, 1, max_lines, &mut votes[0], &mut eligible[0]);
-        analyze_vertical_side(&plane, x1 - 1, y0, y1, -1, max_lines, &mut votes[1], &mut eligible[1]);
-        analyze_horizontal_side(&plane, y0, x0, x1, 1, max_lines, &mut votes[2], &mut eligible[2]);
-        analyze_horizontal_side(&plane, y1 - 1, x0, x1, -1, max_lines, &mut votes[3], &mut eligible[3]);
+        // 0=Left, 1=Right, 2=Top, 3=Bottom (skip dirty-edge voting when aspect ratio varies across frames)
+        if !crop_batch.variable_crop {
+            analyze_vertical_side(&plane, x0, y0, y1, 1, max_lines, &mut votes[0], &mut eligible[0]);
+            analyze_vertical_side(&plane, x1 - 1, y0, y1, -1, max_lines, &mut votes[1], &mut eligible[1]);
+            analyze_horizontal_side(&plane, y0, x0, x1, 1, max_lines, &mut votes[2], &mut eligible[2]);
+            analyze_horizontal_side(&plane, y1 - 1, x0, x1, -1, max_lines, &mut votes[3], &mut eligible[3]);
+        }
+
+        // Interlace / combing detection via _FieldBased tag + spatial alternating-scanline comb metric
+        let field_based = frame.color_props().field_based.unwrap_or(0);
+        if field_based > 0 {
+            field_tagged_frames += 1;
+        }
+        let comb_pct = measure_frame_combing(&plane, x0, y0, x1, y1);
+        if comb_pct > max_comb_pct {
+            max_comb_pct = comb_pct;
+        }
+        let frame_combed = comb_pct >= 0.45;
+        if frame_combed {
+            combed_hits.push((comb_pct, *frame_num));
+        }
+
+        // Diagonal staircase / aliasing detection (only on non-interlaced frames)
+        if field_based == 0 && !frame_combed {
+            let tiles = count_staircase_tiles(&plane, x0, y0, x1, y1);
+            if tiles >= 2 {
+                total_alias_tiles = total_alias_tiles.saturating_add(tiles);
+                alias_hits.push((tiles, *frame_num));
+            }
+        }
 
         // Also inspect U/V chroma planes (0 external dependencies) for chroma bleeding/dirty lines.
         let fmt = frame.format();
-        if fmt.colorFamily == CF_YUV && fmt.numPlanes >= 3 {
+        if !crop_batch.variable_crop && fmt.colorFamily == CF_YUV && fmt.numPlanes >= 3 {
             let max_cx = (max_lines >> sub_w).clamp(1, 3);
             let max_cy = (max_lines >> sub_h).clamp(1, 3);
             for (ci, p) in (1..=2).enumerate() {
@@ -131,7 +172,17 @@ pub fn scan_dirty_edges_cancellable(
             dirty_bottom: 0,
             confidence: 0.0,
             sampled_frames: 0,
-            summary: format_summary_ex(crop, 0, 0, 0, 0, false),
+            summary: format_summary_ex(crop, 0, 0, 0, 0, false, false, 0, false, None, false),
+            variable_crop: false,
+            variable_crop_delta: 0,
+            variable_crop_frames: Vec::new(),
+            interlace_detected: false,
+            interlace_recommendation: None,
+            combing_score: 0.0,
+            combing_frames: Vec::new(),
+            aliasing_detected: false,
+            aliasing_score: 0,
+            aliasing_frames: Vec::new(),
         });
     }
 
@@ -195,6 +246,32 @@ pub fn scan_dirty_edges_cancellable(
         1.0
     };
 
+    let interlace_detected = (field_tagged_frames * 2 >= sampled_frames && sampled_frames > 0)
+        || combed_hits.len() >= 2
+        || (combed_hits.len() == 1 && max_comb_pct >= 1.2);
+    let fps = if out.fps_num > 0 && out.fps_den > 0 {
+        out.fps_num as f64 / out.fps_den as f64
+    } else {
+        0.0
+    };
+    let interlace_recommendation = if interlace_detected {
+        let is_ntsc_30 = (28.5..=30.5).contains(&fps);
+        let mostly_progressive = combed_hits.len() * 10 <= (sampled_frames as usize) * 7;
+        if is_ntsc_30 && mostly_progressive {
+            Some("vivtc".to_string())
+        } else {
+            Some("bwdif".to_string())
+        }
+    } else {
+        None
+    };
+    combed_hits.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let combing_frames: Vec<u32> = combed_hits.iter().take(5).map(|&(_, f)| f).collect();
+
+    let aliasing_detected = !interlace_detected && (alias_hits.len() >= 2 || total_alias_tiles >= 6);
+    alias_hits.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let aliasing_frames: Vec<u32> = alias_hits.iter().take(5).map(|&(_, f)| f).collect();
+
     Ok(DirtyEdgeReport {
         crop,
         dirty_left: dirty[0],
@@ -203,26 +280,215 @@ pub fn scan_dirty_edges_cancellable(
         dirty_bottom: dirty[3],
         confidence,
         sampled_frames,
-        summary: format_summary_ex(crop, dirty[0], dirty[1], dirty[2], dirty[3], has_chroma_dirty),
+        summary: format_summary_ex(
+            crop,
+            dirty[0],
+            dirty[1],
+            dirty[2],
+            dirty[3],
+            has_chroma_dirty,
+            crop_batch.variable_crop,
+            crop_batch.variable_crop_delta,
+            interlace_detected,
+            interlace_recommendation.as_deref(),
+            aliasing_detected,
+        ),
+        variable_crop: crop_batch.variable_crop,
+        variable_crop_delta: crop_batch.variable_crop_delta,
+        variable_crop_frames: crop_batch.variable_crop_frames,
+        interlace_detected,
+        interlace_recommendation,
+        combing_score: (max_comb_pct * 100.0).round() / 100.0,
+        combing_frames,
+        aliasing_detected,
+        aliasing_score: total_alias_tiles,
+        aliasing_frames,
     })
 }
 
-fn format_summary_ex(crop: CropRect, dl: u32, dr: u32, dt: u32, db: u32, chroma: bool) -> String {
+#[allow(clippy::too_many_arguments)]
+fn format_summary_ex(
+    crop: CropRect,
+    dl: u32,
+    dr: u32,
+    dt: u32,
+    db: u32,
+    chroma: bool,
+    variable_crop: bool,
+    variable_delta: u32,
+    interlace: bool,
+    interlace_rec: Option<&str>,
+    aliasing: bool,
+) -> String {
+    let mut parts = Vec::new();
     let has_crop = crop.left > 0 || crop.right > 0 || crop.top > 0 || crop.bottom > 0;
     let has_dirty = dl > 0 || dr > 0 || dt > 0 || db > 0;
     let tag = if chroma { " (incl. U/V)" } else { "" };
-    match (has_crop, has_dirty) {
-        (false, false) => "No black bars or dirty edges detected".into(),
-        (true, false) => format!(
-            "Crop L={} R={} T={} B={} · edges clean",
-            crop.left, crop.right, crop.top, crop.bottom
-        ),
-        (false, true) => format!("Dirty edges{tag} L={dl} R={dr} T={dt} B={db}"),
-        (true, true) => format!(
-            "Crop L={} R={} T={} B={} + Dirty{tag} L={dl} R={dr} T={dt} B={db}",
-            crop.left, crop.right, crop.top, crop.bottom
-        ),
+    if has_crop {
+        parts.push(format!("Crop L={} R={} T={} B={}", crop.left, crop.right, crop.top, crop.bottom));
     }
+    if variable_crop {
+        parts.push(format!("Variable borders (Δ≥{variable_delta}px)"));
+    }
+    if has_dirty {
+        parts.push(format!("Dirty{tag} L={dl} R={dr} T={dt} B={db}"));
+    }
+    if interlace {
+        let rec = interlace_rec.unwrap_or("bwdif");
+        parts.push(format!("Combing/Interlaced (rec: {rec})"));
+    }
+    if aliasing {
+        parts.push("Aliasing/Staircase (rec: AA)".into());
+    }
+    if parts.is_empty() {
+        "No black bars, dirty edges, combing, or aliasing detected".into()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+/// Measures alternating-scanline combing percentage (0..100) inside the active luma region.
+fn measure_frame_combing(p: &PlaneView<'_>, x0: usize, y0: usize, x1: usize, y1: usize) -> f64 {
+    if x1 <= x0 + 8 || y1 <= y0 + 8 {
+        return 0.0;
+    }
+    let mut combed = 0u64;
+    let mut total = 0u64;
+    let mut y = y0 + 2;
+    while y + 2 < y1 {
+        let mut x = x0 + 2;
+        while x + 2 < x1 {
+            let prev = p.read_255(x, y - 1);
+            let cur = p.read_255(x, y);
+            let next = p.read_255(x, y + 1);
+            let d_up = cur - prev;
+            let d_dn = cur - next;
+            if d_up * d_dn > 0.0 {
+                let comb = d_up.abs().min(d_dn.abs());
+                let skip = (next - prev).abs();
+                if comb >= 18.0 && comb > skip * 1.4 + 6.0 {
+                    combed += 1;
+                }
+            }
+            total += 1;
+            x += 2;
+        }
+        y += 2;
+    }
+    if total == 0 {
+        0.0
+    } else {
+        (combed as f64 * 100.0) / total as f64
+    }
+}
+
+/// Pure-Rust port of diagonal staircase/aliasing tile detection (24×24 tiles in H & V orientations).
+fn count_staircase_tiles(p: &PlaneView<'_>, x0: usize, y0: usize, x1: usize, y1: usize) -> u32 {
+    const SIZE: usize = 24;
+    let active_w = x1.saturating_sub(x0);
+    let active_h = y1.saturating_sub(y0);
+    if active_w < SIZE || active_h < SIZE {
+        return 0;
+    }
+    let n_rows = (active_h / SIZE).clamp(1, 18);
+    let n_cols = (active_w / SIZE).clamp(1, 30);
+    let mut count = 0u32;
+    let mut tile = [[0.0f64; SIZE]; SIZE];
+
+    for ri in 0..n_rows {
+        let ty = y0 + if n_rows == 1 { 0 } else { (active_h - SIZE) * ri / (n_rows - 1) };
+        for ci in 0..n_cols {
+            let tx = x0 + if n_cols == 1 { 0 } else { (active_w - SIZE) * ci / (n_cols - 1) };
+            for (dy, row) in tile.iter_mut().enumerate() {
+                for (dx, slot) in row.iter_mut().enumerate() {
+                    *slot = p.read_255(tx + dx, ty + dy) / 255.0;
+                }
+            }
+            if is_staircase_tile(&tile, false) {
+                count += 1;
+            }
+            if is_staircase_tile(&tile, true) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+fn is_staircase_tile(tile: &[[f64; 24]; 24], transpose: bool) -> bool {
+    const ROWS: usize = 18; // indices 3..21
+    let mut peaks = [0usize; ROWS];
+    let mut peak_vals = [0.0f64; ROWS];
+    let mut adj_vals = [0.0f64; ROWS];
+
+    for r in 0..ROWS {
+        let idx = r + 3;
+        let mut best_col = 0usize;
+        let mut best_abs = -1.0f64;
+        let mut best_grad = 0.0f64;
+        let mut grads = [0.0f64; 23];
+        for (c, g_slot) in grads.iter_mut().enumerate() {
+            let a = if transpose { tile[c][idx] } else { tile[idx][c] };
+            let b = if transpose { tile[c + 1][idx] } else { tile[idx][c + 1] };
+            let g = b - a;
+            *g_slot = g;
+            let ag = g.abs();
+            if ag > best_abs {
+                best_abs = ag;
+                best_col = c;
+                best_grad = g;
+            }
+        }
+        peaks[r] = best_col;
+        peak_vals[r] = best_grad;
+        let left_adj = grads[best_col.saturating_sub(1)].abs();
+        let right_adj = grads[(best_col + 1).min(22)].abs();
+        adj_vals[r] = left_adj + right_adj;
+    }
+
+    let mut sorted_pv = peak_vals;
+    sorted_pv.sort_by(|a, b| a.total_cmp(b));
+    let median_pv = 0.5 * (sorted_pv[ROWS / 2 - 1] + sorted_pv[ROWS / 2]);
+    let sign = if median_pv > 0.0 {
+        1.0
+    } else if median_pv < 0.0 {
+        -1.0
+    } else {
+        return false;
+    };
+
+    let mut sharp_count = 0usize;
+    for r in 0..ROWS {
+        if peak_vals[r] * sign > 0.12 && adj_vals[r] < peak_vals[r].abs() * 0.38 {
+            sharp_count += 1;
+        }
+    }
+    if sharp_count < 15 {
+        return false;
+    }
+
+    let diff_end = peaks[ROWS - 1] as isize - peaks[0] as isize;
+    let travel = diff_end.unsigned_abs();
+    if !(4..=13).contains(&travel) {
+        return false;
+    }
+    let dir = if diff_end > 0 { 1isize } else { -1isize };
+    let mut zero_or_one = 0usize;
+    let mut ones = 0usize;
+    let mut max_step = isize::MIN;
+    for r in 0..(ROWS - 1) {
+        let step = (peaks[r + 1] as isize - peaks[r] as isize) * dir;
+        if step > max_step {
+            max_step = step;
+        }
+        if step == 0 || step == 1 {
+            zero_or_one += 1;
+        }
+        if step == 1 {
+            ones += 1;
+        }
+    }
+    zero_or_one >= 16 && max_step <= 2 && (ones as f64) >= (travel as f64) * 0.65
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -397,5 +663,59 @@ impl<'a> PlaneView<'a> {
             _ => 0.0,
         };
         raw * self.scale
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gray8_plane(bytes: &[u8], stride: usize) -> PlaneView<'_> {
+        PlaneView {
+            bytes,
+            stride,
+            sample_type: ST_INTEGER,
+            bps: 1,
+            scale: 1.0,
+            is_float_chroma: false,
+        }
+    }
+
+    #[test]
+    fn combing_detector_separates_interlaced_from_progressive() {
+        let (w, h) = (64usize, 64usize);
+        let mut progressive = vec![0u8; w * h];
+        let mut combed = vec![0u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                progressive[y * w + x] = ((x + y) * 2).min(255) as u8;
+                combed[y * w + x] = if y % 2 == 0 { 220 } else { 30 };
+            }
+        }
+        let p_score = measure_frame_combing(&gray8_plane(&progressive, w), 0, 0, w, h);
+        let c_score = measure_frame_combing(&gray8_plane(&combed, w), 0, 0, w, h);
+        assert!(p_score < 0.1, "expected near-zero combing on progressive, got {p_score}");
+        assert!(c_score > 50.0, "expected high combing on alternating scanlines, got {c_score}");
+    }
+
+    #[test]
+    fn staircase_detector_identifies_jagged_diagonal_edge() {
+        let mut tile = [[0.0f64; 24]; 24];
+        for (r, row) in tile.iter_mut().enumerate() {
+            // Sharp 1-pixel staircase stepping right every 2 rows
+            let edge = 5 + r / 2;
+            for (c, slot) in row.iter_mut().enumerate() {
+                *slot = if c > edge { 0.85 } else { 0.10 };
+            }
+        }
+        assert!(is_staircase_tile(&tile, false));
+
+        let mut flat = [[0.5f64; 24]; 24];
+        for (r, row) in flat.iter_mut().enumerate() {
+            for (c, slot) in row.iter_mut().enumerate() {
+                *slot = (r + c) as f64 / 48.0;
+            }
+        }
+        assert!(!is_staircase_tile(&flat, false));
     }
 }

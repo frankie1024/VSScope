@@ -27,6 +27,42 @@ public static partial class ScriptPipeline
     [GeneratedRegex(@"(?:\bline\s+(?<num>\d+)\b|第\s*(?<num>\d+)\s*行)", RegexOptions.IgnoreCase)]
     private static partial Regex PythonErrorLineRegex();
 
+    [GeneratedRegex(@"(?:[rRuUfFbB]{0,2})(?:""(?<dq>[^""\r\n]+)""|'(?<sq>[^'\r\n]+)')")]
+    private static partial Regex PythonStringLiteralRegex();
+
+    /// <summary>
+    /// Extracts the first existing container media path referenced in a VapourSynth script
+    /// (for automatic embedded-chapter discovery via ffprobe).
+    /// </summary>
+    public static string? ExtractPrimarySourceMediaPath(string? script, string? scriptPath = null)
+    {
+        if (string.IsNullOrWhiteSpace(script)) return null;
+        var baseDir = !string.IsNullOrWhiteSpace(scriptPath) ? Path.GetDirectoryName(scriptPath) : null;
+        foreach (var rawLine in script.Replace("\r\n", "\n").Split('\n'))
+        {
+            var trimmed = rawLine.TrimStart();
+            if (trimmed.Length == 0 || trimmed[0] == '#') continue;
+            var code = StripInlineComment(trimmed);
+            foreach (Match m in PythonStringLiteralRegex().Matches(code))
+            {
+                var rawVal = m.Groups["dq"].Success ? m.Groups["dq"].Value : m.Groups["sq"].Value;
+                if (string.IsNullOrWhiteSpace(rawVal) || !ChapterHelper.IsChapterMediaContainer(rawVal)) continue;
+
+                var candidate = rawVal.Replace("\\\\", "\\");
+                try
+                {
+                    if (!Path.IsPathRooted(candidate) && !string.IsNullOrWhiteSpace(baseDir))
+                    {
+                        candidate = Path.GetFullPath(Path.Combine(baseDir, candidate));
+                    }
+                    if (File.Exists(candidate)) return candidate;
+                }
+                catch { }
+            }
+        }
+        return null;
+    }
+
     public static IReadOnlyList<PipelineNode> ExtractNodes(string script)
     {
         if (string.IsNullOrWhiteSpace(script)) return [];

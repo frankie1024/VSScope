@@ -335,6 +335,26 @@ pub struct DirtyEdgeReport {
     pub confidence: f64,
     pub sampled_frames: u32,
     pub summary: String,
+    #[serde(default)]
+    pub variable_crop: bool,
+    #[serde(default)]
+    pub variable_crop_delta: u32,
+    #[serde(default)]
+    pub variable_crop_frames: Vec<u32>,
+    #[serde(default)]
+    pub interlace_detected: bool,
+    #[serde(default)]
+    pub interlace_recommendation: Option<String>,
+    #[serde(default)]
+    pub combing_score: f64,
+    #[serde(default)]
+    pub combing_frames: Vec<u32>,
+    #[serde(default)]
+    pub aliasing_detected: bool,
+    #[serde(default)]
+    pub aliasing_score: u32,
+    #[serde(default)]
+    pub aliasing_frames: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
