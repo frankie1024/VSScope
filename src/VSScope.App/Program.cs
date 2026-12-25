@@ -51,7 +51,21 @@ internal static partial class Program
         }
 
         var req = CliParser.Parse(args);
-        using var singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var createdNew);
+        Mutex? singleInstanceMutex = null;
+        var createdNew = true;
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out createdNew);
+            }
+            catch
+            {
+                singleInstanceMutex = null;
+                createdNew = true;
+            }
+        }
+        using var _ = singleInstanceMutex;
 
         if (args.Length > 0)
         {

@@ -575,6 +575,7 @@ public sealed partial class PreviewWindow : Window
         UpdateZoomButtonText();
         UpdateChapterButtonsEnabled();
         UpdateCompareUiVisibility();
+        RefreshDiagnosticBadgeFromLastState();
         UpdatePureRestoreLabel();
     }
 
@@ -709,6 +710,8 @@ public sealed partial class PreviewWindow : Window
         _lastRenderedSar = 1.0;
         _lastRenderedSlotAOutputIndex = null;
         _lastRenderedSlotATransfer = null;
+        _lastRenderedColorProps = null;
+        _lastRenderedColorPropsA = null;
         _currentFrame = preferredFrame;
         if (sessionChanged && _sessionScriptPath is not null)
         {
