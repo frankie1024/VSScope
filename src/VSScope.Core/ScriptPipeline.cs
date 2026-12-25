@@ -264,11 +264,15 @@ public static partial class ScriptPipeline
         {
             loaderCall = "core.d2v.Source(file)";
         }
+        else if (IsImageExtension(ext))
+        {
+            loaderCall = "core.imwri.Read(file)";
+        }
         else if (loadedPlugins is { Count: > 0 })
         {
             if (loadedPlugins.Contains("lsmas")) loaderCall = "core.lsmas.LWLibavSource(file)";
-            else if (loadedPlugins.Contains("bs")) loaderCall = "core.bs.VideoSource(file)";
             else if (loadedPlugins.Contains("ffms2")) loaderCall = "core.ffms2.Source(file)";
+            else if (loadedPlugins.Contains("bs")) loaderCall = "core.bs.VideoSource(file)";
             else loaderCall = "core.lsmas.LWLibavSource(file)";
         }
         else
@@ -285,6 +289,9 @@ public static partial class ScriptPipeline
             src.set_output()
             """;
     }
+
+    private static bool IsImageExtension(string ext) =>
+        ext.ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".tif" or ".tiff";
 
     private static string FormatPythonPathLiteral(string path) =>
         path.IndexOfAny(['"', '\r', '\n']) >= 0 || path.EndsWith('\\')
@@ -310,13 +317,23 @@ public static partial class ScriptPipeline
         sb.AppendLine("def _open_src(p, is_img=False):");
         sb.AppendLine("    if is_img and hasattr(core, \"imwri\"):");
         sb.AppendLine("        return core.imwri.Read(p)");
-        sb.AppendLine("    if hasattr(core, \"bs\"):");
-        sb.AppendLine("        return core.bs.VideoSource(p)");
-        sb.AppendLine("    if hasattr(core, \"ffms2\"):");
-        sb.AppendLine("        return core.ffms2.Source(p)");
-        sb.AppendLine("    if hasattr(core, \"lsmas\"):");
-        sb.AppendLine("        return core.lsmas.LWLibavSource(p)");
-        sb.AppendLine("    raise RuntimeError(\"No source plugin found (install imwri, bestsource, ffms2, or lsmas).\")");
+        sb.AppendLine("    pl = p.lower()");
+        sb.AppendLine("    if pl.endswith(\".dgi\") and hasattr(core, \"dgdecodenv\"):");
+        sb.AppendLine("        return core.dgdecodenv.DGSource(p)");
+        sb.AppendLine("    if pl.endswith(\".d2v\") and hasattr(core, \"d2v\"):");
+        sb.AppendLine("        return core.d2v.Source(p)");
+        sb.AppendLine("    errs = []");
+        sb.AppendLine("    for name, fn in ((");
+        sb.AppendLine("        (\"lsmas\", lambda: core.lsmas.LWLibavSource(p)),");
+        sb.AppendLine("        (\"ffms2\", lambda: core.ffms2.Source(p)),");
+        sb.AppendLine("        (\"bs\", lambda: core.bs.VideoSource(p)),");
+        sb.AppendLine("    )):");
+        sb.AppendLine("        if hasattr(core, name):");
+        sb.AppendLine("            try:");
+        sb.AppendLine("                return fn()");
+        sb.AppendLine("            except Exception as e:");
+        sb.AppendLine("                errs.append(f\"{name}: {e}\")");
+        sb.AppendLine("    raise RuntimeError(\"; \".join(errs) if errs else \"No source plugin found (install lsmas, ffms2, or bestsource).\")");
         sb.AppendLine();
 
         for (var i = 0; i < paths.Count; i++)
@@ -362,13 +379,23 @@ public static partial class ScriptPipeline
         sb.AppendLine("def __vsscope_qc_open(p, is_img=False):");
         sb.AppendLine("    if is_img and hasattr(__vsscope_qc_core, \"imwri\"):");
         sb.AppendLine("        return __vsscope_qc_core.imwri.Read(p)");
-        sb.AppendLine("    if hasattr(__vsscope_qc_core, \"bs\"):");
-        sb.AppendLine("        return __vsscope_qc_core.bs.VideoSource(p)");
-        sb.AppendLine("    if hasattr(__vsscope_qc_core, \"ffms2\"):");
-        sb.AppendLine("        return __vsscope_qc_core.ffms2.Source(p)");
-        sb.AppendLine("    if hasattr(__vsscope_qc_core, \"lsmas\"):");
-        sb.AppendLine("        return __vsscope_qc_core.lsmas.LWLibavSource(p)");
-        sb.AppendLine("    raise RuntimeError(\"No source plugin found (install imwri, bestsource, ffms2, or lsmas).\")");
+        sb.AppendLine("    pl = p.lower()");
+        sb.AppendLine("    if pl.endswith(\".dgi\") and hasattr(__vsscope_qc_core, \"dgdecodenv\"):");
+        sb.AppendLine("        return __vsscope_qc_core.dgdecodenv.DGSource(p)");
+        sb.AppendLine("    if pl.endswith(\".d2v\") and hasattr(__vsscope_qc_core, \"d2v\"):");
+        sb.AppendLine("        return __vsscope_qc_core.d2v.Source(p)");
+        sb.AppendLine("    errs = []");
+        sb.AppendLine("    for name, fn in ((");
+        sb.AppendLine("        (\"lsmas\", lambda: __vsscope_qc_core.lsmas.LWLibavSource(p)),");
+        sb.AppendLine("        (\"ffms2\", lambda: __vsscope_qc_core.ffms2.Source(p)),");
+        sb.AppendLine("        (\"bs\", lambda: __vsscope_qc_core.bs.VideoSource(p)),");
+        sb.AppendLine("    )):");
+        sb.AppendLine("        if hasattr(__vsscope_qc_core, name):");
+        sb.AppendLine("            try:");
+        sb.AppendLine("                return fn()");
+        sb.AppendLine("            except Exception as e:");
+        sb.AppendLine("                errs.append(f\"{name}: {e}\")");
+        sb.AppendLine("    raise RuntimeError(\"; \".join(errs) if errs else \"No source plugin found (install lsmas, ffms2, or bestsource).\")");
         sb.AppendLine($"__vsscope_qc_clip_b = __vsscope_qc_open(\"{esc}\", is_img={(isImg ? "True" : "False")})");
         sb.AppendLine("__vsscope_qc_vs.clear_outputs()");
         sb.AppendLine("__vsscope_qc_out(__vsscope_qc_clip_a, \"A: Script\", index=0, alpha=__vsscope_qc_alpha_a)");

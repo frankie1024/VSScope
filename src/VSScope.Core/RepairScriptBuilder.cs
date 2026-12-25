@@ -210,10 +210,10 @@ public static class RepairScriptBuilder
         if (m2tsPaths.Count > 1)
         {
             sb.AppendLine("def _open_seg(p):");
-            sb.AppendLine("    if hasattr(core, \"bs\"): return core.bs.VideoSource(p)");
             sb.AppendLine("    if hasattr(core, \"lsmas\"): return core.lsmas.LWLibavSource(p)");
+            sb.AppendLine("    if hasattr(core, \"bs\"): return core.bs.VideoSource(p)");
             sb.AppendLine("    if hasattr(core, \"ffms2\"): return core.ffms2.Source(p)");
-            sb.AppendLine("    raise RuntimeError(\"No source plugin found (bestsource / lsmas / ffms2).\")");
+            sb.AppendLine("    raise RuntimeError(\"No source plugin found (lsmas / bestsource / ffms2).\")");
             sb.AppendLine();
             sb.AppendLine("segments = [");
             foreach (var seg in m2tsPaths)
@@ -227,12 +227,12 @@ public static class RepairScriptBuilder
         {
             var esc = Esc(mplsPath);
             sb.AppendLine($"mpls_path = \"{esc}\"");
-            sb.AppendLine("if hasattr(core, \"bs\"):");
-            sb.AppendLine("    src = core.bs.VideoSource(mpls_path)");
-            sb.AppendLine("elif hasattr(core, \"lsmas\"):");
+            sb.AppendLine("if hasattr(core, \"lsmas\"):");
             sb.AppendLine("    src = core.lsmas.LWLibavSource(mpls_path)");
+            sb.AppendLine("elif hasattr(core, \"bs\"):");
+            sb.AppendLine("    src = core.bs.VideoSource(mpls_path)");
             sb.AppendLine("else:");
-            sb.AppendLine("    raise RuntimeError(\"No Blu-ray source plugin found (install bestsource or lsmas).\")");
+            sb.AppendLine("    raise RuntimeError(\"No Blu-ray source plugin found (install lsmas or bestsource).\")");
         }
         sb.AppendLine($"set_output(src, \"{Esc(Path.GetFileName(mplsPath))}\")");
         return sb.ToString();

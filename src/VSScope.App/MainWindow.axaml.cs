@@ -69,6 +69,7 @@ public sealed partial class MainWindow : AppWindow
     private bool _isSplitMode;
     private bool _isRightPaneActive;
     private bool _wordWrap;
+    private bool? _wordWrapBeforeSplit;
     private bool _isEvaluating;
     private ScriptDocument? _evaluatingDoc;
     private bool _evalCancelledByUser;
@@ -1065,8 +1066,34 @@ public sealed partial class MainWindow : AppWindow
             }
 
             SplitEditorToggle.IsChecked = _isSplitMode;
-            EditorSplitGrid.ColumnDefinitions[1].Width = _isSplitMode ? new GridLength(4) : new GridLength(0);
-            EditorSplitGrid.ColumnDefinitions[2].Width = _isSplitMode ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            if (_isSplitMode)
+            {
+                if (_wordWrapBeforeSplit is null)
+                {
+                    _wordWrapBeforeSplit = _wordWrap;
+                    if (!_wordWrap)
+                    {
+                        ApplyWordWrapState(enabled: true);
+                    }
+                }
+                EditorSplitGrid.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
+                EditorSplitGrid.ColumnDefinitions[1].Width = new GridLength(4);
+                EditorSplitGrid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
+            }
+            else
+            {
+                if (_wordWrapBeforeSplit is { } prevWrap)
+                {
+                    _wordWrapBeforeSplit = null;
+                    if (_wordWrap != prevWrap)
+                    {
+                        ApplyWordWrapState(enabled: prevWrap);
+                    }
+                }
+                EditorSplitGrid.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
+                EditorSplitGrid.ColumnDefinitions[1].Width = new GridLength(0);
+                EditorSplitGrid.ColumnDefinitions[2].Width = new GridLength(0);
+            }
             EditorInnerSplitter.IsVisible = _isSplitMode;
             LeftPaneHeader.IsVisible = _isSplitMode;
             RightPaneContainer.IsVisible = _isSplitMode;
@@ -2079,9 +2106,7 @@ public sealed partial class MainWindow : AppWindow
                 : null;
             var draft = string.Equals(ext, ".mpls", StringComparison.OrdinalIgnoreCase)
                 ? await Task.Run(() => RepairScriptBuilder.BuildMplsSourceDraft(path))
-                : (ImageExtensions.Contains(ext)
-                    ? ScriptPipeline.BuildMultiSourceDraft([path])
-                    : ScriptPipeline.BuildDraftForMediaFile(path, loadedNs));
+                : ScriptPipeline.BuildDraftForMediaFile(path, loadedNs);
             OpenOrCreateTab($"{Path.GetFileNameWithoutExtension(path)}.vpy", draft, null);
             if (initialFrameOverride is { } mediaFrame) _activeDoc.CurrentFrame = mediaFrame;
             if (autoEvaluateMedia) await EvaluateAndRenderAsync();
@@ -2512,14 +2537,23 @@ public sealed partial class MainWindow : AppWindow
         StatusText.Text = L.T($"编辑器字号：{next:0} pt", $"Editor font size: {next:0} pt");
     }
 
-    private void ToggleWordWrap()
+    private void ApplyWordWrapState(bool enabled)
     {
-        _wordWrap = !_wordWrap;
+        _wordWrap = enabled;
         ScriptEditor.WordWrap = _wordWrap;
         SecondaryEditor.WordWrap = _wordWrap;
         ToggleWordWrapMenuItem.Header = _wordWrap
             ? L.T("✓ 自动换行 (Alt+Z)", "✓ Word Wrap (Alt+Z)")
             : L.T("自动换行 (Alt+Z)", "Word Wrap (Alt+Z)");
+    }
+
+    private void ToggleWordWrap()
+    {
+        if (_isSplitMode)
+        {
+            _wordWrapBeforeSplit = null;
+        }
+        ApplyWordWrapState(!_wordWrap);
         StatusText.Text = _wordWrap ? L.T("已开启自动换行。", "Word wrap enabled.") : L.T("已关闭自动换行。", "Word wrap disabled.");
     }
 

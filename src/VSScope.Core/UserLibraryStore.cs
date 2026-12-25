@@ -55,8 +55,8 @@ public static class UserLibraryStore
     public static IReadOnlyList<UserSnippet> BuiltInSnippets { get; } =
     [
         // Source Loaders
-        new("builtin-src-bs", "BestSource (bs.VideoSource)", "{target} = core.bs.VideoSource(r\"video.mkv\")", "src", null, false, "Source", "BestSource 视频源 (bs.VideoSource)", ["bs"]),
         new("builtin-src-lsmas", "L-SMASH (lsmas.LWLibavSource)", "{target} = core.lsmas.LWLibavSource(r\"video.mkv\")", "src", null, false, "Source", "L-SMASH 视频源 (lsmas.LWLibavSource)", ["lsmas"]),
+        new("builtin-src-bs", "BestSource (bs.VideoSource)", "{target} = core.bs.VideoSource(r\"video.mkv\")", "src", null, false, "Source", "BestSource 视频源 (bs.VideoSource)", ["bs"]),
         new("builtin-src-ffms2", "FFMS2 (ffms2.Source)", "{target} = core.ffms2.Source(r\"video.mkv\")", "src", null, false, "Source", "FFMS2 视频源 (ffms2.Source)", ["ffms2"]),
 
         // Bit-Depth, Crop & Resize

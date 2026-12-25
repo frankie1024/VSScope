@@ -320,8 +320,8 @@
             <Border Background="{DynamicResource EditorBackdropGlowBrush}" IsHitTestVisible="False" />
             <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0" IsHitTestVisible="False" />
 
-            <Grid x:Name="EditorSplitGrid" ColumnDefinitions="*,0,0">
-              <Grid Grid.Column="0" RowDefinitions="Auto,*">
+            <Grid x:Name="EditorSplitGrid" ColumnDefinitions="*,0,0" ClipToBounds="True">
+              <Grid Grid.Column="0" RowDefinitions="Auto,*" ClipToBounds="True">
                 <Border x:Name="LeftPaneHeader"
                         Grid.Row="0"
                         Background="{DynamicResource CardAltBrush}"
@@ -348,7 +348,7 @@
 
               <GridSplitter x:Name="EditorInnerSplitter" Grid.Column="1" Background="{DynamicResource CardBorderBrush}" IsVisible="False" />
 
-              <Grid x:Name="RightPaneContainer" Grid.Column="2" RowDefinitions="Auto,*" IsVisible="False">
+              <Grid x:Name="RightPaneContainer" Grid.Column="2" RowDefinitions="Auto,*" IsVisible="False" ClipToBounds="True">
                 <Border x:Name="RightPaneHeader"
                         Grid.Row="0"
                         Background="{DynamicResource CardAltBrush}"
