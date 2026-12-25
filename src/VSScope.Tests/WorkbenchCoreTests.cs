@@ -1416,7 +1416,7 @@ public sealed class WorkbenchCoreTests
 
         var fileName = SnapshotPathHelper.BuildSuggestedFileName(
             "{scriptName}_{output}_f{frame}_{time}.{ext}",
-            @"F:\encode\ep01:test.vpy",
+            Path.Combine(Path.GetTempPath(), "encode", "ep01:test.vpy"),
             "ep01.vpy",
             "Source/A",
             0,

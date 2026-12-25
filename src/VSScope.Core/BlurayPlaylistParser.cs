@@ -211,13 +211,16 @@ public static class SnapshotPathHelper
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     };
 
+    private static readonly char[] CrossPlatformUnsafeChars = ['<', '>', ':', '"', '/', '\\', '|', '?', '*'];
+
     private static string SanitizeToken(string value)
     {
         var invalid = Path.GetInvalidFileNameChars();
         var sb = new StringBuilder(value.Length);
         foreach (var ch in value)
         {
-            sb.Append(invalid.Contains(ch) ? '_' : ch);
+            var isUnsafe = ch < 32 || invalid.Contains(ch) || CrossPlatformUnsafeChars.Contains(ch);
+            sb.Append(isUnsafe ? '_' : ch);
         }
         var cleaned = sb.ToString().Trim(' ', '.');
         if (string.IsNullOrWhiteSpace(cleaned))
