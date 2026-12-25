@@ -139,6 +139,7 @@ public sealed partial class PreviewWindow : Window
     private DirtyEdgeReport? _lastDirtyEdgeReport;
     private IReadOnlyList<FramePropertyEntry> _lastPropsB = [];
     private IReadOnlyList<FramePropertyEntry> _lastPropsA = [];
+    private int? _lastRenderedOutputIndex;
     private int? _lastRenderedTransfer;
     private double _lastRenderedSar = 1.0;
     private uint? _renamingChapterFrame;
@@ -621,6 +622,7 @@ public sealed partial class PreviewWindow : Window
         if (outputs.Count == 0)
         {
             _activeOutput = null;
+            _lastRenderedOutputIndex = null;
             _lastRenderedTransfer = null;
             _lastRenderedSar = 1.0;
             UpdateContextualControls();
@@ -631,6 +633,7 @@ public sealed partial class PreviewWindow : Window
         _activeOutput = outputs.FirstOrDefault(o => o.Index == preferredOutputIndex) ?? outputs[0];
         _lastRenderedWidth = _activeOutput.Width;
         _lastRenderedHeight = _activeOutput.Height;
+        _lastRenderedOutputIndex = _activeOutput.Index;
         _lastRenderedTransfer = _activeOutput.InitialColor.Transfer;
         _lastRenderedSar = VideoMetrics.ComputeSarRatio(_activeOutput.InitialColor.SarNum, _activeOutput.InitialColor.SarDen);
         _currentFrame = preferredFrame;
@@ -727,6 +730,7 @@ public sealed partial class PreviewWindow : Window
         HdrSuggestBannerBorder.IsVisible = false;
         _activeOutput = null;
         _hasPinnedSnapshot = false;
+        _lastRenderedOutputIndex = null;
         _lastRenderedTransfer = null;
         _lastRenderedSar = 1.0;
         _compareShiftX = 0;
@@ -979,7 +983,7 @@ public sealed partial class PreviewWindow : Window
                 e.Handled = true;
                 CycleDisplayFilter(reverse: shift);
                 break;
-            case Key.A when !ctrl && !alt && _activeOutput?.HasAlpha == true:
+            case Key.A when !ctrl && !alt && AlphaBannerBorder.IsVisible:
                 e.Handled = true;
                 CycleAlphaMode(reverse: shift);
                 break;
@@ -1260,7 +1264,7 @@ public sealed partial class PreviewWindow : Window
     private void CycleDisplayFilter(bool reverse)
     {
         // Exact FlowEncode 8-mode cycle: Original -> Plane 0 -> Plane 1 -> Plane 2 -> ShadowBoost -> Solar -> EdgeHighlight -> LegalRangeAlert
-        var isGray = _activeOutput?.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase) == true;
+        var isGray = !Plane1Item.IsVisible;
         (string Plane, string Filter)[] cycle = isGray
             ?
             [
@@ -1563,6 +1567,7 @@ public sealed partial class PreviewWindow : Window
         var found = _outputs.FirstOrDefault(o => o.Index == outputIndex);
         if (found is null) return false;
         _activeOutput = found;
+        _lastRenderedOutputIndex = found.Index;
         _lastRenderedTransfer = found.InitialColor.Transfer;
         _lastRenderedSar = VideoMetrics.ComputeSarRatio(found.InitialColor.SarNum, found.InitialColor.SarDen);
         _hdrSuggestDismissed = false;
@@ -3848,7 +3853,7 @@ public sealed partial class PreviewWindow : Window
         finally
         {
             EndOperation(cts);
-            CompareAlignButton.IsEnabled = true;
+            UpdateContextualControls();
         }
     }, L.T("自动对齐失败", "Clip alignment failed"));
 
@@ -4005,15 +4010,26 @@ public sealed partial class PreviewWindow : Window
             ? (_outputs.FirstOrDefault(o => tagB is int ib && o.Index == ib) ?? _activeOutput)
             : _activeOutput;
 
-        // 2. Compare Size Fit row (only meaningful when A and B dimensions differ)
+        // 2. Compare Size Fit row & Auto Align availability
         var aW = slotAPinned ? _pinnedWidth : (outA?.Width ?? 0);
         var aH = slotAPinned ? _pinnedHeight : (outA?.Height ?? 0);
         var bW = outB?.Width ?? 0;
         var bH = outB?.Height ?? 0;
         CompareSizeAlignRow.IsVisible = comparing && aW > 0 && bW > 0 && (aW != bW || aH != bH);
 
+        var canAutoAlign = comparing && !slotAPinned && hasMultiOutputs && outA is not null && outB is not null && outA.Index != outB.Index;
+        if (_opCts is null)
+        {
+            CompareAlignButton.IsEnabled = canAutoAlign;
+        }
+        ToolTip.SetTip(CompareAlignButton, canAutoAlign
+            ? L.T("自动检测时间偏移 ΔB 与亚像素位移", "Auto-detect temporal ΔB and subpixel spatial shift")
+            : L.T("需要选择两路不同的实时输出（非钉选快照）", "Requires two different live outputs (not a pinned snapshot)"));
+
         // 3. HDR controls (PQ=16 / HLG=18 only — completely no-op on SDR or pinned FP16 snapshot)
-        var activeTransfer = renderedColor?.Transfer ?? _lastRenderedTransfer ?? outB?.InitialColor.Transfer;
+        var useCachedRenderMeta = renderedColor is null && outB is not null && _lastRenderedOutputIndex == outB.Index;
+        var activeTransfer = renderedColor?.Transfer
+            ?? (useCachedRenderMeta ? _lastRenderedTransfer : outB?.InitialColor.Transfer);
         var slotAIsHdr = comparing && !slotAPinned && IsHdrTransfer(outA?.InitialColor.Transfer);
         var slotBIsHdr = IsHdrTransfer(activeTransfer);
         var anyHdr = slotAIsHdr || slotBIsHdr;
@@ -4035,13 +4051,16 @@ public sealed partial class PreviewWindow : Window
                 CompareSlotAHdrComboBox.SelectedIndex = 0;
             }
 
-            // 4. Plane View options (hide U/G & V/B on GRAY; hide Alpha when no alpha plane exists)
-            var isGray = _activeOutput is not null
-                && _activeOutput.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase)
-                && (!comparing || slotAPinned || outA is null || outA.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase));
-            var hasAlpha = _activeOutput?.HasAlpha == true
-                || (comparing && !slotAPinned && outA?.HasAlpha == true)
-                || (comparing && outB?.HasAlpha == true);
+            // 4. Plane View options & Alpha banner (strictly scoped to currently displayed slot(s))
+            var isGray = comparing
+                ? outB is not null
+                    && outB.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase)
+                    && (slotAPinned || outA is null || outA.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase))
+                : _activeOutput is not null
+                    && _activeOutput.FormatName.StartsWith("GRAY", StringComparison.OrdinalIgnoreCase);
+            var hasAlpha = comparing
+                ? (!slotAPinned && outA?.HasAlpha == true) || outB?.HasAlpha == true
+                : _activeOutput?.HasAlpha == true;
             Plane1Item.IsVisible = !isGray;
             Plane2Item.IsVisible = !isGray;
             PlaneAlphaItem.IsVisible = hasAlpha;
@@ -4049,17 +4068,27 @@ public sealed partial class PreviewWindow : Window
             {
                 PlaneComboBox.SelectedIndex = 0;
             }
+            AlphaBannerBorder.IsVisible = hasAlpha;
+            if (!hasAlpha && _alphaMode != "none")
+            {
+                SetAlphaMode("none");
+            }
 
             // 5. Chroma Upsampling (only applies to chroma-subsampled YUV, no-op for RGB / GRAY / YUV444)
-            var hasSubsampling = (_activeOutput is { } ao && (ao.SubsamplingW > 0 || ao.SubsamplingH > 0))
-                || (comparing && !slotAPinned && outA is { } a && (a.SubsamplingW > 0 || a.SubsamplingH > 0))
-                || (comparing && outB is { } b && (b.SubsamplingW > 0 || b.SubsamplingH > 0));
+            var hasSubsampling = comparing
+                ? (!slotAPinned && outA is { } a && (a.SubsamplingW > 0 || a.SubsamplingH > 0))
+                    || (outB is { } b && (b.SubsamplingW > 0 || b.SubsamplingH > 0))
+                : _activeOutput is { } ao && (ao.SubsamplingW > 0 || ao.SubsamplingH > 0);
             ChromaRow.IsVisible = hasSubsampling;
 
             // 6. SAR Display Aspect Ratio (only meaningful when SAR != 1:1)
             var sar = renderedColor is not null
                 ? VideoMetrics.ComputeSarRatio(renderedColor.SarNum, renderedColor.SarDen)
-                : _lastRenderedSar;
+                : useCachedRenderMeta
+                    ? _lastRenderedSar
+                    : outB is not null
+                        ? VideoMetrics.ComputeSarRatio(outB.InitialColor.SarNum, outB.InitialColor.SarDen)
+                        : 1.0;
             var hasNonSquareSar = Math.Abs(sar - 1.0) >= 0.001;
             SarToggleButton.IsVisible = hasNonSquareSar;
             if (!hasNonSquareSar && SarToggleButton.IsChecked == true)
@@ -4248,6 +4277,7 @@ public sealed partial class PreviewWindow : Window
     private void UpdatePreviewMetrics(OutputDescriptor output, FrameRenderResult rendered, RenderViewParams view, CompareRenderSpec? compare)
     {
         var sar = VideoMetrics.ComputeSarRatio(rendered.Color.SarNum, rendered.Color.SarDen);
+        _lastRenderedOutputIndex = output.Index;
         _lastRenderedTransfer = rendered.Color.Transfer;
         _lastRenderedSar = sar;
         UpdateContextualControls(rendered.Color);
