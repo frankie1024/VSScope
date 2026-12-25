@@ -240,6 +240,9 @@ public sealed class WorkerClient : IAsyncDisposable
     {
         var color = root.GetProperty("color").Deserialize(WorkerJsonContext.Default.FrameColorProps)
                     ?? new FrameColorProps(null, null, null, null, null, null, null, null, null, null, null, null, null, false);
+        FrameColorProps? colorA = root.TryGetProperty("color_a", out var ca) && ca.ValueKind == JsonValueKind.Object
+            ? ca.Deserialize(WorkerJsonContext.Default.FrameColorProps)
+            : null;
         var props = root.GetProperty("properties").Deserialize(WorkerJsonContext.Default.FramePropertyEntryArray) ?? [];
         var propsA = root.TryGetProperty("properties_a", out var pa) && pa.ValueKind == JsonValueKind.Array
             ? pa.Deserialize(WorkerJsonContext.Default.FramePropertyEntryArray) ?? []
@@ -264,7 +267,8 @@ public sealed class WorkerClient : IAsyncDisposable
             shmWritten,
             color,
             props,
-            propsA);
+            propsA,
+            colorA);
     }
 
     public async Task<PixelSample> SamplePixelAsync(

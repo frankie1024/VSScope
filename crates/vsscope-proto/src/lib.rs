@@ -561,6 +561,8 @@ pub enum WorkerResponse {
         external_surface: Option<SharedSurfaceInfo>,
         shm_bytes_written: Option<usize>,
         color: FrameColorProps,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color_a: Option<Box<FrameColorProps>>,
         properties: Vec<FramePropertyEntry>,
         #[serde(default)]
         properties_a: Vec<FramePropertyEntry>,

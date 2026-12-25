@@ -61,6 +61,7 @@ public sealed partial class MainWindow : AppWindow
     private readonly DispatcherTimer _pipelineDebounceTimer = new() { Interval = TimeSpan.FromMilliseconds(180) };
     private readonly DispatcherTimer _logFlushTimer = new() { Interval = TimeSpan.FromMilliseconds(32) };
     private readonly DispatcherTimer _sessionSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(700) };
+    private readonly DispatcherTimer _evalSlowHintTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly SemaphoreSlim _saveGate = new(1, 1);
     private readonly List<IDisposable> _tabStripSubscriptions = [];
     private readonly List<IDisposable> _pipelineSubscriptions = [];
@@ -78,6 +79,7 @@ public sealed partial class MainWindow : AppWindow
     private bool _isRightPaneActive;
     private bool _wordWrap;
     private bool _isEvaluating;
+    private ScriptDocument? _evaluatingDoc;
     private bool _evalCancelledByUser;
     private bool _pendingReloadAfterEval;
     private IReadOnlyList<OutputDescriptor> _outputs = [];
@@ -196,6 +198,17 @@ public sealed partial class MainWindow : AppWindow
             _sessionSaveTimer.Stop();
             PersistWorkspaceSession(synchronous: false);
         };
+        _evalSlowHintTimer.Tick += (_, _) =>
+        {
+            _evalSlowHintTimer.Stop();
+            if (_isEvaluating && !_evalCancelledByUser && !_isClosing)
+            {
+                var title = (_evaluatingDoc ?? _activeDoc)?.DisplayTitle ?? "script.vpy";
+                StatusText.Text = L.T(
+                    $"正在求值 {title}（片源索引或重滤镜可能需要较长时间，可点击右上角「停止」中止）...",
+                    $"Evaluating {title} (source indexing or heavy filters may take a while — click Stop to abort)...");
+            }
+        };
 
         LeftPaneActiveBar.Bind(Border.BackgroundProperty, LeftPaneActiveBar.GetResourceObservable("AppAccentBrush"));
         RightPaneActiveBar.Bind(Border.BackgroundProperty, RightPaneActiveBar.GetResourceObservable("AppAccentBrush"));
@@ -294,6 +307,7 @@ public sealed partial class MainWindow : AppWindow
         Closed += (_, _) =>
         {
             _isClosing = true;
+            _evalSlowHintTimer.Stop();
             _sessionSaveTimer.Stop();
             _pipelineDebounceTimer.Stop();
             _logFlushTimer.Stop();
@@ -1832,6 +1846,12 @@ public sealed partial class MainWindow : AppWindow
 
         var idx = _documents.IndexOf(doc);
         if (idx < 0) return false;
+        if (_isEvaluating && ReferenceEquals(_evaluatingDoc, doc))
+        {
+            AbortActiveEvaluation(L.T(
+                $"已关闭 {doc.DisplayTitle} 并中止其求值。",
+                $"Closed {doc.DisplayTitle} and aborted its evaluation."));
+        }
         if (ReferenceEquals(_stickyPreviewTarget?.Document, doc)) _stickyPreviewTarget = null;
         if (ReferenceEquals(_quickCompareState?.Doc, doc)) _quickCompareState = null;
         if (ReferenceEquals(_previewBoundDoc, doc)) _previewBoundDoc = null;
@@ -3170,14 +3190,17 @@ public sealed partial class MainWindow : AppWindow
         return EvaluateScriptContentAsync(doc.Content, null, autoWipe, doc);
     }
 
-    private void OnCancelEvalClicked(object? sender, RoutedEventArgs e)
+    private void AbortActiveEvaluation(string? reasonStatus = null)
     {
         if (!_isEvaluating) return;
         _evalCancelledByUser = true;
         _pendingReloadAfterEval = false;
-        StatusText.Text = L.T("正在中止脚本求值...", "Aborting script evaluation...");
+        _evalSlowHintTimer.Stop();
+        StatusText.Text = reasonStatus ?? L.T("正在中止脚本求值...", "Aborting script evaluation...");
         _worker.ForceKill();
     }
+
+    private void OnCancelEvalClicked(object? sender, RoutedEventArgs e) => AbortActiveEvaluation();
 
     private async Task EvaluateScriptContentAsync(string scriptContent, string? bannerLabel, bool enableCompareWipe = false, ScriptDocument? targetDoc = null)
     {
@@ -3188,6 +3211,7 @@ public sealed partial class MainWindow : AppWindow
         }
         var doc = targetDoc ?? _activeDoc;
         _isEvaluating = true;
+        _evaluatingDoc = doc;
         _evalCancelledByUser = false;
         _pendingReloadAfterEval = false;
         EvalProgressBar.IsVisible = true;
@@ -3195,6 +3219,9 @@ public sealed partial class MainWindow : AppWindow
         EvalPreviewButton.IsEnabled = false;
         PreviewNodeCursorBtn.IsEnabled = false;
         SendToFeButton.IsEnabled = false;
+        StatusText.Text = L.T($"正在求值 {doc.DisplayTitle}...", $"Evaluating {doc.DisplayTitle}...");
+        _evalSlowHintTimer.Stop();
+        _evalSlowHintTimer.Start();
         try
         {
             if (!_worker.IsRunning) await EnsureWorkerStartedAsync();
@@ -3203,6 +3230,7 @@ public sealed partial class MainWindow : AppWindow
             var scriptPath = doc.FilePath ?? doc.Title;
             var workDir = doc.FilePath is not null ? Path.GetDirectoryName(doc.FilePath) : Path.GetTempPath();
             var eval = await _worker.EvalScriptAsync(scriptContent, scriptPath, workDir);
+            if (_evalCancelledByUser || _isClosing || !_documents.Contains(doc)) return;
             _outputs = eval.Outputs;
             if (eval.Outputs.Count == 0)
             {
@@ -3241,7 +3269,9 @@ public sealed partial class MainWindow : AppWindow
         }
         finally
         {
+            _evalSlowHintTimer.Stop();
             _isEvaluating = false;
+            _evaluatingDoc = null;
             _evalCancelledByUser = false;
             EvalProgressBar.IsVisible = false;
             CancelEvalButton.IsVisible = false;

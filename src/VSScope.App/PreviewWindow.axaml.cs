@@ -151,6 +151,8 @@ public sealed partial class PreviewWindow : Window
     private int? _lastRenderedOutputIndex;
     private int? _lastRenderedTransfer;
     private double _lastRenderedSar = 1.0;
+    private int? _lastRenderedSlotAOutputIndex;
+    private int? _lastRenderedSlotATransfer;
     private uint? _renamingChapterFrame;
     private CancellationTokenSource? _opCts;
 
@@ -242,7 +244,12 @@ public sealed partial class PreviewWindow : Window
         AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Bubble, handledEventsToo: true);
         KeyDown += OnWindowKeyDown;
         KeyUp += OnWindowKeyUp;
+        Activated += (_, _) => UpdateWindowImeState();
         Deactivated += (_, _) => CancelHoldStates();
+        PropsSearchBox.AddHandler(InputElement.GotFocusEvent, (_, _) => PlatformWindowHelper.SetImeEnabled(this, true), RoutingStrategies.Tunnel);
+        PropsSearchBox.LostFocus += (_, _) => PlatformWindowHelper.SetImeEnabled(this, ChapterRenameBox.IsKeyboardFocusWithin);
+        ChapterRenameBox.AddHandler(InputElement.GotFocusEvent, (_, _) => PlatformWindowHelper.SetImeEnabled(this, true), RoutingStrategies.Tunnel);
+        ChapterRenameBox.LostFocus += (_, _) => PlatformWindowHelper.SetImeEnabled(this, PropsSearchBox.IsKeyboardFocusWithin);
         PropertyChanged += (_, ev) =>
         {
             if (ev.Property == WindowStateProperty && WindowState != WindowState.Minimized)
@@ -257,6 +264,7 @@ public sealed partial class PreviewWindow : Window
         {
             _hasOpened = true;
             ApplyFullscreenPresentation(true, recordRestoreState: false);
+            UpdateWindowImeState();
             CaptureNormalGeometry();
             UpdateResponsiveDeckLayout();
             PreviewHost.Focus();
@@ -676,6 +684,8 @@ public sealed partial class PreviewWindow : Window
             _lastRenderedOutputIndex = null;
             _lastRenderedTransfer = null;
             _lastRenderedSar = 1.0;
+            _lastRenderedSlotAOutputIndex = null;
+            _lastRenderedSlotATransfer = null;
             UpdateContextualControls();
             StatusText.Text = L.T("脚本求值完成，但没有视频输出。", "Script evaluated with 0 video outputs.");
             return;
@@ -684,9 +694,12 @@ public sealed partial class PreviewWindow : Window
         _activeOutput = outputs.FirstOrDefault(o => o.Index == preferredOutputIndex) ?? outputs[0];
         _lastRenderedWidth = _activeOutput.Width;
         _lastRenderedHeight = _activeOutput.Height;
-        _lastRenderedOutputIndex = _activeOutput.Index;
-        _lastRenderedTransfer = _activeOutput.InitialColor.Transfer;
-        _lastRenderedSar = VideoMetrics.ComputeSarRatio(_activeOutput.InitialColor.SarNum, _activeOutput.InitialColor.SarDen);
+        // Leave _lastRenderedOutputIndex null until the first real frame returns live FrameColorProps.
+        _lastRenderedOutputIndex = null;
+        _lastRenderedTransfer = null;
+        _lastRenderedSar = 1.0;
+        _lastRenderedSlotAOutputIndex = null;
+        _lastRenderedSlotATransfer = null;
         _currentFrame = preferredFrame;
         if (sessionChanged && _sessionScriptPath is not null)
         {
@@ -1392,6 +1405,12 @@ public sealed partial class PreviewWindow : Window
 
     private void ToggleFullscreen() => ApplyFullscreenPresentation(!_isFullscreen, recordRestoreState: true);
 
+    private void UpdateWindowImeState()
+    {
+        var allowIme = PropsSearchBox.IsKeyboardFocusWithin || ChapterRenameBox.IsKeyboardFocusWithin;
+        PlatformWindowHelper.SetImeEnabled(this, allowIme);
+    }
+
     private void ApplyFullscreenPresentation(bool fullscreen, bool recordRestoreState)
     {
         _isFullscreen = fullscreen;
@@ -1411,6 +1430,7 @@ public sealed partial class PreviewWindow : Window
             RootGrid.RowSpacing = 0;
             WindowState = _restoreWindowState == WindowState.FullScreen ? WindowState.Maximized : _restoreWindowState;
         }
+        UpdateWindowImeState();
     }
 
     private void ApplyDeckState(int state)
@@ -1623,9 +1643,9 @@ public sealed partial class PreviewWindow : Window
         var found = _outputs.FirstOrDefault(o => o.Index == outputIndex);
         if (found is null) return false;
         _activeOutput = found;
-        _lastRenderedOutputIndex = found.Index;
-        _lastRenderedTransfer = found.InitialColor.Transfer;
-        _lastRenderedSar = VideoMetrics.ComputeSarRatio(found.InitialColor.SarNum, found.InitialColor.SarDen);
+        _lastRenderedOutputIndex = null;
+        _lastRenderedTransfer = null;
+        _lastRenderedSar = 1.0;
         _hdrSuggestDismissed = false;
         HdrSuggestBannerBorder.IsVisible = false;
         ActiveOutputChanged?.Invoke(found.Index);
@@ -1964,6 +1984,8 @@ public sealed partial class PreviewWindow : Window
     {
         _renamingChapterFrame = null;
         ChapterRenamePanel.IsVisible = false;
+        PreviewHost.Focus();
+        UpdateWindowImeState();
     }
 
     private void OnImportChaptersClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
@@ -2210,9 +2232,11 @@ public sealed partial class PreviewWindow : Window
 
     private void OnSarToggled(object? sender, RoutedEventArgs e)
     {
-        var sar = _activeOutput is not null
-            ? VideoMetrics.ComputeSarRatio(_activeOutput.InitialColor.SarNum, _activeOutput.InitialColor.SarDen)
-            : 1.0;
+        var sar = _activeOutput is not null && _lastRenderedOutputIndex == _activeOutput.Index
+            ? _lastRenderedSar
+            : _activeOutput is not null
+                ? VideoMetrics.ComputeSarRatio(_activeOutput.InitialColor.SarNum, _activeOutput.InitialColor.SarDen)
+                : 1.0;
         PreviewHost.SetSar(SarToggleButton.IsChecked == true, sar);
     }
 
@@ -4028,7 +4052,7 @@ public sealed partial class PreviewWindow : Window
 
     private static bool IsHdrTransfer(int? transfer) => transfer is 16 or 18;
 
-    private void UpdateContextualControls(FrameColorProps? renderedColor = null)
+    private void UpdateContextualControls(FrameColorProps? renderedColor = null, FrameColorProps? renderedColorA = null)
     {
         var comparing = _compareMode != "single";
         var canCompare = _outputs.Count >= 2 || _hasPinnedSnapshot;
@@ -4094,7 +4118,10 @@ public sealed partial class PreviewWindow : Window
         var useCachedRenderMeta = renderedColor is null && outB is not null && _lastRenderedOutputIndex == outB.Index;
         var activeTransfer = renderedColor?.Transfer
             ?? (useCachedRenderMeta ? _lastRenderedTransfer : outB?.InitialColor.Transfer);
-        var slotAIsHdr = comparing && !slotAPinned && IsHdrTransfer(outA?.InitialColor.Transfer);
+        var useCachedSlotAMeta = renderedColorA is null && outA is not null && _lastRenderedSlotAOutputIndex == outA.Index;
+        var slotATransfer = renderedColorA?.Transfer
+            ?? (useCachedSlotAMeta ? _lastRenderedSlotATransfer : outA?.InitialColor.Transfer);
+        var slotAIsHdr = comparing && !slotAPinned && IsHdrTransfer(slotATransfer);
         var slotBIsHdr = IsHdrTransfer(activeTransfer);
         var anyHdr = slotAIsHdr || slotBIsHdr;
 
@@ -4359,19 +4386,25 @@ public sealed partial class PreviewWindow : Window
 
     private void UpdatePreviewMetrics(OutputDescriptor output, FrameRenderResult rendered, RenderViewParams view, CompareRenderSpec? compare)
     {
+        var slotAIdx = compare is { SlotAPinned: false } cmpSlot ? cmpSlot.OutputA : (int?)null;
+        var slotATransfer = rendered.ColorA?.Transfer;
         var sar = VideoMetrics.ComputeSarRatio(rendered.Color.SarNum, rendered.Color.SarDen);
         var contextualChanged = _lastRenderedOutputIndex != output.Index
             || _lastRenderedTransfer != rendered.Color.Transfer
-            || Math.Abs(_lastRenderedSar - sar) >= 0.0005;
+            || Math.Abs(_lastRenderedSar - sar) >= 0.0005
+            || _lastRenderedSlotAOutputIndex != slotAIdx
+            || _lastRenderedSlotATransfer != slotATransfer;
         _lastRenderedOutputIndex = output.Index;
         _lastRenderedTransfer = rendered.Color.Transfer;
         _lastRenderedSar = sar;
+        _lastRenderedSlotAOutputIndex = slotAIdx;
+        _lastRenderedSlotATransfer = slotATransfer;
         _lastRenderedView = view;
         _lastRenderedCompare = compare;
         _lastRenderedColorProps = rendered.Color;
         if (contextualChanged)
         {
-            UpdateContextualControls(rendered.Color);
+            UpdateContextualControls(rendered.Color, rendered.ColorA);
         }
         PreviewHost.SetSar(SarToggleButton.IsVisible && SarToggleButton.IsChecked == true, sar);
 
@@ -4398,10 +4431,10 @@ public sealed partial class PreviewWindow : Window
         }
         else if (compare is { } hdrCmp && !hdrCmp.SlotAPinned && hdrCmp.ViewA.ToneMapMode == "passthrough")
         {
-            var outA = _outputs.FirstOrDefault(o => o.Index == hdrCmp.OutputA);
-            if (outA?.InitialColor.Transfer is 16 or 18)
+            var slotATr = rendered.ColorA?.Transfer ?? _outputs.FirstOrDefault(o => o.Index == hdrCmp.OutputA)?.InitialColor.Transfer;
+            if (slotATr is 16 or 18)
             {
-                detectedHdrTransfer = outA.InitialColor.Transfer;
+                detectedHdrTransfer = slotATr;
             }
         }
 

@@ -210,7 +210,8 @@ public sealed record FrameRenderResult(
     int? ShmBytesWritten,
     FrameColorProps Color,
     IReadOnlyList<FramePropertyEntry> Properties,
-    IReadOnlyList<FramePropertyEntry>? PropertiesA = null);
+    IReadOnlyList<FramePropertyEntry>? PropertiesA = null,
+    FrameColorProps? ColorA = null);
 
 internal sealed record WorkerInitRequest(
     [property: JsonPropertyName("cmd")] string Cmd,

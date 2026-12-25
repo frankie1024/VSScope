@@ -10,6 +10,7 @@
         MinWidth="920"
         MinHeight="560"
         WindowStartupLocation="CenterScreen"
+        InputMethod.IsInputMethodEnabled="False"
         DragDrop.AllowDrop="True"
         TransparencyLevelHint="Mica,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
@@ -286,7 +287,7 @@
               </StackPanel>
             </Border>
             <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" Margin="8,6,8,4" ColumnSpacing="4">
-              <TextBox x:Name="PropsSearchBox" Watermark="Filter props..." FontSize="11.5" TextChanged="OnPropsFilterChanged" />
+              <TextBox x:Name="PropsSearchBox" InputMethod.IsInputMethodEnabled="True" Watermark="Filter props..." FontSize="11.5" TextChanged="OnPropsFilterChanged" />
               <ToggleButton x:Name="PropsOnlyDiffsToggle" Grid.Column="1" Classes="subtle" Content="Diffs" Padding="6,3" FontSize="11" IsVisible="False" Click="OnPropsOnlyDiffsToggled" />
               <Button x:Name="PropsCopyBtn" Grid.Column="2" Classes="subtle" Content="Copy" Padding="6,3" FontSize="11" Click="OnCopyFramePropsClicked" />
             </Grid>
@@ -946,7 +947,7 @@
                 IsVisible="False">
           <Grid ColumnDefinitions="Auto,220,Auto,Auto,*" ColumnSpacing="6">
             <TextBlock x:Name="LblRenameChapter" Text="Rename Chapter" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
-            <TextBox x:Name="ChapterRenameBox" Grid.Column="1" FontSize="12" KeyDown="OnChapterRenameKeyDown" />
+            <TextBox x:Name="ChapterRenameBox" Grid.Column="1" InputMethod.IsInputMethodEnabled="True" FontSize="12" KeyDown="OnChapterRenameKeyDown" />
             <Button x:Name="SaveRenameChapterBtn" Grid.Column="2" Classes="accentSubtle" Content="Save" Padding="8,2" FontSize="11.5" Click="OnConfirmRenameChapterClicked" />
             <Button x:Name="CancelRenameChapterBtn" Grid.Column="3" Classes="subtle" Content="Cancel" Padding="8,2" FontSize="11.5" Click="OnCancelRenameChapterClicked" />
           </Grid>

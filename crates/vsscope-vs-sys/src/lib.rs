@@ -599,23 +599,14 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             let is_gpu_resident = self.runtime.vs_api_version >= VAPOURSYNTH_API_43
                 && unsafe { (vsapi_fn!(&self.runtime, getNodeResidency))(node) == NR_GPU };
 
-            let mut initial_color = FrameColorProps::default();
-            let mut prop_name = None;
-            if vi.numFrames > 0 {
-                let mut err_buf = [0 as c_char; 512];
-                let f0 = unsafe { (vsapi_fn!(&self.runtime, getFrame))(0, node, err_buf.as_mut_ptr(), 512) };
-                if !f0.is_null() {
-                    let props_map = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(f0) };
-                    initial_color = extract_color_props(&self.runtime, props_map);
-                    prop_name = read_map_string(&self.runtime, props_map, "Name");
-                    unsafe { (vsapi_fn!(&self.runtime, freeFrame))(f0) };
-                }
-            }
+            // Avoid synchronously calling getFrame(0) on every output node during EvalScript:
+            // heavy filters (QTGMC / BM3D / vsmlrt / source indexers) would block script evaluation
+            // and discard the decoded frame. Live FrameColorProps are reported on first RenderFrame / RenderCompare.
+            let initial_color = FrameColorProps::default();
 
             let name = shim_names
                 .get(&idx)
                 .cloned()
-                .or(prop_name)
                 .unwrap_or_else(|| format!("Output {idx}"));
 
             outputs.push(OutputSlot {

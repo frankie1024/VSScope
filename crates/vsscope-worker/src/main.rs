@@ -536,6 +536,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                                 external_surface: None,
                                 shm_bytes_written,
                                 color,
+                                color_a: None,
                                 properties,
                                 properties_a: Vec::new(),
                             })?;
@@ -621,6 +622,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                             external_surface: timings.external_surface,
                             shm_bytes_written,
                             color,
+                            color_a: None,
                             properties,
                             properties_a: Vec::new(),
                         })?;
@@ -889,6 +891,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                             external_surface: timings.external_surface,
                             shm_bytes_written,
                             color: color_b,
+                            color_a: color_a.map(Box::new),
                             properties: properties_b,
                             properties_a,
                         })?;
