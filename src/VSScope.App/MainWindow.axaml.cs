@@ -1153,80 +1153,135 @@ public sealed partial class MainWindow : AppWindow
     {
         TabStripPanel.Children.Clear();
         var accentBrush = this.FindResource("AppAccentBrush") as IBrush ?? Brushes.DodgerBlue;
+        var cardBrush = this.FindResource("CardBrush") as IBrush;
         var cardBorder = this.FindResource("CardBorderBrush") as IBrush;
         var cardAlt = this.FindResource("CardAltBrush") as IBrush;
+        var subtleBrush = this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray;
+        var warningBrush = this.FindResource("AppWarningBrush") as IBrush ?? Brushes.Orange;
 
-        foreach (var doc in _documents)
+        var (pinnedWidth, regularWidth) = ComputeChromeTabWidths();
+        Button? activeTabBtn = null;
+
+        for (var i = 0; i < _documents.Count; i++)
         {
+            var doc = _documents[i];
             var isSelected = ReferenceEquals(doc, _activeDoc);
             var isLeft = _isSplitMode && ReferenceEquals(doc, _leftDoc);
             var isRight = _isSplitMode && ReferenceEquals(doc, _rightDoc);
             var isCompanion = (isLeft || isRight) && !isSelected;
 
-            var header = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 5 };
+            if (i > 0)
+            {
+                var prevSelected = ReferenceEquals(_documents[i - 1], _activeDoc);
+                TabStripPanel.Children.Add(new Border
+                {
+                    Width = 1,
+                    Height = 14,
+                    Margin = new Thickness(1, 0),
+                    Background = cardBorder,
+                    Opacity = isSelected || prevSelected ? 0.0 : 0.65,
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                    IsHitTestVisible = false
+                });
+            }
+
+            var tabWidth = doc.IsPinned ? pinnedWidth : regularWidth;
+            var showClose = _documents.Count > 1 && !doc.IsPinned && (isSelected || tabWidth >= 104.0);
+
+            var prefixPanel = new StackPanel
+            {
+                Orientation = Avalonia.Layout.Orientation.Horizontal,
+                Spacing = 4,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+            };
             if (isLeft || isRight)
             {
-                header.Children.Add(new TextBlock
+                prefixPanel.Children.Add(new TextBlock
                 {
                     Text = isLeft ? "L" : "R",
                     FontSize = 10,
                     FontWeight = FontWeight.Bold,
-                    Foreground = isSelected ? accentBrush : (this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray),
+                    Foreground = isSelected ? accentBrush : subtleBrush,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
                 });
             }
             if (doc.IsPinned)
             {
-                header.Children.Add(new FluentAvalonia.UI.Controls.SymbolIcon
+                prefixPanel.Children.Add(new FluentAvalonia.UI.Controls.SymbolIcon
                 {
                     Symbol = FluentAvalonia.UI.Controls.Symbol.Pin,
                     FontSize = 11,
-                    Foreground = this.FindResource("SubtleTextBrush") as IBrush ?? Brushes.Gray,
+                    Foreground = subtleBrush,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
                 });
             }
             if (doc.IsDirty)
             {
-                header.Children.Add(new Border
+                prefixPanel.Children.Add(new Border
                 {
                     Width = 6,
                     Height = 6,
                     CornerRadius = new CornerRadius(3),
-                    Background = this.FindResource("AppWarningBrush") as IBrush ?? Brushes.Orange,
+                    Background = warningBrush,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
                 });
             }
-            header.Children.Add(new TextBlock
+
+            var headerGrid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+                ColumnSpacing = 5,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+            };
+            if (prefixPanel.Children.Count > 0)
+            {
+                Grid.SetColumn(prefixPanel, 0);
+                headerGrid.Children.Add(prefixPanel);
+            }
+
+            var titleBlock = new TextBlock
             {
                 Text = doc.DisplayTitle,
                 FontSize = 12,
                 FontWeight = isSelected ? FontWeight.SemiBold : FontWeight.Normal,
+                Foreground = isSelected ? (this.FindResource("TextFillColorPrimaryBrush") as IBrush ?? Brushes.White) : subtleBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap,
                 VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
-            });
+            };
+            Grid.SetColumn(titleBlock, 1);
+            headerGrid.Children.Add(titleBlock);
 
-            if (_documents.Count > 1 && !doc.IsPinned)
+            if (showClose)
             {
                 var closeBtn = new Button
                 {
-                    Content = "×",
-                    Padding = new Thickness(4, 0),
-                    FontSize = 11,
+                    Content = new FluentAvalonia.UI.Controls.SymbolIcon { Symbol = FluentAvalonia.UI.Controls.Symbol.Dismiss, FontSize = 9 },
+                    Width = 18,
+                    Height = 18,
+                    MinWidth = 18,
+                    MinHeight = 18,
+                    Padding = new Thickness(0),
+                    CornerRadius = new CornerRadius(9),
                     Background = Brushes.Transparent,
-                    BorderThickness = new Thickness(0)
+                    BorderThickness = new Thickness(0),
+                    HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                    VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center
                 };
+                closeBtn.Classes.Add("subtle");
                 closeBtn.Click += (_, ev) =>
                 {
                     ev.Handled = true;
                     RunSafe(() => CloseDocumentAsync(doc), L.T("关闭标签页失败", "Failed to close tab"));
                 };
-                header.Children.Add(closeBtn);
+                Grid.SetColumn(closeBtn, 2);
+                headerGrid.Children.Add(closeBtn);
             }
 
             var capturedDoc = doc;
-            var cardBrush = this.FindResource("CardBrush") as IBrush;
             var tabContent = new Grid { RowDefinitions = new RowDefinitions("*,2") };
-            Grid.SetRow(header, 0);
-            tabContent.Children.Add(header);
+            Grid.SetRow(headerGrid, 0);
+            tabContent.Children.Add(headerGrid);
             if (isSelected)
             {
                 var indicator = new Border
@@ -1234,7 +1289,7 @@ public sealed partial class MainWindow : AppWindow
                     Height = 2,
                     CornerRadius = new CornerRadius(1),
                     Background = accentBrush,
-                    Margin = new Thickness(4, 2, 4, 0)
+                    Margin = new Thickness(6, 0, 6, 0)
                 };
                 Grid.SetRow(indicator, 1);
                 tabContent.Children.Add(indicator);
@@ -1242,15 +1297,28 @@ public sealed partial class MainWindow : AppWindow
 
             var tabBtn = new Button
             {
+                Tag = doc.IsPinned ? "pinned" : "regular",
                 Content = tabContent,
-                Padding = new Thickness(10, 4, 10, isSelected ? 2 : 4),
-                MinHeight = 28,
-                CornerRadius = new CornerRadius(5),
+                Width = tabWidth,
+                Height = 30,
+                MinHeight = 30,
+                Padding = new Thickness(10, 2, showClose ? 5 : 10, 0),
+                HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+                VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Stretch,
+                CornerRadius = new CornerRadius(6),
                 BorderThickness = isSelected || isCompanion ? new Thickness(1) : new Thickness(0),
                 BorderBrush = isSelected || isCompanion ? cardBorder : Brushes.Transparent,
                 Background = isSelected ? cardBrush : (isCompanion ? cardAlt : Brushes.Transparent)
             };
             tabBtn.Click += (_, _) => SwitchDocument(capturedDoc);
+            tabBtn.DoubleTapped += (_, ev) =>
+            {
+                ev.Handled = true;
+                if (!capturedDoc.IsPinned && _documents.Count > 1)
+                {
+                    RunSafe(() => CloseDocumentAsync(capturedDoc), L.T("关闭标签页失败", "Failed to close tab"));
+                }
+            };
             tabBtn.PointerPressed += (_, ev) =>
             {
                 if (ev.GetCurrentPoint(tabBtn).Properties.IsMiddleButtonPressed && !capturedDoc.IsPinned && _documents.Count > 1)
@@ -1259,6 +1327,7 @@ public sealed partial class MainWindow : AppWindow
                     RunSafe(() => CloseDocumentAsync(capturedDoc), L.T("关闭标签页失败", "Failed to close tab"));
                 }
             };
+            if (isSelected) activeTabBtn = tabBtn;
 
             var tabFlyout = new MenuFlyout();
             var splitItem = new MenuItem
@@ -1302,9 +1371,59 @@ public sealed partial class MainWindow : AppWindow
                 tabFlyout.Items.Add(revealItem);
             }
             tabBtn.ContextFlyout = tabFlyout;
-            ToolTip.SetTip(tabBtn, capturedDoc.FilePath ?? L.T("中键关闭 · 右键分屏或置顶", "Middle-click to close · Right-click for split/pin"));
+            var tipHeader = capturedDoc.FilePath ?? capturedDoc.DisplayTitle;
+            ToolTip.SetTip(tabBtn, $"{tipHeader}\n{L.T("双击或中键关闭 · 右键分屏或置顶", "Double-click or middle-click to close · Right-click for split/pin")}");
             TabStripPanel.Children.Add(tabBtn);
         }
+
+        if (activeTabBtn is not null)
+        {
+            var target = activeTabBtn;
+            Dispatcher.UIThread.Post(() => target.BringIntoView(), DispatcherPriority.Loaded);
+        }
+    }
+
+    private (double PinnedWidth, double RegularWidth) ComputeChromeTabWidths()
+    {
+        var winChrome = OperatingSystem.IsWindows();
+        var reserved = winChrome ? 330.0 : 184.0;
+        var w = Bounds.Width > 0 ? Bounds.Width : Width;
+        var avail = Math.Max(160.0, w - reserved);
+
+        var pinnedCount = _documents.Count(static d => d.IsPinned);
+        var regularCount = _documents.Count - pinnedCount;
+        var sepWidth = Math.Max(0, _documents.Count - 1) * 3.0;
+        var usable = Math.Max(80.0, avail - sepWidth);
+
+        const double maxPinned = 112.0;
+        const double minPinned = 58.0;
+        const double maxRegular = 196.0;
+        const double minRegular = 84.0;
+
+        if (regularCount == 0)
+        {
+            var pw = pinnedCount > 0 ? Math.Clamp(usable / pinnedCount, minPinned, maxPinned) : maxPinned;
+            return (pw, maxRegular);
+        }
+
+        var pinnedDesired = pinnedCount * maxPinned;
+        double pinnedW = maxPinned;
+        if (pinnedCount > 0 && usable - pinnedDesired < regularCount * minRegular)
+        {
+            pinnedW = Math.Clamp((usable - regularCount * minRegular) / pinnedCount, minPinned, maxPinned);
+        }
+        var regAvail = Math.Max(0.0, usable - pinnedCount * pinnedW);
+        var regW = Math.Clamp(regAvail / regularCount, minRegular, maxRegular);
+        return (pinnedW, regW);
+    }
+
+    private void OnTabStripPointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (TabStripScroll.Extent.Width <= TabStripScroll.Viewport.Width + 1) return;
+        var delta = (Math.Abs(e.Delta.X) > 0.01 ? e.Delta.X : e.Delta.Y) * -64.0;
+        var nextX = Math.Clamp(TabStripScroll.Offset.X + delta, 0, Math.Max(0, TabStripScroll.Extent.Width - TabStripScroll.Viewport.Width));
+        TabStripScroll.Offset = new Vector(nextX, TabStripScroll.Offset.Y);
+        e.Handled = true;
     }
 
     private static void RevealInFolder(string filePath)
@@ -1904,6 +2023,15 @@ public sealed partial class MainWindow : AppWindow
         var reserved = winChrome ? 330.0 : 184.0;
         var w = Bounds.Width > 0 ? Bounds.Width : Width;
         TabStripScroll.MaxWidth = Math.Max(160.0, w - reserved);
+
+        var (pinnedW, regularW) = ComputeChromeTabWidths();
+        foreach (var child in TabStripPanel.Children)
+        {
+            if (child is Button { Tag: string kind } btn)
+            {
+                btn.Width = kind == "pinned" ? pinnedW : regularW;
+            }
+        }
     }
 
     private void SetLogDrawerVisible(bool visible)

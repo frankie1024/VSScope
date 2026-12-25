@@ -34,9 +34,10 @@
         <ScrollViewer x:Name="TabStripScroll"
                       Grid.Column="1"
                       MaxWidth="780"
-                      HorizontalScrollBarVisibility="Auto"
-                      VerticalScrollBarVisibility="Disabled">
-          <StackPanel x:Name="TabStripPanel" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center" />
+                      HorizontalScrollBarVisibility="Hidden"
+                      VerticalScrollBarVisibility="Disabled"
+                      PointerWheelChanged="OnTabStripPointerWheelChanged">
+          <StackPanel x:Name="TabStripPanel" Orientation="Horizontal" Spacing="0" VerticalAlignment="Center" />
         </ScrollViewer>
         <Button x:Name="NewTabButton"
                 Grid.Column="2"
