@@ -521,6 +521,12 @@ pub enum WorkerRequest {
         content: String,
         filename: Option<String>,
     },
+    /// Out-of-band cancellation hint processed immediately by the worker's stdin reader thread
+    /// (produces no stdout response so request/response ordering remains 1:1).
+    CancelOp {
+        #[serde(default)]
+        request_id: u64,
+    },
     Shutdown,
 }
 

@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use vsscope_proto::{CropRect, DirtyEdgeReport};
 use vsscope_vs_sys::ffi::{CF_YUV, ST_FLOAT, ST_INTEGER};
 use vsscope_vs_sys::{VsError, VsFrameRef, VsScriptSession};
@@ -6,11 +7,22 @@ use crate::autocrop;
 
 /// Detects black borders (via autocrop) followed by dirty/darkened/brightened edge lines
 /// immediately inside the active picture area across evenly spaced frames.
+#[cfg(test)]
 pub fn scan_dirty_edges(
     session: &VsScriptSession,
     output_index: i32,
     sample_count: u32,
     max_edge_lines: u32,
+) -> Result<DirtyEdgeReport, VsError> {
+    scan_dirty_edges_cancellable(session, output_index, sample_count, max_edge_lines, None)
+}
+
+pub fn scan_dirty_edges_cancellable(
+    session: &VsScriptSession,
+    output_index: i32,
+    sample_count: u32,
+    max_edge_lines: u32,
+    cancel: Option<&AtomicBool>,
 ) -> Result<DirtyEdgeReport, VsError> {
     let outputs = session.outputs();
     let out = outputs
@@ -30,9 +42,25 @@ pub fn scan_dirty_edges(
         });
     }
 
-    let (crop, _) = autocrop::detect_auto_crop(session, output_index, sample_count.clamp(4, 24))?;
-    let max_lines = max_edge_lines.clamp(1, 6) as usize;
+    // Decode evenly spaced frames ONCE and reuse them for both autocrop and dirty-edge voting.
     let count = sample_count.clamp(4, 24).min(out.num_frames);
+    let margin = (out.num_frames / 20).min(out.num_frames.saturating_sub(1) / 2);
+    let span = out.num_frames.saturating_sub(1).saturating_sub(margin * 2);
+    let mut frames = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err(VsError::EvalFailed("Operation cancelled".into()));
+        }
+        let frame_num = if count == 1 {
+            margin + span / 2
+        } else {
+            margin + ((span as u64 * i as u64) / (count as u64 - 1)) as u32
+        };
+        frames.push(session.get_frame(output_index, frame_num)?);
+    }
+
+    let (crop, _) = autocrop::detect_auto_crop_from_frames(&frames, out.subsampling_w, out.subsampling_h);
+    let max_lines = max_edge_lines.clamp(1, 6) as usize;
     let mut votes = [[0u32; 6]; 4];
     let mut eligible = [0u32; 4];
     // Track U (index 0) and V (index 1) separately so a dirty edge on a single chroma plane isn't diluted.
@@ -42,13 +70,7 @@ pub fn scan_dirty_edges(
     let sub_h = out.subsampling_h.min(2) as usize;
     let mut sampled_frames = 0u32;
 
-    for i in 0..count {
-        let frame_num = if count == 1 {
-            out.num_frames / 2
-        } else {
-            (((out.num_frames - 1) as u64 * i as u64) / (count as u64 - 1)) as u32
-        };
-        let frame = session.get_frame(output_index, frame_num)?;
+    for frame in &frames {
         let fw = frame.width(0);
         let fh = frame.height(0);
         if fw < 32 || fh < 32 {
@@ -59,7 +81,7 @@ pub fn scan_dirty_edges(
         if active_w < max_lines * 4 + 16 || active_h < max_lines * 4 + 16 {
             continue;
         }
-        let Some(plane) = PlaneView::from_frame(&frame, 0) else {
+        let Some(plane) = PlaneView::from_frame(frame, 0) else {
             continue;
         };
         sampled_frames += 1;
@@ -89,7 +111,7 @@ pub fn scan_dirty_edges(
                 let cy1 = (y1 >> sub_h).min(ch);
                 if cx1 > cx0 + max_cx * 4 + 8
                     && cy1 > cy0 + max_cy * 4 + 8
-                    && let Some(cp) = PlaneView::from_frame(&frame, p)
+                    && let Some(cp) = PlaneView::from_frame(frame, p)
                 {
                     analyze_vertical_side(&cp, cx0, cy0, cy1, 1, max_cx, &mut chroma_votes[ci][0], &mut chroma_eligible[ci][0]);
                     analyze_vertical_side(&cp, cx1 - 1, cy0, cy1, -1, max_cx, &mut chroma_votes[ci][1], &mut chroma_eligible[ci][1]);

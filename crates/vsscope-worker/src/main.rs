@@ -9,8 +9,9 @@ mod shm;
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
-use std::io::{self, BufRead, Write};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::io::{self, BufRead, BufWriter, Write};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Instant;
 
 use vsscope_gpu::{CompareSlotInput, VulkanVideoPipeline};
@@ -93,7 +94,23 @@ impl FrameLruCache {
     }
 }
 
-static IPC_OUT: OnceLock<Mutex<File>> = OnceLock::new();
+fn fetch_cached_alpha_frame(
+    session: &VsScriptSession,
+    alpha_cache: &mut FrameLruCache,
+    generation: u64,
+    output_index: i32,
+    frame_number: u32,
+) -> Option<VsFrameRef> {
+    let key = (generation, output_index, frame_number);
+    if let Some(cached) = alpha_cache.get(key) {
+        return Some(cached);
+    }
+    let alpha = session.get_alpha_frame(output_index, frame_number).ok().flatten()?;
+    alpha_cache.insert(key, alpha.clone());
+    Some(alpha)
+}
+
+static IPC_OUT: OnceLock<Mutex<BufWriter<File>>> = OnceLock::new();
 
 /// Duplicates the process's original stdout pipe into a private IPC handle and redirects
 /// OS fd 1 (and Win32 STD_OUTPUT_HANDLE) to stderr so arbitrary Python `print()` or
@@ -139,7 +156,7 @@ fn isolate_ipc_stdout() {
                     if !h_err.is_null() && h_err != (-1isize as *mut c_void) {
                         let _ = SetStdHandle(STD_OUTPUT_HANDLE, h_err);
                     }
-                    let _ = IPC_OUT.set(Mutex::new(File::from_raw_handle(dup_out)));
+                    let _ = IPC_OUT.set(Mutex::new(BufWriter::with_capacity(64 * 1024, File::from_raw_handle(dup_out))));
                 }
             }
         }
@@ -156,7 +173,7 @@ fn isolate_ipc_stdout() {
             let saved = dup(1);
             if saved >= 0 {
                 let _ = dup2(2, 1);
-                let _ = IPC_OUT.set(Mutex::new(File::from_raw_fd(saved)));
+                let _ = IPC_OUT.set(Mutex::new(BufWriter::with_capacity(64 * 1024, File::from_raw_fd(saved))));
             }
         }
     }
@@ -223,23 +240,76 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
     let mut gpu: Option<VulkanVideoPipeline> = None;
     let mut session = VsScriptSession::new(Arc::clone(&runtime))?;
     let mut cached_plugins: Vec<vsscope_vs_sys::PluginInfo> = Vec::new();
+    let mut cached_plugin_index: Option<diagnostics::PluginSigIndex> = None;
     let mut generation: u64 = 0;
     let mut cache = FrameLruCache::new(1024);
+    let mut alpha_cache = FrameLruCache::new(128);
     let mut shm = shm::ShmTransport::new();
 
-    for line in io::stdin().lock().lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let req: WorkerRequest = match serde_json::from_str(&line) {
-            Ok(r) => r,
-            Err(e) => {
-                emit(&WorkerResponse::Error {
-                    request_id: 0,
-                    message: format!("Invalid IPC request: {e}"),
-                })?;
-                continue;
+    // Dedicated stdin reader thread so CancelOp/Shutdown take effect immediately even while a long scan is running.
+    let queue_pair = Arc::new((Mutex::new((VecDeque::<WorkerRequest>::new(), false)), Condvar::new()));
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    let active_req_id = Arc::new(AtomicU64::new(0));
+    {
+        let q = Arc::clone(&queue_pair);
+        let cf = Arc::clone(&cancel_flag);
+        let ar = Arc::clone(&active_req_id);
+        std::thread::Builder::new()
+            .name("vsscope-ipc-reader".into())
+            .spawn(move || {
+                let stdin = io::stdin();
+                for line in stdin.lock().lines() {
+                    let Ok(line) = line else { break };
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    match serde_json::from_str::<WorkerRequest>(&line) {
+                        Ok(WorkerRequest::CancelOp { request_id }) => {
+                            let cur = ar.load(Ordering::Acquire);
+                            if request_id == 0 || cur == request_id {
+                                cf.store(true, Ordering::Release);
+                            }
+                        }
+                        Ok(req) => {
+                            let is_shutdown = matches!(req, WorkerRequest::Shutdown);
+                            if is_shutdown {
+                                cf.store(true, Ordering::Release);
+                            }
+                            let (lock, cvar) = &*q;
+                            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                            guard.0.push_back(req);
+                            cvar.notify_one();
+                            if is_shutdown {
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            let _ = emit(&WorkerResponse::Error {
+                                request_id: 0,
+                                message: format!("Invalid IPC request: {e}"),
+                            });
+                        }
+                    }
+                }
+                let (lock, cvar) = &*q;
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                guard.1 = true;
+                cvar.notify_one();
+            })?;
+    }
+
+    loop {
+        let req = {
+            let (lock, cvar) = &*queue_pair;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if let Some(next) = guard.0.pop_front() {
+                    break next;
+                }
+                if guard.1 {
+                    return Ok(());
+                }
+                guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
             }
         };
 
@@ -290,7 +360,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 let t0 = Instant::now();
                 let filename = script_path.as_deref().unwrap_or("<vsscope.vpy>");
                 cache.clear();
-                cached_plugins.clear();
+                alpha_cache.clear();
                 match session.reload(&content, filename, working_dir.as_deref(), false) {
                     Ok(outputs) => {
                         generation += 1;
@@ -407,7 +477,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
 
                 let want_alpha = view.plane_mode == PlaneViewMode::Alpha || view.alpha_mode != AlphaMode::None;
                 let alpha_frame = if want_alpha {
-                    session.get_alpha_frame(output_index, frame_number).ok().flatten()
+                    fetch_cached_alpha_frame(&session, &mut alpha_cache, generation, output_index, frame_number)
                 } else {
                     None
                 };
@@ -510,7 +580,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 let alpha = if view.alpha_mode != vsscope_proto::AlphaMode::None
                     || view.plane_mode == vsscope_proto::PlaneViewMode::Alpha
                 {
-                    session.get_alpha_frame(output_index, frame_number).ok().flatten()
+                    fetch_cached_alpha_frame(&session, &mut alpha_cache, generation, output_index, frame_number)
                 } else {
                     None
                 };
@@ -627,14 +697,14 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     && (view_a.alpha_mode != vsscope_proto::AlphaMode::None
                         || view_a.plane_mode == vsscope_proto::PlaneViewMode::Alpha)
                 {
-                    session.get_alpha_frame(output_a, frame_a).ok().flatten()
+                    fetch_cached_alpha_frame(&session, &mut alpha_cache, generation, output_a, frame_a)
                 } else {
                     None
                 };
                 let alpha_b = if view_b.alpha_mode != vsscope_proto::AlphaMode::None
                     || view_b.plane_mode == vsscope_proto::PlaneViewMode::Alpha
                 {
-                    session.get_alpha_frame(output_b, frame_b).ok().flatten()
+                    fetch_cached_alpha_frame(&session, &mut alpha_cache, generation, output_b, frame_b)
                 } else {
                     None
                 };
@@ -774,7 +844,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     },
                 };
-                let alpha = session.get_alpha_frame(output_index, frame_number).ok().flatten();
+                let alpha = fetch_cached_alpha_frame(&session, &mut alpha_cache, generation, output_index, frame_number);
                 let sample = frame.sample_pixel(x, y, alpha.as_ref());
                 emit(&WorkerResponse::PixelSampled { request_id, sample })?;
             }
@@ -908,7 +978,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     let alpha = if export_view.alpha_mode != AlphaMode::None
                         || export_view.plane_mode == PlaneViewMode::Alpha
                     {
-                        session.get_alpha_frame(output_index, frame_number).ok().flatten()
+                        fetch_cached_alpha_frame(&session, &mut alpha_cache, generation, output_index, frame_number)
                     } else {
                         None
                     };
@@ -1030,7 +1100,12 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 sample_count,
             } => {
                 let t0 = Instant::now();
-                match autocrop::detect_auto_crop(&session, output_index, sample_count) {
+                cancel_flag.store(false, Ordering::Release);
+                active_req_id.store(request_id, Ordering::Release);
+                let res = autocrop::detect_auto_crop_cancellable(&session, output_index, sample_count, Some(&cancel_flag));
+                active_req_id.store(0, Ordering::Release);
+                cancel_flag.store(false, Ordering::Release);
+                match res {
                     Ok((crop, sampled_frames)) => emit(&WorkerResponse::AutoCropDetected {
                         request_id,
                         crop,
@@ -1055,7 +1130,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 metric,
             } => {
                 let t0 = Instant::now();
-                match analysis::scan_worst_frames(
+                cancel_flag.store(false, Ordering::Release);
+                active_req_id.store(request_id, Ordering::Release);
+                let res = analysis::scan_worst_frames_cancellable(
                     &session,
                     output_a,
                     output_b,
@@ -1065,7 +1142,11 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     skip_intro_pct,
                     skip_outro_pct,
                     &metric,
-                ) {
+                    Some(&cancel_flag),
+                );
+                active_req_id.store(0, Ordering::Release);
+                cancel_flag.store(false, Ordering::Release);
+                match res {
                     Ok(res) => emit(&WorkerResponse::WorstFramesScanned {
                         request_id,
                         sampled_frames: res.sampled_frames,
@@ -1089,14 +1170,20 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 max_spatial_shift,
             } => {
                 let t0 = Instant::now();
-                match analysis::align_clips(
+                cancel_flag.store(false, Ordering::Release);
+                active_req_id.store(request_id, Ordering::Release);
+                let res = analysis::align_clips_cancellable(
                     &session,
                     output_a,
                     output_b,
                     frame_a,
                     max_temporal_offset,
                     max_spatial_shift,
-                ) {
+                    Some(&cancel_flag),
+                );
+                active_req_id.store(0, Ordering::Release);
+                cancel_flag.store(false, Ordering::Release);
+                match res {
                     Ok(res) => emit(&WorkerResponse::ClipsAligned {
                         request_id,
                         frame_offset_b: res.frame_offset_b,
@@ -1131,7 +1218,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 time_sync,
             } => {
                 let t0 = Instant::now();
-                match analysis::sample_comparison_frames(
+                cancel_flag.store(false, Ordering::Release);
+                active_req_id.store(request_id, Ordering::Release);
+                let res = analysis::sample_comparison_frames_cancellable(
                     &session,
                     primary_output,
                     &targets,
@@ -1147,7 +1236,11 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     min_spacing,
                     &exclude_frames,
                     time_sync,
-                ) {
+                    Some(&cancel_flag),
+                );
+                active_req_id.store(0, Ordering::Release);
+                cancel_flag.store(false, Ordering::Release);
+                match res {
                     Ok(res) => emit(&WorkerResponse::ComparisonFramesSampled {
                         request_id,
                         probed_count: res.probed_count,
@@ -1167,7 +1260,12 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 max_edge_lines,
             } => {
                 let t0 = Instant::now();
-                match repair::scan_dirty_edges(&session, output_index, sample_count, max_edge_lines) {
+                cancel_flag.store(false, Ordering::Release);
+                active_req_id.store(request_id, Ordering::Release);
+                let res = repair::scan_dirty_edges_cancellable(&session, output_index, sample_count, max_edge_lines, Some(&cancel_flag));
+                active_req_id.store(0, Ordering::Release);
+                cancel_flag.store(false, Ordering::Release);
+                match res {
                     Ok(report) => emit(&WorkerResponse::DirtyEdgesScanned {
                         request_id,
                         elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
@@ -1188,14 +1286,20 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 max_scan,
             } => {
                 let t0 = Instant::now();
-                match analysis::find_next_marker(
+                cancel_flag.store(false, Ordering::Release);
+                active_req_id.store(request_id, Ordering::Release);
+                let res = analysis::find_next_marker_cancellable(
                     &session,
                     output_index,
                     start_frame,
                     direction,
                     &mode,
                     max_scan,
-                ) {
+                    Some(&cancel_flag),
+                );
+                active_req_id.store(0, Ordering::Release);
+                cancel_flag.store(false, Ordering::Release);
+                match res {
                     Ok(res) => emit(&WorkerResponse::MarkerFound {
                         request_id,
                         frame_number: res.frame_number,
@@ -1212,6 +1316,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
             WorkerRequest::IntrospectPlugins { request_id } => {
                 let t0 = Instant::now();
                 cached_plugins = session.introspect_plugins();
+                cached_plugin_index = Some(diagnostics::PluginSigIndex::build(&cached_plugins));
                 let mut plugins: Vec<PluginDescriptor> = cached_plugins
                     .iter()
                     .map(|p| PluginDescriptor {
@@ -1245,11 +1350,14 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 let t0 = Instant::now();
                 if cached_plugins.is_empty() {
                     cached_plugins = session.introspect_plugins();
+                    cached_plugin_index = None;
                 }
-                let diags = diagnostics::diagnose_script(
+                let idx = cached_plugin_index
+                    .get_or_insert_with(|| diagnostics::PluginSigIndex::build(&cached_plugins));
+                let diags = diagnostics::diagnose_script_with_index(
                     &content,
                     filename.as_deref().unwrap_or("<script.vpy>"),
-                    &cached_plugins,
+                    idx,
                 );
                 emit(&WorkerResponse::ScriptDiagnosed {
                     request_id,
@@ -1257,6 +1365,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     diagnostics: diags,
                 })?;
             }
+            WorkerRequest::CancelOp { .. } => {}
             WorkerRequest::Shutdown => break,
         }
     }

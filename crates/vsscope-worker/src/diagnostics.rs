@@ -9,10 +9,37 @@ struct FuncSigInfo {
     accepts_any_kwarg: bool,
 }
 
+pub struct PluginSigIndex {
+    plugins: HashMap<String, HashMap<String, FuncSigInfo>>,
+}
+
+impl PluginSigIndex {
+    pub fn build(plugins: &[PluginInfo]) -> Self {
+        let mut map: HashMap<String, HashMap<String, FuncSigInfo>> = HashMap::with_capacity(plugins.len());
+        for p in plugins {
+            let funcs = map.entry(p.namespace.clone()).or_default();
+            for f in &p.functions {
+                funcs.insert(f.name.clone(), parse_vsapi_args(&f.arguments));
+            }
+        }
+        Self { plugins: map }
+    }
+}
+
+#[cfg(test)]
 pub fn diagnose_script(
     content: &str,
     filename: &str,
     plugins: &[PluginInfo],
+) -> Vec<ScriptDiagnostic> {
+    let index = PluginSigIndex::build(plugins);
+    diagnose_script_with_index(content, filename, &index)
+}
+
+pub fn diagnose_script_with_index(
+    content: &str,
+    filename: &str,
+    index: &PluginSigIndex,
 ) -> Vec<ScriptDiagnostic> {
     if content.trim().is_empty() {
         return Vec::new();
@@ -36,14 +63,7 @@ pub fn diagnose_script(
         return diagnostics;
     }
 
-    // Build lookup map of loaded VSAPI plugin namespaces -> function names -> parameter signatures.
-    let mut plugin_map: HashMap<&str, HashMap<&str, FuncSigInfo>> = HashMap::with_capacity(plugins.len());
-    for p in plugins {
-        let funcs = plugin_map.entry(p.namespace.as_str()).or_default();
-        for f in &p.functions {
-            funcs.insert(f.name.as_str(), parse_vsapi_args(&f.arguments));
-        }
-    }
+    let plugin_map = &index.plugins;
 
     // Token-level check automatically ignores comments and non-logical newlines inside parentheses.
     let tokens: Vec<(Tok, usize, usize)> = lexer::lex(content, Mode::Module)
@@ -189,7 +209,7 @@ pub fn diagnose_script(
                             } else {
                                 let (line, col) = offset_to_line_col(content, &line_starts, tokens[i + 4].1);
                                 let (_, end_col) = offset_to_line_col(content, &line_starts, tokens[i + 4].2);
-                                let suggestion = find_closest_match(func_name, funcs.keys().copied());
+                                let suggestion = find_closest_match(func_name, funcs.keys().map(String::as_str));
                                 diagnostics.push(ScriptDiagnostic {
                                     line,
                                     column: col,
@@ -244,7 +264,7 @@ pub fn diagnose_script(
                 } else {
                     let (line, col) = offset_to_line_col(content, &line_starts, tokens[i + 2].1);
                     let (_, end_col) = offset_to_line_col(content, &line_starts, tokens[i + 2].2);
-                    let suggestion = find_closest_match(func_name, funcs.keys().copied());
+                    let suggestion = find_closest_match(func_name, funcs.keys().map(String::as_str));
                     diagnostics.push(ScriptDiagnostic {
                         line,
                         column: col,

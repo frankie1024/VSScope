@@ -60,12 +60,14 @@ impl LinuxDmaBufAllocator {
 
         let image = unsafe { device.create_image(&img_info, None)? };
         let reqs = unsafe { device.get_image_memory_requirements(image) };
-        let mem_type = crate::find_memory_type(
+        let Some(mem_type) = crate::find_memory_type(
             mem_props,
             reqs.memory_type_bits,
             vk::MemoryPropertyFlags::DEVICE_LOCAL,
-        )
-        .ok_or(GpuError::NoMemoryType)?;
+        ) else {
+            unsafe { device.destroy_image(image, None); }
+            return Err(GpuError::NoMemoryType);
+        };
 
         let mut export_info = vk::ExportMemoryAllocateInfo::default()
             .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);

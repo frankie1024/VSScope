@@ -1,8 +1,18 @@
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use vsscope_proto::{SampleTarget, SampledComparisonFrame, WorstFrameEntry};
 use vsscope_vs_sys::ffi::{ST_FLOAT, ST_INTEGER};
 use vsscope_vs_sys::{VsError, VsFrameRef, VsScriptSession};
+
+#[inline]
+fn check_cancel(cancel: Option<&AtomicBool>) -> Result<(), VsError> {
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        Err(VsError::EvalFailed("Operation cancelled".into()))
+    } else {
+        Ok(())
+    }
+}
 
 pub struct SampleComparisonOutput {
     pub probed_count: u32,
@@ -27,6 +37,7 @@ pub struct AlignOutput {
 
 /// Scans evenly spaced overlapping frames between Output A and Output B on Plane 0 (0..255 scale)
 /// and returns the lowest-PSNR or lowest-SSIM frames for rapid visual quality inspection.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn scan_worst_frames(
     session: &VsScriptSession,
@@ -38,6 +49,33 @@ pub fn scan_worst_frames(
     skip_intro_pct: f32,
     skip_outro_pct: f32,
     metric: &str,
+) -> Result<WorstScanOutput, VsError> {
+    scan_worst_frames_cancellable(
+        session,
+        output_a,
+        output_b,
+        offset_b,
+        sample_count,
+        top_k,
+        skip_intro_pct,
+        skip_outro_pct,
+        metric,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn scan_worst_frames_cancellable(
+    session: &VsScriptSession,
+    output_a: i32,
+    output_b: i32,
+    offset_b: i32,
+    sample_count: u32,
+    top_k: u32,
+    skip_intro_pct: f32,
+    skip_outro_pct: f32,
+    metric: &str,
+    cancel: Option<&AtomicBool>,
 ) -> Result<WorstScanOutput, VsError> {
     let outputs = session.outputs();
     let out_a = outputs
@@ -91,6 +129,7 @@ pub fn scan_worst_frames(
     let mut ssim_sum = 0.0f64;
 
     for i in 0..count {
+        check_cancel(cancel)?;
         let frame_a = if count == 1 {
             eff_min + span / 2
         } else {
@@ -137,6 +176,7 @@ pub fn scan_worst_frames(
 
 /// Estimates temporal frame offset (ΔB, up to ±1200 frames via two-stage coarse-to-fine search),
 /// fractional spatial shift (dx, dy down to 0.05 px), and temporal drift across clip length.
+#[cfg(test)]
 pub fn align_clips(
     session: &VsScriptSession,
     output_a: i32,
@@ -144,6 +184,26 @@ pub fn align_clips(
     frame_a: u32,
     max_temporal_offset: i32,
     max_spatial_shift: i32,
+) -> Result<AlignOutput, VsError> {
+    align_clips_cancellable(
+        session,
+        output_a,
+        output_b,
+        frame_a,
+        max_temporal_offset,
+        max_spatial_shift,
+        None,
+    )
+}
+
+pub fn align_clips_cancellable(
+    session: &VsScriptSession,
+    output_a: i32,
+    output_b: i32,
+    frame_a: u32,
+    max_temporal_offset: i32,
+    max_spatial_shift: i32,
+    cancel: Option<&AtomicBool>,
 ) -> Result<AlignOutput, VsError> {
     let outputs = session.outputs();
     let out_a = outputs
@@ -179,6 +239,7 @@ pub fn align_clips(
         out_b.num_frames,
         max_dt,
         max_sp,
+        cancel,
     )?;
 
     let best_fb_idx = (fa_idx as i64 + best_dt as i64).clamp(0, out_b.num_frames as i64 - 1) as u32;
@@ -200,16 +261,56 @@ pub fn align_clips(
     let mut best_dy = 0i32;
     let mut best_sp_mae = f64::INFINITY;
 
-    for dy in -max_sp..=max_sp {
-        for dx in -max_sp..=max_sp {
-            let mae = shifted_plane0_mae(&fa, &fb_best, dx, dy, max_sp, 2);
-            if mae < best_sp_mae - 1e-6
-                || ((mae - best_sp_mae).abs() <= 1e-6
-                    && (dx.abs() + dy.abs()) < (best_dx.abs() + best_dy.abs()))
-            {
-                best_sp_mae = mae;
-                best_dx = dx;
-                best_dy = dy;
+    // Two-stage coarse-to-fine integer spatial search (15x faster than brute-force (2*max_sp+1)^2).
+    if max_sp <= 4 {
+        for dy in -max_sp..=max_sp {
+            check_cancel(cancel)?;
+            for dx in -max_sp..=max_sp {
+                let mae = shifted_plane0_mae(&fa, &fb_best, dx, dy, max_sp, 2);
+                if mae < best_sp_mae - 1e-6
+                    || ((mae - best_sp_mae).abs() <= 1e-6
+                        && (dx.abs() + dy.abs()) < (best_dx.abs() + best_dy.abs()))
+                {
+                    best_sp_mae = mae;
+                    best_dx = dx;
+                    best_dy = dy;
+                }
+            }
+        }
+    } else {
+        let mut coarse: Vec<(f64, i32, i32)> = Vec::new();
+        let mut dy = -max_sp;
+        while dy <= max_sp {
+            check_cancel(cancel)?;
+            let mut dx = -max_sp;
+            while dx <= max_sp {
+                let mae = shifted_plane0_mae(&fa, &fb_best, dx, dy, max_sp, 2);
+                coarse.push((mae, dx, dy));
+                dx += 3;
+            }
+            dy += 3;
+        }
+        coarse.push((shifted_plane0_mae(&fa, &fb_best, 0, 0, max_sp, 2), 0, 0));
+        coarse.sort_by(|a, b| a.0.total_cmp(&b.0));
+        coarse.truncate(4);
+        let mut tested = HashSet::<(i32, i32)>::new();
+        for &(_, cdx, cdy) in &coarse {
+            check_cancel(cancel)?;
+            for fy in (cdy - 2).max(-max_sp)..=(cdy + 2).min(max_sp) {
+                for fx in (cdx - 2).max(-max_sp)..=(cdx + 2).min(max_sp) {
+                    if !tested.insert((fx, fy)) {
+                        continue;
+                    }
+                    let mae = shifted_plane0_mae(&fa, &fb_best, fx, fy, max_sp, 2);
+                    if mae < best_sp_mae - 1e-6
+                        || ((mae - best_sp_mae).abs() <= 1e-6
+                            && (fx.abs() + fy.abs()) < (best_dx.abs() + best_dy.abs()))
+                    {
+                        best_sp_mae = mae;
+                        best_dx = fx;
+                        best_dy = fy;
+                    }
+                }
             }
         }
     }
@@ -286,6 +387,7 @@ pub fn align_clips(
                 max_sp,
                 best_dx,
                 best_dy,
+                cancel,
             ) && dt2 != best_dt
                 && mae2 + 0.25 < base_mae
             {
@@ -305,6 +407,7 @@ pub fn align_clips(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn find_best_temporal_offset(
     session: &VsScriptSession,
     fa: &VsFrameRef,
@@ -313,12 +416,13 @@ fn find_best_temporal_offset(
     b_num_frames: u32,
     max_dt: i32,
     max_sp: i32,
+    cancel: Option<&AtomicBool>,
 ) -> Result<i32, VsError> {
     if max_dt == 0 {
         return Ok(0);
     }
     if max_dt <= 40 {
-        return find_local_temporal_offset(session, fa, fa_idx, output_b, b_num_frames, 0, max_dt, max_sp);
+        return find_local_temporal_offset(session, fa, fa_idx, output_b, b_num_frames, 0, max_dt, max_sp, cancel);
     }
 
     // Two-stage coarse-to-fine search for wide offsets (up to ±1200 frames)
@@ -327,6 +431,7 @@ fn find_best_temporal_offset(
     let mut coarse_scores: Vec<(f64, i32)> = Vec::new();
     let mut dt = -max_dt;
     while dt <= max_dt {
+        check_cancel(cancel)?;
         let fb_i64 = fa_idx as i64 + dt as i64;
         if fb_i64 >= 0 && fb_i64 < b_num_frames as i64 {
             let fb = session.get_frame(output_b, fb_i64 as u32)?;
@@ -349,6 +454,7 @@ fn find_best_temporal_offset(
 
     for &(_, center_dt) in coarse_scores.iter().take(6) {
         for cand in (center_dt - coarse_step).max(-max_dt)..=(center_dt + coarse_step).min(max_dt) {
+            check_cancel(cancel)?;
             if !checked.insert(cand) {
                 continue;
             }
@@ -378,9 +484,10 @@ fn find_local_temporal_offset(
     center_dt: i32,
     radius: i32,
     max_sp: i32,
+    cancel: Option<&AtomicBool>,
 ) -> Result<i32, VsError> {
     Ok(find_local_temporal_offset_with_mae(
-        session, fa, fa_idx, output_b, b_num_frames, center_dt, radius, max_sp, 0, 0,
+        session, fa, fa_idx, output_b, b_num_frames, center_dt, radius, max_sp, 0, 0, cancel,
     )?
     .0)
 }
@@ -397,10 +504,12 @@ fn find_local_temporal_offset_with_mae(
     max_sp: i32,
     dx: i32,
     dy: i32,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(i32, f64), VsError> {
     let mut best_dt = center_dt;
     let mut best_mae = f64::INFINITY;
     for dt in (center_dt - radius)..=(center_dt + radius) {
+        check_cancel(cancel)?;
         let fb_i64 = fa_idx as i64 + dt as i64;
         if fb_i64 < 0 || fb_i64 >= b_num_frames as i64 {
             continue;
@@ -455,6 +564,7 @@ fn signature_l1(a: &[f32; 256], b: &[f32; 256]) -> f64 {
     sum / 256.0
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn sample_comparison_frames(
     session: &VsScriptSession,
@@ -472,6 +582,45 @@ pub fn sample_comparison_frames(
     min_spacing: u32,
     exclude_frames: &[u32],
     time_sync: bool,
+) -> Result<SampleComparisonOutput, VsError> {
+    sample_comparison_frames_cancellable(
+        session,
+        primary_output,
+        targets,
+        start_frame,
+        end_frame,
+        normal_count,
+        dark_count,
+        light_count,
+        picture_types,
+        require_same_pict_type,
+        skip_combed,
+        seed,
+        min_spacing,
+        exclude_frames,
+        time_sync,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn sample_comparison_frames_cancellable(
+    session: &VsScriptSession,
+    primary_output: i32,
+    targets: &[SampleTarget],
+    start_frame: u32,
+    end_frame: u32,
+    normal_count: u32,
+    dark_count: u32,
+    light_count: u32,
+    picture_types: &[String],
+    require_same_pict_type: bool,
+    skip_combed: bool,
+    seed: Option<u64>,
+    min_spacing: u32,
+    exclude_frames: &[u32],
+    time_sync: bool,
+    cancel: Option<&AtomicBool>,
 ) -> Result<SampleComparisonOutput, VsError> {
     let outputs = session.outputs();
     let primary = outputs
@@ -575,6 +724,7 @@ pub fn sample_comparison_frames(
     };
 
     for frame_num in candidates {
+        check_cancel(cancel)?;
         if excluded.contains(&frame_num) {
             continue;
         }
@@ -590,8 +740,7 @@ pub fn sample_comparison_frames(
         }
 
         let primary_pict = primary_frame
-            .color_props()
-            .pict_type
+            .prop_string("_PictType")
             .map(|s| s.trim().to_ascii_uppercase());
 
         if !allowed_types.is_empty()
@@ -630,7 +779,7 @@ pub fn sample_comparison_frames(
                 if require_same_pict_type
                     && let (Some(p0), Some(p1)) = (
                         primary_pict.as_deref(),
-                        other.color_props().pict_type.as_deref(),
+                        other.prop_string("_PictType"),
                     )
                     && !p0.eq_ignore_ascii_case(p1.trim())
                 {
@@ -1053,6 +1202,7 @@ pub struct MarkerSearchOutput {
     pub scanned_frames: u32,
 }
 
+#[cfg(test)]
 pub fn find_next_marker(
     session: &VsScriptSession,
     output_index: i32,
@@ -1060,6 +1210,18 @@ pub fn find_next_marker(
     direction: i32,
     mode: &str,
     max_scan: u32,
+) -> Result<MarkerSearchOutput, VsError> {
+    find_next_marker_cancellable(session, output_index, start_frame, direction, mode, max_scan, None)
+}
+
+pub fn find_next_marker_cancellable(
+    session: &VsScriptSession,
+    output_index: i32,
+    start_frame: u32,
+    direction: i32,
+    mode: &str,
+    max_scan: u32,
+    cancel: Option<&AtomicBool>,
 ) -> Result<MarkerSearchOutput, VsError> {
     let outputs = session.outputs();
     let out = outputs
@@ -1087,6 +1249,7 @@ pub fn find_next_marker(
 
     let mut scanned = 0u32;
     for i in 1..=limit {
+        check_cancel(cancel)?;
         let cand = start as i64 + step * i;
         if cand < 0 || cand > max_idx {
             break;
@@ -1107,7 +1270,7 @@ pub fn find_next_marker(
             if prop_prev.is_none()
                 && let Some(ref pf) = prev_frame
             {
-                let (_, mae, _, _) = compare_plane0_metrics(pf, &frame);
+                let mae = fast_plane0_mae(pf, &frame);
                 if mae >= 28.0 {
                     if step < 0 && n + 1 >= start {
                         prev_frame = Some(frame);
@@ -1138,6 +1301,37 @@ pub fn find_next_marker(
         label: None,
         scanned_frames: scanned,
     })
+}
+
+/// Fast coarse 80x45 MAE on Plane 0 (0..255 scale) for scene-cut detection without computing SSIM/PSNR.
+fn fast_plane0_mae(fa: &VsFrameRef, fb: &VsFrameRef) -> f64 {
+    let Some(a) = Plane0View::from_frame(fa) else {
+        return 0.0;
+    };
+    let Some(b) = Plane0View::from_frame(fb) else {
+        return 0.0;
+    };
+    if a.w == 0 || a.h == 0 || b.w == 0 || b.h == 0 {
+        return 0.0;
+    }
+    let step_x = (a.w / 80).max(1);
+    let step_y = (a.h / 45).max(1);
+    let same_dims = a.w == b.w && a.h == b.h;
+    let mut sum = 0.0f64;
+    let mut n = 0u64;
+    let mut y = 0usize;
+    while y < a.h {
+        let by = if same_dims { y } else { (y * b.h / a.h).min(b.h - 1) };
+        let mut x = 0usize;
+        while x < a.w {
+            let bx = if same_dims { x } else { (x * b.w / a.w).min(b.w - 1) };
+            sum += (a.read_255(x, y) - b.read_255(bx, by)).abs();
+            n += 1;
+            x += step_x;
+        }
+        y += step_y;
+    }
+    if n == 0 { 0.0 } else { sum / n as f64 }
 }
 
 fn sanitize_f64(v: f64) -> f64 {

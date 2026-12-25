@@ -639,6 +639,13 @@ public sealed class WorkerClient : IAsyncDisposable
                 }
                 catch (OperationCanceledException)
                 {
+                    // Notify the worker's dedicated stdin reader thread to abort any active long scan immediately.
+                    try
+                    {
+                        proc.StandardInput.WriteLine("{\"type\":\"cancel_op\",\"request_id\":0}");
+                        proc.StandardInput.Flush();
+                    }
+                    catch { }
                     _pendingDrain = readTask;
                     throw;
                 }
@@ -761,6 +768,7 @@ public sealed class WorkerClient : IAsyncDisposable
             if (acquired)
             {
                 _gate.Release();
+                _gate.Dispose();
             }
         }
     }

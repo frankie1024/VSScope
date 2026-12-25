@@ -1,12 +1,23 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use vsscope_proto::CropRect;
 use vsscope_vs_sys::ffi::{CF_RGB, ST_FLOAT, ST_INTEGER};
 use vsscope_vs_sys::{VsError, VsFrameRef, VsScriptSession};
 
 /// Conservative black-border auto-crop across evenly sampled frames directly on raw Plane 0.
+#[cfg(test)]
 pub fn detect_auto_crop(
     session: &VsScriptSession,
     output_index: i32,
     sample_count: u32,
+) -> Result<(CropRect, u32), VsError> {
+    detect_auto_crop_cancellable(session, output_index, sample_count, None)
+}
+
+pub fn detect_auto_crop_cancellable(
+    session: &VsScriptSession,
+    output_index: i32,
+    sample_count: u32,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(CropRect, u32), VsError> {
     let out = session
         .outputs()
@@ -31,6 +42,9 @@ pub fn detect_auto_crop(
     let mut sampled = 0u32;
 
     for i in 0..count {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err(VsError::EvalFailed("Operation cancelled".into()));
+        }
         let frame_num = if count == 1 {
             margin + span / 2
         } else {
@@ -74,6 +88,63 @@ pub fn detect_auto_crop(
         bottom: (min_bottom / mod_y) * mod_y,
     };
     Ok((crop, sampled))
+}
+
+/// Computes conservative black-border auto-crop over an already-decoded batch of frames
+/// (avoids decoding frames twice in `scan_dirty_edges`).
+pub fn detect_auto_crop_from_frames(
+    frames: &[VsFrameRef],
+    subsampling_w: u32,
+    subsampling_h: u32,
+) -> (CropRect, u32) {
+    let mut min_left = u32::MAX;
+    let mut min_right = u32::MAX;
+    let mut min_top = u32::MAX;
+    let mut min_bottom = u32::MAX;
+    let mut min_frame_w = u32::MAX;
+    let mut min_frame_h = u32::MAX;
+    let mut sampled = 0u32;
+
+    for frame in frames {
+        let fw = frame.width(0);
+        let fh = frame.height(0);
+        if fw < 16 || fh < 16 {
+            continue;
+        }
+        min_frame_w = min_frame_w.min(fw);
+        min_frame_h = min_frame_h.min(fh);
+        let Some(c) = detect_frame_black_borders(frame) else {
+            continue;
+        };
+        min_left = min_left.min(c.left);
+        min_right = min_right.min(c.right);
+        min_top = min_top.min(c.top);
+        min_bottom = min_bottom.min(c.bottom);
+        sampled += 1;
+
+        if min_left == 0 && min_right == 0 && min_top == 0 && min_bottom == 0 {
+            break;
+        }
+    }
+
+    if sampled == 0
+        || min_left.saturating_add(min_right) >= min_frame_w
+        || min_top.saturating_add(min_bottom) >= min_frame_h
+    {
+        return (CropRect::default(), sampled);
+    }
+
+    let mod_x = 1u32 << subsampling_w.min(3);
+    let mod_y = 1u32 << subsampling_h.min(3);
+    (
+        CropRect {
+            left: (min_left / mod_x) * mod_x,
+            right: (min_right / mod_x) * mod_x,
+            top: (min_top / mod_y) * mod_y,
+            bottom: (min_bottom / mod_y) * mod_y,
+        },
+        sampled,
+    )
 }
 
 fn detect_frame_black_borders(frame: &VsFrameRef) -> Option<CropRect> {

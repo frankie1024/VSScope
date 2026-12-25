@@ -158,7 +158,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         } else {
             let d = abs(b - a);
             let peak = clamp(max(max(d.r, d.g), d.b), 0.0, 1.0);
-            let mag = select(peak * gain, boost_gamma_f(peak), is_boost);
+            var mag: f32;
+            if (is_boost) {
+                mag = boost_gamma_f(peak);
+            } else {
+                mag = peak * gain;
+            }
             rgb = turbo_colormap(mag);
         }
     } else {

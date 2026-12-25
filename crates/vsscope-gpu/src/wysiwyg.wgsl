@@ -237,6 +237,18 @@ fn pq_to_nits(v: vec3<f32>) -> vec3<f32> {
     return pow(num / den, vec3<f32>(1.0 / m1)) * 10000.0;
 }
 
+fn pq_to_nits_scalar(v: f32) -> f32 {
+    let m1 = 0.1593017578125;
+    let m2 = 78.84375;
+    let c1 = 0.8359375;
+    let c2 = 18.8515625;
+    let c3 = 18.6875;
+    let vp = pow(max(v, 0.0), 1.0 / m2);
+    let num = max(vp - c1, 0.0);
+    let den = max(c2 - c3 * vp, 1e-6);
+    return pow(num / den, 1.0 / m1) * 10000.0;
+}
+
 fn nits_to_pq(nits: f32) -> f32 {
     let m1 = 0.1593017578125;
     let m2 = 78.84375;
@@ -593,7 +605,12 @@ fn main(
 
     if (u.tone_map_mode != 0u && u.plane_mode == 0u && u.display_filter != 4u && (u.transfer == 16 || u.transfer == 18)) {
         let is_hlg = u.transfer == 18;
-        let nits_rgb = select(pq_to_nits(rgb), hlg_to_nits(rgb), is_hlg);
+        var nits_rgb: vec3<f32>;
+        if (is_hlg) {
+            nits_rgb = hlg_to_nits(rgb);
+        } else {
+            nits_rgb = pq_to_nits(rgb);
+        }
         let peak_dst = clamp(u.target_peak_nits, 50.0, 1000.0);
         let peak_src = select(
             max(select(1000.0, u.source_peak_nits, u.source_peak_nits > 1.0), peak_dst),
@@ -609,7 +626,7 @@ fn main(
             var mapped_rgb = nits_rgb;
             if (u.tone_map_mode == 1u) {
                 let mapped_pq = bt2390_eetf(nits_to_pq(max_c), nits_to_pq(peak_src), nits_to_pq(peak_dst));
-                mapped_rgb = nits_rgb * (pq_to_nits(vec3<f32>(mapped_pq)).x / max_c);
+                mapped_rgb = nits_rgb * (pq_to_nits_scalar(mapped_pq) / max_c);
             } else if (u.tone_map_mode == 2u) {
                 let mapped_norm = mobius_tonemap(max_c / peak_dst, peak_src / peak_dst);
                 mapped_rgb = nits_rgb * ((mapped_norm * peak_dst) / max_c);
