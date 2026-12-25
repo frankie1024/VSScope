@@ -648,7 +648,7 @@
                        FontSize="11.5"
                        Foreground="{DynamicResource SubtleTextBrush}"
                        Text="/ 0"
-                       Width="76"
+                       Width="104"
                        TextTrimming="CharacterEllipsis"
                        VerticalAlignment="Center" />
           </StackPanel>
@@ -658,37 +658,42 @@
           </Button>
         </Grid>
 
-        <!-- Sub-Row 1: Balanced 3-Zone FE Borderless Command Deck (Responsive across 920px-3840px & all DPI) -->
+        <!-- Sub-Row 1: Balanced 3-Zone Uniform 32px Command Deck (Responsive across 920px-3840px & all DPI) -->
         <Border x:Name="PrimaryDeckBorder"
                 Grid.Row="1"
                 BorderBrush="{DynamicResource CardBorderBrush}"
                 BorderThickness="0,1,0,0"
-                Padding="10,4">
+                Padding="10,6">
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
             <!-- Left Zone: Transport + Speed + Step + Compact Chapters Menu -->
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
-              <Button x:Name="FirstFrameBtn" Classes="iconBtn" Width="26" Height="28" Click="OnFirstFrameClicked">
-                <ui:SymbolIcon Symbol="Previous" FontSize="12" />
-              </Button>
-              <Button x:Name="StepBackBtn" Classes="iconBtn" Width="26" Height="28" Click="OnStepBackClicked">
-                <ui:SymbolIcon Symbol="Back" FontSize="12" />
-              </Button>
-              <Button x:Name="PlayPauseButton" Classes="iconBtn" Width="30" Height="28" Click="OnPlayPauseClicked">
-                <ui:SymbolIcon x:Name="PlayPauseIcon" Symbol="Play" FontSize="13" />
-              </Button>
-              <Button x:Name="StepForwardBtn" Classes="iconBtn" Width="26" Height="28" Click="OnStepForwardClicked">
-                <ui:SymbolIcon Symbol="Forward" FontSize="12" />
-              </Button>
-              <Button x:Name="LastFrameBtn" Classes="iconBtn" Width="26" Height="28" Click="OnLastFrameClicked">
-                <ui:SymbolIcon Symbol="Next" FontSize="12" />
-              </Button>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Border Classes="segTrack">
+                <StackPanel Orientation="Horizontal" Spacing="1">
+                  <Button x:Name="FirstFrameBtn" Classes="deckTool" Width="28" Click="OnFirstFrameClicked">
+                    <ui:SymbolIcon Symbol="Previous" FontSize="13" />
+                  </Button>
+                  <Button x:Name="StepBackBtn" Classes="deckTool" Width="28" Click="OnStepBackClicked">
+                    <ui:SymbolIcon Symbol="Back" FontSize="13" />
+                  </Button>
+                  <Button x:Name="PlayPauseButton" Classes="deckTool" Width="34" Click="OnPlayPauseClicked">
+                    <ui:SymbolIcon x:Name="PlayPauseIcon" Symbol="Play" FontSize="14" />
+                  </Button>
+                  <Button x:Name="StepForwardBtn" Classes="deckTool" Width="28" Click="OnStepForwardClicked">
+                    <ui:SymbolIcon Symbol="Forward" FontSize="13" />
+                  </Button>
+                  <Button x:Name="LastFrameBtn" Classes="deckTool" Width="28" Click="OnLastFrameClicked">
+                    <ui:SymbolIcon Symbol="Next" FontSize="13" />
+                  </Button>
+                </StackPanel>
+              </Border>
+
               <DropDownButton x:Name="PlaybackSpeedDropDown"
-                              Classes="subtle"
+                              Classes="deckSurface"
                               Content="1×"
-                              Padding="4,2"
-                              Width="54"
+                              Padding="8,0"
+                              Width="58"
                               FontFamily="{StaticResource AppMonoFont}"
-                              FontSize="11.5">
+                              FontSize="12">
                 <DropDownButton.Flyout>
                   <MenuFlyout Placement="TopEdgeAlignedLeft">
                     <MenuItem Header="0.25×" Tag="0.25" Click="OnPlaybackSpeedClicked" />
@@ -701,15 +706,13 @@
                 </DropDownButton.Flyout>
               </DropDownButton>
 
-              <Border Width="1" Height="16" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
-
-              <NumericUpDown x:Name="StepSizeBox" Classes="compact" Width="52" Minimum="1" Maximum="10000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" FontFamily="{StaticResource AppMonoFont}" ValueChanged="OnStepSizeChanged" />
-              <Button x:Name="StepUnitToggleBtn" Classes="subtle" Content="f" Padding="0,2" Width="28" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Click="OnStepUnitToggled" />
-
-              <Border Width="1" Height="16" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
+              <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                <NumericUpDown x:Name="StepSizeBox" Classes="compact" Height="32" Width="52" Minimum="1" Maximum="10000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" FontFamily="{StaticResource AppMonoFont}" ValueChanged="OnStepSizeChanged" />
+                <Button x:Name="StepUnitToggleBtn" Classes="deckSurface" Content="f" Padding="0" Width="30" FontFamily="{StaticResource AppMonoFont}" FontSize="12" Click="OnStepUnitToggled" />
+              </StackPanel>
 
               <!-- Compact Fixed-Width Chapters Flyout (zero layout shift on chapter switch) -->
-              <DropDownButton x:Name="ChaptersDropDownBtn" Classes="subtle" Width="76" Padding="6,3">
+              <DropDownButton x:Name="ChaptersDropDownBtn" Classes="deckSurface" Width="78" Padding="8,0">
                 <TextBlock x:Name="ChaptersDropDownLabel" Text="Chapters" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 <DropDownButton.Flyout>
                   <Flyout Placement="TopEdgeAlignedLeft">
@@ -750,44 +753,46 @@
 
             <!-- Center Zone: Fixed-Width Output Switcher + Fixed-Cell Segmented Compare + Pin Snapshot -->
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-              <ComboBox x:Name="OutputSelectorComboBox" Classes="compact" Width="156" HorizontalContentAlignment="Left" SelectionChanged="OnOutputSelectionChanged" />
+              <ComboBox x:Name="OutputSelectorComboBox" Classes="compact" Height="32" Width="156" HorizontalContentAlignment="Left" SelectionChanged="OnOutputSelectionChanged" />
 
               <Border Classes="segTrack">
                 <StackPanel Orientation="Horizontal" Spacing="1">
-                  <ToggleButton x:Name="SegCompareSingle" Classes="segItem" MinWidth="44" Content="Single" IsChecked="True" Tag="single" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareWipe" Classes="segItem" MinWidth="44" Content="Wipe" Tag="wipe" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareSbs" Classes="segItem" MinWidth="44" Content="SxS" Tag="side_by_side" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareDiff" Classes="segItem" MinWidth="44" Content="Diff" Tag="difference" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareBlink" Classes="segItem" MinWidth="44" Content="Blink" Tag="blink" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareSingle" Classes="segItem" MinWidth="46" Content="Single" IsChecked="True" Tag="single" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareWipe" Classes="segItem" MinWidth="46" Content="Wipe" Tag="wipe" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareSbs" Classes="segItem" MinWidth="46" Content="SxS" Tag="side_by_side" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareDiff" Classes="segItem" MinWidth="46" Content="Diff" Tag="difference" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareBlink" Classes="segItem" MinWidth="46" Content="Blink" Tag="blink" Click="OnCompareSegmentClicked" />
                 </StackPanel>
               </Border>
 
-              <Button x:Name="PinSnapshotButton" Classes="iconBtn" Width="28" Height="28" Click="OnPinSnapshotClicked">
-                <ui:SymbolIcon Symbol="Pin" FontSize="14" />
+              <Button x:Name="PinSnapshotButton" Classes="deckSurface" Width="34" Padding="0" Click="OnPinSnapshotClicked">
+                <ui:SymbolIcon Symbol="Pin" FontSize="15" />
               </Button>
             </StackPanel>
 
-            <!-- Right Zone: Precision Tools + View + Zoom + Export + Reload + Fullscreen + Collapse -->
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
-              <ToggleButton x:Name="LoupeToggleButton" Classes="iconBtn" Width="28" Height="28" Click="OnLoupeToggled">
-                <ui:SymbolIcon Symbol="Zoom" FontSize="14" />
-              </ToggleButton>
-              <ToggleButton x:Name="PipetteToggleButton" Classes="iconBtn" Width="28" Height="28" Click="OnPipetteToggled">
-                <PathIcon Width="13" Height="13" Data="M20.71,5.63 L18.37,3.29 C17.98,2.9 17.35,2.9 16.96,3.29 L13.84,6.41 L11.91,4.5 L10.5,5.91 L11.92,7.33 L3,16.25 V21 H7.75 L16.67,12.08 L18.09,13.5 L19.5,12.09 L17.58,10.17 L20.71,7.04 C21.1,6.65 21.1,6.02 20.71,5.63 Z M6.92,19 L5,17.08 L13.06,9.02 L14.98,10.94 L6.92,19 Z" />
-              </ToggleButton>
-              <ToggleButton x:Name="CropToggleButton" Classes="iconBtn" Width="28" Height="28" Click="OnCropToggled">
-                <ui:SymbolIcon Symbol="Cut" FontSize="14" />
-              </ToggleButton>
-              <ToggleButton x:Name="PropsToggleButton" Classes="iconBtn" Width="28" Height="28" Click="OnPropsToggled">
-                <ui:SymbolIcon Symbol="List" FontSize="14" />
-              </ToggleButton>
-              <ToggleButton x:Name="FrameInfoHudToggleButton" Classes="iconBtn" Width="28" Height="28" Click="OnFrameInfoHudToggled">
-                <PathIcon Width="14" Height="14" Data="M12,2 C6.48,2 2,6.48 2,12 C2,17.52 6.48,22 12,22 C17.52,22 22,17.52 22,12 C22,6.48 17.52,2 12,2 Z M12,20.5 C7.31,20.5 3.5,16.69 3.5,12 C3.5,7.31 7.31,3.5 12,3.5 C16.69,3.5 20.5,7.31 20.5,12 C20.5,16.69 16.69,20.5 12,20.5 Z M11.2,7 H12.8 V8.7 H11.2 Z M11.2,10.3 H12.8 V17 H11.2 Z" />
-              </ToggleButton>
+            <!-- Right Zone: Grouped 32px Precision Tools + View + Zoom + Export + Window Actions -->
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Border Classes="segTrack">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                  <ToggleButton x:Name="LoupeToggleButton" Classes="deckTool" Click="OnLoupeToggled">
+                    <ui:SymbolIcon Symbol="Zoom" FontSize="15" />
+                  </ToggleButton>
+                  <ToggleButton x:Name="PipetteToggleButton" Classes="deckTool" Click="OnPipetteToggled">
+                    <PathIcon Width="15" Height="15" Data="M20.71,5.63 L18.37,3.29 C17.98,2.9 17.35,2.9 16.96,3.29 L13.84,6.41 L11.91,4.5 L10.5,5.91 L11.92,7.33 L3,16.25 V21 H7.75 L16.67,12.08 L18.09,13.5 L19.5,12.09 L17.58,10.17 L20.71,7.04 C21.1,6.65 21.1,6.02 20.71,5.63 Z M6.92,19 L5,17.08 L13.06,9.02 L14.98,10.94 L6.92,19 Z" />
+                  </ToggleButton>
+                  <ToggleButton x:Name="CropToggleButton" Classes="deckTool" Click="OnCropToggled">
+                    <ui:SymbolIcon Symbol="Cut" FontSize="15" />
+                  </ToggleButton>
+                  <ToggleButton x:Name="PropsToggleButton" Classes="deckTool" Click="OnPropsToggled">
+                    <ui:SymbolIcon Symbol="List" FontSize="15" />
+                  </ToggleButton>
+                  <ToggleButton x:Name="FrameInfoHudToggleButton" Classes="deckTool" Click="OnFrameInfoHudToggled">
+                    <PathIcon Width="15" Height="15" Data="M12,2.5 C6.75,2.5 2.5,6.75 2.5,12 C2.5,17.25 6.75,21.5 12,21.5 C17.25,21.5 21.5,17.25 21.5,12 C21.5,6.75 17.25,2.5 12,2.5 Z M12,20.2 C7.47,20.2 3.8,16.53 3.8,12 C3.8,7.47 7.47,3.8 12,3.8 C16.53,3.8 20.2,7.47 20.2,12 C20.2,16.53 16.53,20.2 12,20.2 Z M11.35,7.3 H12.65 V8.7 H11.35 Z M11.35,10.4 H12.65 V16.7 H11.35 Z" />
+                  </ToggleButton>
+                </StackPanel>
+              </Border>
 
-              <Border Width="1" Height="16" Margin="4,0" Background="{DynamicResource CardBorderBrush}" />
-
-              <DropDownButton x:Name="ViewMenuDropDown" Classes="subtle" Width="66" Padding="6,3">
+              <DropDownButton x:Name="ViewMenuDropDown" Classes="deckSurface" Width="74" Padding="9,0">
                 <StackPanel Orientation="Horizontal" Spacing="4">
                   <Ellipse x:Name="ViewActiveDot" Width="6" Height="6" Fill="{DynamicResource AppWarningBrush}" IsVisible="False" VerticalAlignment="Center" />
                   <TextBlock x:Name="ViewMenuLabel" Text="View" FontSize="12" VerticalAlignment="Center" />
@@ -872,7 +877,7 @@
                 </DropDownButton.Flyout>
               </DropDownButton>
 
-              <DropDownButton x:Name="ZoomDropDownButton" Classes="subtle" Width="88" Padding="6,3" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5">
+              <DropDownButton x:Name="ZoomDropDownButton" Classes="deckSurface" Width="98" Padding="9,0" FontFamily="{StaticResource AppMonoFont}" FontSize="12">
                 <TextBlock x:Name="ZoomDropDownLabel" Text="Fit" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 <DropDownButton.Flyout>
                   <MenuFlyout Placement="TopEdgeAlignedRight">
@@ -885,8 +890,8 @@
                 </DropDownButton.Flyout>
               </DropDownButton>
 
-              <SplitButton x:Name="SaveExportSplitBtn" Classes="subtle" Padding="5,3" Click="OnSavePngClicked">
-                <ui:SymbolIcon Symbol="SaveLocal" FontSize="14" />
+              <SplitButton x:Name="SaveExportSplitBtn" Classes="deckSurface" Padding="9,0" Click="OnSavePngClicked">
+                <ui:SymbolIcon Symbol="SaveLocal" FontSize="15" />
                 <SplitButton.Flyout>
                   <MenuFlyout Placement="TopEdgeAlignedRight">
                     <MenuItem x:Name="MenuSavePngItem" Header="Save Lossless PNG" InputGesture="S" Click="OnSavePngClicked">
@@ -907,15 +912,19 @@
                 </SplitButton.Flyout>
               </SplitButton>
 
-              <Button x:Name="ReloadScriptBtn" Classes="iconBtn" Width="28" Height="28" Click="OnReloadRequestedClicked">
-                <ui:SymbolIcon Symbol="Refresh" FontSize="14" />
-              </Button>
-              <Button x:Name="FullscreenBtn" Classes="iconBtn" Width="28" Height="28" Click="OnToggleFullscreenClicked">
-                <ui:SymbolIcon Symbol="FullScreen" FontSize="14" />
-              </Button>
-              <Button x:Name="CollapseDeckBtn" Classes="iconBtn" Width="28" Height="28" Click="OnCollapseDeckClicked">
-                <ui:SymbolIcon Symbol="ChevronDown" FontSize="13" />
-              </Button>
+              <Border Classes="segTrack">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                  <Button x:Name="ReloadScriptBtn" Classes="deckTool" Click="OnReloadRequestedClicked">
+                    <ui:SymbolIcon Symbol="Refresh" FontSize="15" />
+                  </Button>
+                  <Button x:Name="FullscreenBtn" Classes="deckTool" Click="OnToggleFullscreenClicked">
+                    <ui:SymbolIcon Symbol="FullScreen" FontSize="15" />
+                  </Button>
+                  <Button x:Name="CollapseDeckBtn" Classes="deckTool" Click="OnCollapseDeckClicked">
+                    <ui:SymbolIcon Symbol="ChevronDown" FontSize="14" />
+                  </Button>
+                </StackPanel>
+              </Border>
             </StackPanel>
           </Grid>
         </Border>

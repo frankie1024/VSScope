@@ -1565,7 +1565,7 @@ public sealed partial class PreviewWindow : Window
     private void UpdateResponsiveDeckLayout()
     {
         var w = Bounds.Width > 0 ? Bounds.Width : Width;
-        var breakpoint = w < 1000 ? 2 : (w < 1160 ? 1 : 0);
+        var breakpoint = w < 1080 ? 2 : (w < 1320 ? 1 : 0);
         if (breakpoint == _lastDeckBreakpoint) return;
         _lastDeckBreakpoint = breakpoint;
 
@@ -1574,12 +1574,24 @@ public sealed partial class PreviewWindow : Window
 
         FirstFrameBtn.IsVisible = !narrow;
         LastFrameBtn.IsVisible = !narrow;
-        OutputSelectorComboBox.Width = ultraNarrow ? 114 : (narrow ? 132 : 156);
-        ChaptersDropDownBtn.Width = ultraNarrow ? 58 : (narrow ? 66 : 76);
-        ZoomDropDownButton.Width = ultraNarrow ? 74 : (narrow ? 82 : 88);
+        OutputSelectorComboBox.Width = ultraNarrow ? 112 : (narrow ? 132 : 156);
+        ChaptersDropDownBtn.Width = ultraNarrow ? 60 : (narrow ? 68 : 78);
+        ViewMenuDropDown.Width = ultraNarrow ? 60 : (narrow ? 66 : 74);
+        ZoomDropDownButton.Width = ultraNarrow ? 78 : (narrow ? 88 : 98);
 
-        var segPad = narrow ? new Thickness(5, 2) : new Thickness(8, 2);
-        var segMinW = ultraNarrow ? 36.0 : (narrow ? 40.0 : 44.0);
+        var toolW = ultraNarrow ? 28.0 : (narrow ? 31.0 : 34.0);
+        LoupeToggleButton.Width = toolW;
+        PipetteToggleButton.Width = toolW;
+        CropToggleButton.Width = toolW;
+        PropsToggleButton.Width = toolW;
+        FrameInfoHudToggleButton.Width = toolW;
+        ReloadScriptBtn.Width = toolW;
+        FullscreenBtn.Width = toolW;
+        CollapseDeckBtn.Width = toolW;
+        PinSnapshotButton.Width = toolW;
+
+        var segPad = narrow ? new Thickness(6, 2) : new Thickness(9, 2);
+        var segMinW = ultraNarrow ? 36.0 : (narrow ? 41.0 : 46.0);
         SegCompareSingle.Padding = segPad; SegCompareSingle.MinWidth = segMinW;
         SegCompareWipe.Padding = segPad; SegCompareWipe.MinWidth = segMinW;
         SegCompareSbs.Padding = segPad; SegCompareSbs.MinWidth = segMinW;
