@@ -7,10 +7,55 @@ namespace VSScope.App;
 internal static partial class PlatformWindowHelper
 {
     private const uint IACE_DEFAULT = 0x0010;
+    private const uint ASFW_ANY = 0xFFFFFFFF;
+    private const int SW_SHOW = 5;
+    private const int SW_RESTORE = 9;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_SHOWWINDOW = 0x0040;
+    private static readonly nint HWND_TOPMOST = new(-1);
+    private static readonly nint HWND_NOTOPMOST = new(-2);
 
     [LibraryImport("imm32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool ImmAssociateContextEx(nint hWnd, nint hIMC, uint dwFlags);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AllowSetForegroundWindow(uint dwProcessId);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsIconic(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ShowWindow(nint hWnd, int nCmdShow);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetForegroundWindow(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool BringWindowToTop(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
+
+    [LibraryImport("kernel32.dll")]
+    private static partial uint GetCurrentThreadId();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool fAttach);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
     // Windows 11 uses native DWM Mica; Linux X11/Wayland avoids AcrylicBlur compositor artifacts by using solid Fluent 2 base.
     public static void ConfigureWindowSurface(Window window)
@@ -25,6 +70,94 @@ internal static partial class PlatformWindowHelper
             window.TransparencyLevelHint = [WindowTransparencyLevel.None];
             window.Bind(Window.BackgroundProperty, window.GetResourceObservable("WindowBackgroundBrush"));
         }
+    }
+
+    // Grants foreground activation permission to the existing primary instance before forwarding a CLI/Explorer open request.
+    public static void AllowAnyForegroundActivation()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        try
+        {
+            _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+        catch { }
+    }
+
+    // Reliably un-minimizes and brings a window to the OS foreground even when triggered from a background IPC bridge.
+    public static void RestoreAndBringToFront(Window window)
+    {
+        if (!window.IsVisible)
+        {
+            window.Show();
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            if (window.WindowState == WindowState.Minimized)
+            {
+                window.WindowState = WindowState.Normal;
+            }
+            window.Activate();
+            return;
+        }
+
+        try
+        {
+            var hwnd = window.TryGetPlatformHandle()?.Handle ?? 0;
+            if (hwnd != 0)
+            {
+                if (IsIconic(hwnd) || window.WindowState == WindowState.Minimized)
+                {
+                    _ = ShowWindow(hwnd, SW_RESTORE);
+                }
+                else
+                {
+                    _ = ShowWindow(hwnd, SW_SHOW);
+                }
+
+                _ = BringWindowToTop(hwnd);
+                var ok = SetForegroundWindow(hwnd);
+
+                if (!ok || GetForegroundWindow() != hwnd)
+                {
+                    var fg = GetForegroundWindow();
+                    var fgThread = fg != 0 ? GetWindowThreadProcessId(fg, out _) : 0u;
+                    var curThread = GetCurrentThreadId();
+                    var attached = fgThread != 0 && fgThread != curThread && AttachThreadInput(fgThread, curThread, true);
+                    try
+                    {
+                        _ = BringWindowToTop(hwnd);
+                        _ = SetForegroundWindow(hwnd);
+                    }
+                    finally
+                    {
+                        if (attached) _ = AttachThreadInput(fgThread, curThread, false);
+                    }
+                }
+
+                if (GetForegroundWindow() != hwnd)
+                {
+                    // Last-resort Z-order nudge if Windows foreground lock is still active.
+                    var flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+                    _ = SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags);
+                    _ = SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags);
+                    _ = SetForegroundWindow(hwnd);
+                }
+            }
+            else if (window.WindowState == WindowState.Minimized)
+            {
+                window.WindowState = WindowState.Normal;
+            }
+        }
+        catch
+        {
+            if (window.WindowState == WindowState.Minimized)
+            {
+                window.WindowState = WindowState.Normal;
+            }
+        }
+
+        window.Activate();
     }
 
     // Detaches/reattaches the Win32 IMM32/TSF IME context on a window so single-letter hotkeys (C/Z/F/S/B/etc.)

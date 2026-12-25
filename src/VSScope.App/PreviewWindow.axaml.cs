@@ -1377,11 +1377,12 @@ public sealed partial class PreviewWindow : Window
 
     public void RestoreFromMinimized()
     {
-        if (WindowState == WindowState.Minimized)
+        PlatformWindowHelper.RestoreAndBringToFront(this);
+        if (_isFullscreen && WindowState != WindowState.FullScreen)
         {
-            ApplyFullscreenPresentation(_isFullscreen, recordRestoreState: false);
+            ApplyFullscreenPresentation(true, recordRestoreState: false);
         }
-        Activate();
+        UpdateWindowImeState();
     }
 
     private void OnToggleFullscreenClicked(object? sender, RoutedEventArgs e) => ToggleFullscreen();

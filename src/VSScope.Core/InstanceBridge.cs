@@ -46,6 +46,7 @@ public sealed class InstanceBridgeServer : IAsyncDisposable
     private int _disposed;
 
     public event Action<CliRequest>? RequestReceived;
+    public Func<CliRequest, Task>? RequestHandler { get; set; }
 
     public InstanceBridgeServer(string pipeName = InstanceBridge.DefaultPipeName)
     {
@@ -113,6 +114,14 @@ public sealed class InstanceBridgeServer : IAsyncDisposable
                     var req = JsonSerializer.Deserialize(line, BridgeJsonContext.Default.CliRequest);
                     if (req is not null)
                     {
+                        if (RequestHandler is { } handler)
+                        {
+                            try
+                            {
+                                await handler(req).WaitAsync(TimeSpan.FromMilliseconds(800), ioCts.Token).ConfigureAwait(false);
+                            }
+                            catch { }
+                        }
                         try { RequestReceived?.Invoke(req); } catch { }
                     }
                 }

@@ -9,6 +9,7 @@ internal static partial class Program
 {
     private static readonly string VersionString = ResolveVersion();
     private const uint AttachParentProcess = 0xFFFFFFFF;
+    private const string SingleInstanceMutexName = "Local\\VSScope.SingleInstance.v1";
 
     private static string ResolveVersion()
     {
@@ -50,9 +51,23 @@ internal static partial class Program
         }
 
         var req = CliParser.Parse(args);
-        if (args.Length > 0 && InstanceBridge.TryForwardToExistingInstanceAsync(req).GetAwaiter().GetResult())
+        using var singleInstanceMutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var createdNew);
+
+        if (args.Length > 0)
         {
-            return 0;
+            PlatformWindowHelper.AllowAnyForegroundActivation();
+            if (InstanceBridge.TryForwardToExistingInstanceAsync(req, timeoutMs: 300).GetAwaiter().GetResult())
+            {
+                return 0;
+            }
+        }
+        else if (!createdNew)
+        {
+            PlatformWindowHelper.AllowAnyForegroundActivation();
+            if (InstanceBridge.TryForwardToExistingInstanceAsync(new CliRequest("focus"), timeoutMs: 300).GetAwaiter().GetResult())
+            {
+                return 0;
+            }
         }
 
         if (req.Action is "goto" or "focus")

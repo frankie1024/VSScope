@@ -282,7 +282,22 @@ public sealed partial class MainWindow : AppWindow
         PositionChanged += (_, _) => CaptureNormalGeometry();
         Resized += (_, _) => CaptureNormalGeometry();
         Activated += (_, _) => CheckExternalDiskChanges();
-        _instanceBridge.RequestReceived += req => Dispatcher.UIThread.Post(() => RunSafe(() => ApplyCliRequestAsync(req), L.T("桥接指令失败", "Bridge command failed")));
+        _instanceBridge.RequestHandler = async req =>
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_isClosing) return;
+                if (req.Action == "goto" && _previewWindow is not null)
+                {
+                    _previewWindow.RestoreFromMinimized();
+                }
+                else
+                {
+                    PlatformWindowHelper.RestoreAndBringToFront(this);
+                }
+            });
+            Dispatcher.UIThread.Post(() => RunSafe(() => ApplyCliRequestAsync(req), L.T("桥接指令失败", "Bridge command failed")));
+        };
         Opened += (_, _) => RunSafe(async () =>
         {
             _hasOpened = true;
@@ -774,8 +789,8 @@ public sealed partial class MainWindow : AppWindow
             win.SettingsRequested += () => RunSafe(() => OpenSettingsDialogAsync(win), L.T("打开设置失败", "Settings dialog failed"));
             win.FocusEditorRequested += () =>
             {
-                if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-                Activate();
+                PlatformWindowHelper.RestoreAndBringToFront(this);
+                ActiveEditor.Focus();
             };
             win.SnippetInsertRequested += snippet =>
             {
@@ -907,8 +922,7 @@ public sealed partial class MainWindow : AppWindow
                     UpdatePreviewStateText();
                     if (!_isClosing)
                     {
-                        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-                        Activate();
+                        PlatformWindowHelper.RestoreAndBringToFront(this);
                         ActiveEditor.Focus();
                     }
                 }
@@ -3541,8 +3555,14 @@ public sealed partial class MainWindow : AppWindow
                 ApplyEditorThemeHighlighting();
             }
 
-            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-            Activate();
+            if (req.Action == "goto" && _previewWindow is not null)
+            {
+                _previewWindow.RestoreFromMinimized();
+            }
+            else
+            {
+                PlatformWindowHelper.RestoreAndBringToFront(this);
+            }
 
             switch (req.Action)
             {
@@ -3554,6 +3574,11 @@ public sealed partial class MainWindow : AppWindow
                     }
                     var autoPreview = req.Action == "preview" || req.Frame is not null;
                     await OpenLocalPathAsync(req.Path, autoEvaluateScript: autoPreview, initialFrameOverride: req.Frame);
+                    if (!autoPreview)
+                    {
+                        PlatformWindowHelper.RestoreAndBringToFront(this);
+                        ActiveEditor.Focus();
+                    }
                     break;
 
                 case "compare" when !string.IsNullOrWhiteSpace(req.Path) && !string.IsNullOrWhiteSpace(req.PathB):
