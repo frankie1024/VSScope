@@ -251,28 +251,45 @@ public static partial class ScriptPipeline
         return lines.Length - 1;
     }
 
-    public static string BuildDraftForMediaFile(string filePath)
+    public static string BuildDraftForMediaFile(string filePath, IReadOnlySet<string>? loadedPlugins = null)
     {
-        var escapedPath = EscapePythonString(filePath);
-        var escapedName = EscapePythonString(Path.GetFileName(filePath));
+        var literal = FormatPythonPathLiteral(filePath);
+        var ext = Path.GetExtension(filePath);
+        string loaderCall;
+        if (ext.Equals(".dgi", StringComparison.OrdinalIgnoreCase))
+        {
+            loaderCall = "core.dgdecodenv.DGSource(file)";
+        }
+        else if (ext.Equals(".d2v", StringComparison.OrdinalIgnoreCase))
+        {
+            loaderCall = "core.d2v.Source(file)";
+        }
+        else if (loadedPlugins is { Count: > 0 })
+        {
+            if (loadedPlugins.Contains("lsmas")) loaderCall = "core.lsmas.LWLibavSource(file)";
+            else if (loadedPlugins.Contains("bs")) loaderCall = "core.bs.VideoSource(file)";
+            else if (loadedPlugins.Contains("ffms2")) loaderCall = "core.ffms2.Source(file)";
+            else loaderCall = "core.lsmas.LWLibavSource(file)";
+        }
+        else
+        {
+            loaderCall = "core.lsmas.LWLibavSource(file)";
+        }
+
         return $$"""
             import vapoursynth as vs
-            from vsview import set_output
 
             core = vs.core
-            src_path = "{{escapedPath}}"
-            if hasattr(core, "bs"):
-                src = core.bs.VideoSource(src_path)
-            elif hasattr(core, "ffms2"):
-                src = core.ffms2.Source(src_path)
-            elif hasattr(core, "lsmas"):
-                src = core.lsmas.LWLibavSource(src_path)
-            else:
-                raise RuntimeError("No source plugin found (install bestsource, ffms2, or lsmas).")
-
-            set_output(src, "{{escapedName}}")
+            file = {{literal}}
+            src = {{loaderCall}}
+            src.set_output()
             """;
     }
+
+    private static string FormatPythonPathLiteral(string path) =>
+        path.IndexOfAny(['"', '\r', '\n']) >= 0 || path.EndsWith('\\')
+            ? $"\"{EscapePythonString(path)}\""
+            : $"r\"{path}\"";
 
     private static string EscapePythonString(string value) =>
         value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");

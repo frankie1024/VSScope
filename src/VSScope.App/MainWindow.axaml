@@ -338,6 +338,7 @@
                 </Border>
                 <ae:TextEditor Grid.Row="1"
                                x:Name="ScriptEditor"
+                               DragDrop.AllowDrop="True"
                                ShowLineNumbers="True"
                                FontFamily="{StaticResource AppMonoFont}"
                                FontSize="13"
@@ -366,6 +367,7 @@
                 </Border>
                 <ae:TextEditor Grid.Row="1"
                                x:Name="SecondaryEditor"
+                               DragDrop.AllowDrop="True"
                                ShowLineNumbers="True"
                                FontFamily="{StaticResource AppMonoFont}"
                                FontSize="13"

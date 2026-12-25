@@ -33,23 +33,14 @@ public sealed partial class MainWindow : AppWindow
 
     private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".mkv", ".mp4", ".m2ts", ".ts", ".mov", ".avi", ".webm", ".y4m", ".flv", ".wmv", ".mpg", ".mpeg", ".mpls"
+        ".mkv", ".mp4", ".m4v", ".m2ts", ".ts", ".mov", ".avi", ".webm", ".y4m", ".flv", ".wmv", ".mpg", ".mpeg", ".vob",
+        ".hevc", ".h265", ".265", ".avc", ".h264", ".264", ".ivf", ".vc1", ".dgi", ".d2v", ".mpls"
     };
 
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"
     };
-
-    private const string DefaultSampleScript = """
-        import vapoursynth as vs
-        from vsview import set_output
-
-        core = vs.core
-        base = core.std.BlankClip(width=1920, height=1080, format=vs.YUV420P10, length=240, color=[512, 480, 540])
-        clip = base.std.SetFrameProps(_Matrix=1, _Transfer=1, _Primaries=1, _Range=0, _ChromaLocation=0, _PictType="I")
-        set_output(clip, "1080p SDR BT.709")
-        """;
 
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
@@ -280,10 +271,10 @@ public sealed partial class MainWindow : AppWindow
         // so listen to PointerPressed with handledEventsToo: true after TextBox updates SelectionStart.
         LogTextBox.AddHandler(InputElement.PointerPressedEvent, OnLogPointerPressed, RoutingStrategies.Bubble, handledEventsToo: true);
 
-        // Avalonia DragDrop events only route via Bubble; use handledEventsToo so file drops work even over AvaloniaEdit's TextArea.
-        AddHandler(DragDrop.DragEnterEvent, OnFileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
-        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Bubble, handledEventsToo: true);
-        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Bubble, handledEventsToo: true);
+        // Intercept OS file drops on Tunnel BEFORE AvaloniaEdit's TextArea rejects non-text drags.
+        AddHandler(DragDrop.DragEnterEvent, OnFileDragOver, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(DragDrop.DragOverEvent, OnFileDragOver, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(DragDrop.DropEvent, OnFileDropped, RoutingStrategies.Tunnel, handledEventsToo: true);
         KeyDown += OnWindowKeyDown;
         Closing += OnWindowClosing;
         PositionChanged += (_, _) => CaptureNormalGeometry();
@@ -419,7 +410,7 @@ public sealed partial class MainWindow : AppWindow
 
         if (_documents.Count == 0)
         {
-            _documents.Add(new ScriptDocument("Untitled 1.vpy", DefaultSampleScript));
+            _documents.Add(new ScriptDocument("Untitled 1.vpy", string.Empty));
         }
 
         var maxUntitled = 1;
@@ -1211,7 +1202,7 @@ public sealed partial class MainWindow : AppWindow
         if (ReferenceEquals(doc, _leftDoc) && _documents.Count < 2)
         {
             _untitledCounter++;
-            var fresh = new ScriptDocument($"Untitled {_untitledCounter}.vpy", DefaultSampleScript);
+            var fresh = new ScriptDocument($"Untitled {_untitledCounter}.vpy", string.Empty);
             _documents.Add(fresh);
             _rightDoc = fresh;
         }
@@ -2004,7 +1995,7 @@ public sealed partial class MainWindow : AppWindow
             && _documents.Count == 1
             && _documents[0].FilePath is null
             && !_documents[0].IsDirty
-            && string.Equals(_documents[0].Content, DefaultSampleScript, StringComparison.Ordinal))
+            && string.IsNullOrWhiteSpace(_documents[0].Content))
         {
             var placeholder = _documents[0];
             _tabDocuments.Remove(placeholder);
@@ -2022,7 +2013,7 @@ public sealed partial class MainWindow : AppWindow
     private void OnNewTabClicked(object? sender, RoutedEventArgs e)
     {
         _untitledCounter++;
-        OpenOrCreateTab($"Untitled {_untitledCounter}.vpy", DefaultSampleScript, null);
+        OpenOrCreateTab($"Untitled {_untitledCounter}.vpy", string.Empty, null);
     }
 
     private void OnOpenClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
@@ -2034,7 +2025,7 @@ public sealed partial class MainWindow : AppWindow
             FileTypeFilter =
             [
                 new FilePickerFileType(L.T("VapourSynth 脚本", "VapourSynth Scripts")) { Patterns = ["*.vpy", "*.py"] },
-                new FilePickerFileType(L.T("视频 / 蓝光播放列表", "Video / Blu-ray Playlist")) { Patterns = ["*.mkv", "*.mp4", "*.m2ts", "*.ts", "*.mov", "*.avi", "*.webm", "*.y4m", "*.mpls"] },
+                new FilePickerFileType(L.T("视频 / 蓝光播放列表", "Video / Blu-ray Playlist")) { Patterns = ["*.mkv", "*.mp4", "*.m4v", "*.m2ts", "*.ts", "*.mov", "*.avi", "*.webm", "*.y4m", "*.hevc", "*.h265", "*.265", "*.avc", "*.h264", "*.264", "*.ivf", "*.vob", "*.dgi", "*.d2v", "*.mpls"] },
                 new FilePickerFileType(L.T("图像文件", "Image Files")) { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.tif", "*.tiff"] },
                 FilePickerFileTypes.All
             ]
@@ -2083,11 +2074,14 @@ public sealed partial class MainWindow : AppWindow
         var ext = Path.GetExtension(path);
         if (MediaExtensions.Contains(ext) || ImageExtensions.Contains(ext))
         {
+            var loadedNs = _pluginCatalog.Count > 0
+                ? new HashSet<string>(_pluginCatalog.Select(static p => p.Namespace), StringComparer.Ordinal)
+                : null;
             var draft = string.Equals(ext, ".mpls", StringComparison.OrdinalIgnoreCase)
                 ? await Task.Run(() => RepairScriptBuilder.BuildMplsSourceDraft(path))
                 : (ImageExtensions.Contains(ext)
                     ? ScriptPipeline.BuildMultiSourceDraft([path])
-                    : ScriptPipeline.BuildDraftForMediaFile(path));
+                    : ScriptPipeline.BuildDraftForMediaFile(path, loadedNs));
             OpenOrCreateTab($"{Path.GetFileNameWithoutExtension(path)}.vpy", draft, null);
             if (initialFrameOverride is { } mediaFrame) _activeDoc.CurrentFrame = mediaFrame;
             if (autoEvaluateMedia) await EvaluateAndRenderAsync();
@@ -2202,7 +2196,7 @@ public sealed partial class MainWindow : AppWindow
         if (companion is null)
         {
             _untitledCounter++;
-            companion = new ScriptDocument($"Untitled {_untitledCounter}.vpy", DefaultSampleScript);
+            companion = new ScriptDocument($"Untitled {_untitledCounter}.vpy", string.Empty);
             _documents.Add(companion);
         }
         _rightDoc = companion;
