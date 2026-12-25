@@ -67,6 +67,7 @@ public sealed partial class MainWindow : AppWindow
     private ScriptDocument? _leftDoc;
     private ScriptDocument? _rightDoc;
     private bool _isSplitMode;
+    private bool _wasSplitMode;
     private bool _isRightPaneActive;
     private bool _wordWrap;
     private bool? _wordWrapBeforeSplit;
@@ -1066,21 +1067,18 @@ public sealed partial class MainWindow : AppWindow
             }
 
             SplitEditorToggle.IsChecked = _isSplitMode;
-            if (_isSplitMode)
+            if (_isSplitMode && !_wasSplitMode)
             {
-                if (_wordWrapBeforeSplit is null)
+                _wordWrapBeforeSplit = _wordWrap;
+                if (!_wordWrap)
                 {
-                    _wordWrapBeforeSplit = _wordWrap;
-                    if (!_wordWrap)
-                    {
-                        ApplyWordWrapState(enabled: true);
-                    }
+                    ApplyWordWrapState(enabled: true);
                 }
                 EditorSplitGrid.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
                 EditorSplitGrid.ColumnDefinitions[1].Width = new GridLength(4);
                 EditorSplitGrid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
             }
-            else
+            else if (!_isSplitMode && _wasSplitMode)
             {
                 if (_wordWrapBeforeSplit is { } prevWrap)
                 {
@@ -1094,6 +1092,12 @@ public sealed partial class MainWindow : AppWindow
                 EditorSplitGrid.ColumnDefinitions[1].Width = new GridLength(0);
                 EditorSplitGrid.ColumnDefinitions[2].Width = new GridLength(0);
             }
+            else if (!_isSplitMode)
+            {
+                EditorSplitGrid.ColumnDefinitions[1].Width = new GridLength(0);
+                EditorSplitGrid.ColumnDefinitions[2].Width = new GridLength(0);
+            }
+            _wasSplitMode = _isSplitMode;
             EditorInnerSplitter.IsVisible = _isSplitMode;
             LeftPaneHeader.IsVisible = _isSplitMode;
             RightPaneContainer.IsVisible = _isSplitMode;
