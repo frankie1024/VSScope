@@ -15,7 +15,8 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
     private ICompositionGpuInterop? _interop;
-    private Task? _interopInitTask;
+    private Task<bool>? _interopInitTask;
+    private bool _interopChecked;
     private CompositionDrawingSurface? _surface;
     private CompositionSurfaceVisual? _surfaceVisual;
     private ICompositionImportedGpuImage? _importedImage;
@@ -127,13 +128,13 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
         base.OnDetachedFromVisualTree(e);
     }
 
-    public Task InitializeGpuInteropAsync()
+    public Task<bool> InitializeGpuInteropAsync()
     {
-        if (_interop is not null) return Task.CompletedTask;
+        if (_interopChecked) return Task.FromResult(true);
         return _interopInitTask ??= InitializeGpuInteropCoreAsync();
     }
 
-    private async Task InitializeGpuInteropCoreAsync()
+    private async Task<bool> InitializeGpuInteropCoreAsync()
     {
         try
         {
@@ -141,15 +142,15 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
             if (visual is null)
             {
                 _interopInitTask = null;
-                return;
+                return false;
             }
 
             var compositor = visual.Compositor;
             var interop = await compositor.TryGetCompositionGpuInterop();
+            _interopChecked = true;
             if (interop is null)
             {
-                _interopInitTask = null;
-                return;
+                return true;
             }
             _interop = interop;
 
@@ -163,6 +164,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
                 SupportsZeroCopy = true;
                 UpdateLayoutAndRedraw();
             }
+            return true;
         }
         catch
         {

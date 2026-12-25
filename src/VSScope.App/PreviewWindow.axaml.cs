@@ -253,8 +253,10 @@ public sealed partial class PreviewWindow : Window
             ApplyFullscreenPresentation(true, recordRestoreState: false);
             UpdateResponsiveDeckLayout();
             PreviewHost.Focus();
+            var hadZeroCopy = PreviewHost.SupportsZeroCopy;
             await EnsureGpuInteropReadyAsync();
-            if (_activeOutput is not null && !_hasScheduledRender)
+            var upgradedToZeroCopy = !hadZeroCopy && PreviewHost.SupportsZeroCopy;
+            if (_activeOutput is not null && (!_hasScheduledRender || upgradedToZeroCopy))
             {
                 ScheduleActiveFrameRender();
             }
@@ -579,8 +581,15 @@ public sealed partial class PreviewWindow : Window
     {
         try
         {
-            await PreviewHost.InitializeGpuInteropAsync();
-            _interopInitialized = true;
+            var ready = await PreviewHost.InitializeGpuInteropAsync();
+            if (ready)
+            {
+                _interopInitialized = true;
+            }
+            else
+            {
+                _interopInitTask = null;
+            }
         }
         catch
         {

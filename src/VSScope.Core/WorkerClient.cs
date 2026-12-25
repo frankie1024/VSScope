@@ -388,7 +388,7 @@ public sealed class WorkerClient : IAsyncDisposable
             new WorkerAutoCropRequest("auto_crop", reqId, outputIndex, sampleCount),
             WorkerJsonContext.Default.WorkerAutoCropRequest);
 
-        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        using var doc = await SendJsonLineAsync(json, ct, reqId).ConfigureAwait(false);
         var root = EnsureOkEvent(doc.RootElement, "auto_crop_detected", reqId);
         var crop = root.GetProperty("crop").Deserialize(WorkerJsonContext.Default.CropRect) ?? new CropRect(0, 0, 0, 0);
         return new AutoCropResult(
@@ -413,7 +413,7 @@ public sealed class WorkerClient : IAsyncDisposable
             new WorkerScanWorstFramesRequest("scan_worst_frames", reqId, outputA, outputB, offsetB, sampleCount, topK, skipIntroPct, skipOutroPct, metric),
             WorkerJsonContext.Default.WorkerScanWorstFramesRequest);
 
-        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        using var doc = await SendJsonLineAsync(json, ct, reqId).ConfigureAwait(false);
         var root = EnsureOkEvent(doc.RootElement, "worst_frames_scanned", reqId);
         var worst = root.GetProperty("worst").Deserialize(WorkerJsonContext.Default.WorstFrameEntryArray) ?? [];
         var avgSsim = root.TryGetProperty("avg_ssim", out var ssimEl) && ssimEl.ValueKind == JsonValueKind.Number
@@ -440,7 +440,7 @@ public sealed class WorkerClient : IAsyncDisposable
             new WorkerAlignClipsRequest("align_clips", reqId, outputA, outputB, frameA, maxTemporalOffset, maxSpatialShift),
             WorkerJsonContext.Default.WorkerAlignClipsRequest);
 
-        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        using var doc = await SendJsonLineAsync(json, ct, reqId).ConfigureAwait(false);
         var root = EnsureOkEvent(doc.RootElement, "clips_aligned", reqId);
         var drift = root.TryGetProperty("drift_frames_per_1000", out var dEl) && dEl.ValueKind == JsonValueKind.Number
             ? dEl.GetDouble()
@@ -493,7 +493,7 @@ public sealed class WorkerClient : IAsyncDisposable
                 timeSync),
             WorkerJsonContext.Default.WorkerSampleComparisonFramesRequest);
 
-        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        using var doc = await SendJsonLineAsync(json, ct, reqId).ConfigureAwait(false);
         var root = EnsureOkEvent(doc.RootElement, "comparison_frames_sampled", reqId);
         var frames = root.GetProperty("frames").Deserialize(WorkerJsonContext.Default.SampledComparisonFrameArray) ?? [];
         return new ComparisonFramesSampledResult(
@@ -513,7 +513,7 @@ public sealed class WorkerClient : IAsyncDisposable
             new WorkerScanDirtyEdgesRequest("scan_dirty_edges", reqId, outputIndex, sampleCount, maxEdgeLines),
             WorkerJsonContext.Default.WorkerScanDirtyEdgesRequest);
 
-        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        using var doc = await SendJsonLineAsync(json, ct, reqId).ConfigureAwait(false);
         var root = EnsureOkEvent(doc.RootElement, "dirty_edges_scanned", reqId);
         var report = root.GetProperty("report").Deserialize(WorkerJsonContext.Default.DirtyEdgeReport)
                      ?? throw new InvalidOperationException("Worker returned null dirty-edge report.");
@@ -533,7 +533,7 @@ public sealed class WorkerClient : IAsyncDisposable
             new WorkerFindNextMarkerRequest("find_next_marker", reqId, outputIndex, startFrame, direction, mode, maxScan),
             WorkerJsonContext.Default.WorkerFindNextMarkerRequest);
 
-        using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
+        using var doc = await SendJsonLineAsync(json, ct, reqId).ConfigureAwait(false);
         var root = EnsureOkEvent(doc.RootElement, "marker_found", reqId);
         uint? frame = root.TryGetProperty("frame_number", out var fn) && fn.ValueKind == JsonValueKind.Number
             ? fn.GetUInt32()
@@ -602,7 +602,7 @@ public sealed class WorkerClient : IAsyncDisposable
         throw new InvalidOperationException(message);
     }
 
-    private async Task<JsonDocument> SendJsonLineAsync(string json, CancellationToken ct)
+    private async Task<JsonDocument> SendJsonLineAsync(string json, CancellationToken ct, long requestId = 0)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         await _gate.WaitAsync(ct).ConfigureAwait(false);
@@ -639,10 +639,10 @@ public sealed class WorkerClient : IAsyncDisposable
                 }
                 catch (OperationCanceledException)
                 {
-                    // Notify the worker's dedicated stdin reader thread to abort any active long scan immediately.
+                    // Notify the worker's dedicated stdin reader thread to abort this exact request immediately.
                     try
                     {
-                        proc.StandardInput.WriteLine("{\"type\":\"cancel_op\",\"request_id\":0}");
+                        proc.StandardInput.WriteLine($"{{\"type\":\"cancel_op\",\"request_id\":{requestId}}}");
                         proc.StandardInput.Flush();
                     }
                     catch { }

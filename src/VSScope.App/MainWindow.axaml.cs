@@ -458,28 +458,34 @@ public sealed partial class MainWindow : AppWindow
         if (_isClosing) return;
         ScriptDocument?[] visible = _isSplitMode ? [_activeDoc, _leftDoc, _rightDoc] : [_activeDoc];
         var checks = visible
-            .Where(static d => d is not null && !string.IsNullOrWhiteSpace(d.FilePath))
+            .Where(static d => d is not null && !string.IsNullOrWhiteSpace(d.FilePath) && d.LastDiskWriteUtc is not null)
             .Distinct()
-            .Select(static d => (Doc: d!, Path: d!.FilePath!))
+            .Select(static d => (Doc: d!, Path: d!.FilePath!, KnownUtc: d.LastDiskWriteUtc!.Value, NotifiedUtc: d.LastNotifiedDiskWriteUtc))
             .ToArray();
         if (checks.Length == 0) return;
 
         _ = Task.Run(() =>
         {
-            foreach (var (doc, _) in checks)
+            foreach (var (doc, path, knownUtc, notifiedUtc) in checks)
             {
-                if (doc.TryGetExternalDiskWriteUtc() is { } diskWrite && doc.LastNotifiedDiskWriteUtc != diskWrite)
+                try
                 {
-                    Dispatcher.UIThread.Post(() =>
+                    if (!File.Exists(path)) continue;
+                    var diskWrite = File.GetLastWriteTimeUtc(path);
+                    if (Math.Abs((diskWrite - knownUtc).TotalMilliseconds) > 500 && notifiedUtc != diskWrite)
                     {
-                        if (_isClosing || doc.LastNotifiedDiskWriteUtc == diskWrite) return;
-                        doc.LastNotifiedDiskWriteUtc = diskWrite;
-                        StatusText.Text = L.T(
-                            $"检测到 {doc.DisplayTitle} 已在外部被修改 — 可通过“工具 → 从磁盘重新加载”同步最新内容。",
-                            $"External change detected for {doc.DisplayTitle} — use Tools → Reload from Disk to sync.");
-                    });
-                    break;
+                        Dispatcher.UIThread.Post(() =>
+                        {
+                            if (_isClosing || doc.LastNotifiedDiskWriteUtc == diskWrite) return;
+                            doc.LastNotifiedDiskWriteUtc = diskWrite;
+                            StatusText.Text = L.T(
+                                $"检测到 {doc.DisplayTitle} 已在外部被修改 — 可通过“工具 → 从磁盘重新加载”同步最新内容。",
+                                $"External change detected for {doc.DisplayTitle} — use Tools → Reload from Disk to sync.");
+                        });
+                        break;
+                    }
                 }
+                catch { }
             }
         });
     }
@@ -936,6 +942,8 @@ public sealed partial class MainWindow : AppWindow
             ClearDiagnosticsState();
             DocumentPathText.Text = _activeDoc.FilePath ?? _activeDoc.Title;
             Title = _activeDoc.IsDirty ? $"*{_activeDoc.DisplayTitle} — VSScope" : $"{_activeDoc.DisplayTitle} — VSScope";
+            _logDirty = false;
+            _logFlushTimer.Stop();
             LogTextBox.Text = _activeDoc.LogText;
             RebuildTabStrip();
             RebuildPipelineNodes(force: true);
@@ -1002,6 +1010,8 @@ public sealed partial class MainWindow : AppWindow
 
             DocumentPathText.Text = _activeDoc.FilePath ?? _activeDoc.Title;
             Title = _activeDoc.IsDirty ? $"*{_activeDoc.DisplayTitle} — VSScope" : $"{_activeDoc.DisplayTitle} — VSScope";
+            _logDirty = false;
+            _logFlushTimer.Stop();
             LogTextBox.Text = _activeDoc.LogText;
         }
         finally
@@ -3542,6 +3552,8 @@ public sealed partial class MainWindow : AppWindow
     private void OnClearLogClicked(object? sender, RoutedEventArgs e)
     {
         _activeDoc?.ClearLog();
+        _logDirty = false;
+        _logFlushTimer.Stop();
         LogTextBox.Text = string.Empty;
     }
 

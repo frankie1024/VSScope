@@ -1130,6 +1130,8 @@ impl VulkanVideoPipeline {
                 if let Some(mut old) = self.ext_surface.replace(next) {
                     unsafe { old.destroy(&self.device) };
                 }
+                self.bound_out_views = [vk::ImageView::null(); 2];
+                self.bound_compare_views = (vk::ImageView::null(), vk::ImageView::null(), vk::ImageView::null());
                 desc_dirty = true;
             }
             using_external = true;
@@ -1151,6 +1153,8 @@ impl VulkanVideoPipeline {
                 Fp16Target::SlotA => {
                     if !self.slot_a_img.matches(out_w, out_h, vk::Format::R16G16B16A16_SFLOAT) {
                         ensure_slot_image(&self.device, &self.mem_props, &mut self.slot_a_img, out_w, out_h)?;
+                        self.bound_out_views = [vk::ImageView::null(); 2];
+                        self.bound_compare_views = (vk::ImageView::null(), vk::ImageView::null(), vk::ImageView::null());
                         desc_dirty = true;
                     }
                     self.slot_a_img.view
@@ -1158,6 +1162,8 @@ impl VulkanVideoPipeline {
                 Fp16Target::SlotB => {
                     if !self.slot_b_img.matches(out_w, out_h, vk::Format::R16G16B16A16_SFLOAT) {
                         ensure_slot_image(&self.device, &self.mem_props, &mut self.slot_b_img, out_w, out_h)?;
+                        self.bound_out_views = [vk::ImageView::null(); 2];
+                        self.bound_compare_views = (vk::ImageView::null(), vk::ImageView::null(), vk::ImageView::null());
                         desc_dirty = true;
                     }
                     self.slot_b_img.view
@@ -1185,6 +1191,8 @@ impl VulkanVideoPipeline {
                         if let Some(mut old) = self.pinned_img.replace(next) {
                             unsafe { old.destroy(&self.device) };
                         }
+                        self.bound_out_views = [vk::ImageView::null(); 2];
+                        self.bound_compare_views = (vk::ImageView::null(), vk::ImageView::null(), vk::ImageView::null());
                         desc_dirty = true;
                     }
                     self.pinned_img.as_ref().expect("pinned image").view
@@ -1203,6 +1211,8 @@ impl VulkanVideoPipeline {
                         };
                         unsafe { self.out_img.destroy(&self.device) };
                         self.out_img = next;
+                        self.bound_out_views = [vk::ImageView::null(); 2];
+                        self.bound_compare_views = (vk::ImageView::null(), vk::ImageView::null(), vk::ImageView::null());
                         desc_dirty = true;
                     }
                     self.out_img.view

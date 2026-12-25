@@ -7,7 +7,7 @@ mod export;
 mod repair;
 mod shm;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{self, BufRead, BufWriter, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -247,7 +247,11 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
     let mut shm = shm::ShmTransport::new();
 
     // Dedicated stdin reader thread so CancelOp/Shutdown take effect immediately even while a long scan is running.
-    let queue_pair = Arc::new((Mutex::new((VecDeque::<WorkerRequest>::new(), false)), Condvar::new()));
+    // Queue state holds (pending_requests, cancelled_request_ids, eof).
+    let queue_pair = Arc::new((
+        Mutex::new((VecDeque::<WorkerRequest>::new(), HashSet::<u64>::new(), false)),
+        Condvar::new(),
+    ));
     let cancel_flag = Arc::new(AtomicBool::new(false));
     let active_req_id = Arc::new(AtomicU64::new(0));
     {
@@ -265,9 +269,16 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     match serde_json::from_str::<WorkerRequest>(&line) {
                         Ok(WorkerRequest::CancelOp { request_id }) => {
+                            let (lock, _) = &*q;
+                            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
                             let cur = ar.load(Ordering::Acquire);
                             if request_id == 0 || cur == request_id {
                                 cf.store(true, Ordering::Release);
+                            } else {
+                                if guard.1.len() >= 64 {
+                                    guard.1.clear();
+                                }
+                                guard.1.insert(request_id);
                             }
                         }
                         Ok(req) => {
@@ -293,10 +304,22 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let (lock, cvar) = &*q;
                 let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-                guard.1 = true;
+                guard.2 = true;
                 cvar.notify_one();
             })?;
     }
+
+    let begin_cancellable = |req_id: u64| {
+        let (lock, _) = &*queue_pair;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let pre_cancelled = guard.1.remove(&req_id);
+        cancel_flag.store(pre_cancelled, Ordering::Release);
+        active_req_id.store(req_id, Ordering::Release);
+    };
+    let end_cancellable = || {
+        active_req_id.store(0, Ordering::Release);
+        cancel_flag.store(false, Ordering::Release);
+    };
 
     loop {
         let req = {
@@ -306,7 +329,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 if let Some(next) = guard.0.pop_front() {
                     break next;
                 }
-                if guard.1 {
+                if guard.2 {
                     return Ok(());
                 }
                 guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
@@ -1100,11 +1123,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 sample_count,
             } => {
                 let t0 = Instant::now();
-                cancel_flag.store(false, Ordering::Release);
-                active_req_id.store(request_id, Ordering::Release);
+                begin_cancellable(request_id);
                 let res = autocrop::detect_auto_crop_cancellable(&session, output_index, sample_count, Some(&cancel_flag));
-                active_req_id.store(0, Ordering::Release);
-                cancel_flag.store(false, Ordering::Release);
+                end_cancellable();
                 match res {
                     Ok((crop, sampled_frames)) => emit(&WorkerResponse::AutoCropDetected {
                         request_id,
@@ -1130,8 +1151,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 metric,
             } => {
                 let t0 = Instant::now();
-                cancel_flag.store(false, Ordering::Release);
-                active_req_id.store(request_id, Ordering::Release);
+                begin_cancellable(request_id);
                 let res = analysis::scan_worst_frames_cancellable(
                     &session,
                     output_a,
@@ -1144,8 +1164,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     &metric,
                     Some(&cancel_flag),
                 );
-                active_req_id.store(0, Ordering::Release);
-                cancel_flag.store(false, Ordering::Release);
+                end_cancellable();
                 match res {
                     Ok(res) => emit(&WorkerResponse::WorstFramesScanned {
                         request_id,
@@ -1170,8 +1189,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 max_spatial_shift,
             } => {
                 let t0 = Instant::now();
-                cancel_flag.store(false, Ordering::Release);
-                active_req_id.store(request_id, Ordering::Release);
+                begin_cancellable(request_id);
                 let res = analysis::align_clips_cancellable(
                     &session,
                     output_a,
@@ -1181,8 +1199,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     max_spatial_shift,
                     Some(&cancel_flag),
                 );
-                active_req_id.store(0, Ordering::Release);
-                cancel_flag.store(false, Ordering::Release);
+                end_cancellable();
                 match res {
                     Ok(res) => emit(&WorkerResponse::ClipsAligned {
                         request_id,
@@ -1218,8 +1235,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 time_sync,
             } => {
                 let t0 = Instant::now();
-                cancel_flag.store(false, Ordering::Release);
-                active_req_id.store(request_id, Ordering::Release);
+                begin_cancellable(request_id);
                 let res = analysis::sample_comparison_frames_cancellable(
                     &session,
                     primary_output,
@@ -1238,8 +1254,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     time_sync,
                     Some(&cancel_flag),
                 );
-                active_req_id.store(0, Ordering::Release);
-                cancel_flag.store(false, Ordering::Release);
+                end_cancellable();
                 match res {
                     Ok(res) => emit(&WorkerResponse::ComparisonFramesSampled {
                         request_id,
@@ -1260,11 +1275,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 max_edge_lines,
             } => {
                 let t0 = Instant::now();
-                cancel_flag.store(false, Ordering::Release);
-                active_req_id.store(request_id, Ordering::Release);
+                begin_cancellable(request_id);
                 let res = repair::scan_dirty_edges_cancellable(&session, output_index, sample_count, max_edge_lines, Some(&cancel_flag));
-                active_req_id.store(0, Ordering::Release);
-                cancel_flag.store(false, Ordering::Release);
+                end_cancellable();
                 match res {
                     Ok(report) => emit(&WorkerResponse::DirtyEdgesScanned {
                         request_id,
@@ -1286,8 +1299,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 max_scan,
             } => {
                 let t0 = Instant::now();
-                cancel_flag.store(false, Ordering::Release);
-                active_req_id.store(request_id, Ordering::Release);
+                begin_cancellable(request_id);
                 let res = analysis::find_next_marker_cancellable(
                     &session,
                     output_index,
@@ -1297,8 +1309,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     max_scan,
                     Some(&cancel_flag),
                 );
-                active_req_id.store(0, Ordering::Release);
-                cancel_flag.store(false, Ordering::Release);
+                end_cancellable();
                 match res {
                     Ok(res) => emit(&WorkerResponse::MarkerFound {
                         request_id,
