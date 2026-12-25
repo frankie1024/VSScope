@@ -1,29 +1,41 @@
 # VSScope
 
-High-performance standalone **VapourSynth** script editor, strict WYSIWYG frame-accurate Vulkan previewer, and A/B comparison workbench for **Windows x64** and **Linux x64** (X11 / Wayland).
+High-performance standalone **VapourSynth** script editor, strict direct-output Vulkan previewer, and A/B comparison workbench for **Windows x64** and **Linux x64** (X11 / Wayland).
 
 ## Install (Choose One)
 
 | Track | Best For | How to Install / Use |
 | --- | --- | --- |
-| **Desktop Package** *(GitHub Releases)* | Windows / Linux desktop users, double-click `.vpy` workflow, FlowEncode integration | Download & extract release archive (`.zip` on Windows / `.tar.gz` on Linux) → run `VSScope.exe` or `./VSScope` (enable `.vpy` file association in **Settings** on Windows for one-click Explorer open, no admin required). |
+| **Desktop Package** *(GitHub Releases)* | Windows / Linux desktop users, double-click `.vpy` workflow, Windows FlowEncode integration | Download & extract the release archive (`VSScope-*-win-x64.zip` on Windows / `VSScope-*-linux-x64.tar.gz` on Linux) → run `VSScope.exe` or `./VSScope` (enable `.vpy` file association in **Settings** on Windows for Explorer double-click, no admin required). |
 | **PyPI Package** *(Self-Contained Wheel)* | Linux users & Python `venv` / `uv` encoding workflows | `pip install vsscope` (or `uv tool install vsscope`) → run `vsscope` directly from terminal (bundles runtime, zero .NET install needed, auto-inherits active `venv`). |
 
-> Pick one installation method to avoid `PATH` shadowing on Windows.
+> Pick one installation track on Windows to avoid `PATH` shadowing.
 
-### VapourSynth & Optional Plugins
+### VapourSynth & Filter Ecosystem
 
-- **Required runtime**: [VapourSynth](https://www.vapoursynth.com/) R65+ (**R82** recommended for `VSVulkan4`). Core `pip install vsscope` intentionally keeps zero heavy Python dependencies so it never conflicts with your existing R82 setup.
-- **Optional JET Python filters**: `pip install vsscope[jet]` (installs `vsjetpack`).
-- **Native C/C++ plugins** (not on PyPI): install common source/filter plugins via `vsrepo`, e.g. `vsrepo install bs lsmas neo_f3kdb`.
+- **Required runtime**: [VapourSynth](https://www.vapoursynth.com/) R65+ (**R74–R82+** via `pip install vapoursynth` recommended for `VSVulkan4`). Core `pip install vsscope` intentionally ships with zero heavy Python dependencies so it never conflicts with your existing environment.
+- **Recommended modern filter & plugin stack (`vs-jetpack`)**: Modern VapourSynth source indexers and filter packages are distributed directly on PyPI through **`vsjetpack`** (replacing legacy `vsrepo` workflows):
+  ```bash
+  pip install "vsscope[jet]"          # Installs VSScope + core vsjetpack
+  pip install "vsjetpack[source]"     # Source plugins (lsmas, ffms2, bestsource, etc.)
+  pip install "vsjetpack[full]"       # Full JET filtering suite (denoise, deband, AA, mask, scale, deinterlace)
+  ```
+- **Standalone C/C++ plugins**: Additional native plugins not bundled by `vsjetpack` can be dropped directly into your VapourSynth `plugins` directory as usual.
 
 ## Highlights
 
-- **Dual-Process Zero-Copy Engine**: Native Avalonia UI (.NET 10 + `FluentAvaloniaUI` + `AvaloniaEdit`) paired with an isolated Rust worker hosting a warm `VSCore` (`VSScript4` / `VSAPI 4.3` / `VSVulkan4`). Plugin crashes never freeze the UI or lose unsaved edits.
-- **Cross-Vendor Vulkan 1.3+ Pipeline**: `HOST_VISIBLE` staging ring → GPU DMA → `DEVICE_LOCAL` 2D `VkImage` → FP16 compute shader (`Point` / `Bilinear` / `Bicubic` / `Spline36`) → zero-copy external surface presentation (NVIDIA / AMD / Intel) with automatic SHM fallback and strict `≥100%` nearest-neighbor scaling.
-- **Strict WYSIWYG & HDR / Alpha**: Dynamic per-frame `_Matrix` / `_Range` / `_ChromaLocation` / `_Transfer` / `_Primaries` / `_SAR` handling across SD BT.601, 1080p SDR BT.709, UHD 4K HDR10 PQ/HLG (`BT.2390` / `Mobius` / `Reinhard` / `Clip` / `Nit Map`), Dolby Vision RPU/P5 detection, 4-mode GPU Alpha, adjustable `ShadowBoost`/`EdgeHighlight` gain, and optional `8×8`–`64×64` macroblock/CTU grid overlay.
-- **A/B Comparison & Encoding Tools**: GPU Wipe / Side-by-Side / Difference (Absolute, Signed, Heatmap) / Blink, VRAM Snapshot Pin, spatiotemporal alignment (`ΔB` + subpixel shift + apply to script), worst-frame PSNR scan, bit-exact pipette, pixel loupe, draggable 4-edge crop (`CropRel`/`CropAbs`) + auto-crop + Y/U/V dirty-edge repair, keyframe/scene-cut jump (`Shift+←/→`, `Alt+←/→`), variable playback speed (`0.25×`–`2×`), OGM chapters, scening (`replace_ranges` / Zones / Av1an), smart frame sampling, offline HTML / PNG pack / `slow.pics` export, and per-script session persistence.
-- **Fast Editor Intelligence**: Built-in `vsview` & `vspreview` shims, `0–9` instant output switching, filter-chain node flow with sticky node preview (`Shift+F5`) & before/after A/B compare, live in-process Python + `VSAPI` diagnostics, autocomplete (`Ctrl+Space`), real-time parameter signature help, categorized encoding snippets + custom library, bilingual ZH/EN UI, and `F9` encode preflight cleanup (`fe-bridge`).
+- **Dual-Process Isolated Architecture**: Native Avalonia UI (.NET 10 + `FluentAvaloniaUI` + `AvaloniaEdit`) paired with an isolated Rust worker hosting a warm `VSCore` (`VSScript4` / `VSAPI 4.3` / `VSVulkan4`). Filter crashes or heavy evaluations never freeze the UI or lose unsaved edits, and active evaluations abort cleanly on tab close.
+- **Direct-Output Vulkan 1.3+ Preview Pipeline**: Cross-vendor GPU pipeline (NVIDIA / AMD / Intel) with zero-copy external surface presentation, automatic shared-memory fallback, configurable display scaling kernel (`Auto` / `Nearest Neighbor` / `Bilinear`), dynamic YUV/RGB plane inspection, contextual SDR/HDR controls, and a non-destructive temporary `FrameInfo` HUD overlay.
+- **Color-Accurate HDR & Alpha**: Per-frame `_Matrix` / `_Range` / `_ChromaLocation` / `_Transfer` / `_Primaries` / `_SAR` handling across SD BT.601, 1080p SDR BT.709, and UHD 4K HDR10 PQ/HLG (`BT.2390` / `Mobius` / `Reinhard` / `Clip` / `Nit Map`), Dolby Vision RPU/P5 detection, 4-mode GPU Alpha inspection, adjustable `ShadowBoost`/`EdgeHighlight` gain, and `8×8`–`64×64` macroblock/CTU grid overlay.
+- **A/B Comparison & Quality Diagnostics**:
+  - GPU **Wipe** / **Side-by-Side** / **Difference** (Absolute, Signed, Heatmap) / **Blink** + VRAM **Snapshot Pin** + spatiotemporal **Auto-Align** (`ΔB` + subpixel shift + one-click apply to script or copy snippet).
+  - **Worst-Frame & Banding Scan**: `PSNR` / `SSIM` (A vs B, including picking an external video) and `CAMBI` banding scan with configurable sample counts (`30f`–`240f`).
+  - **Repair & Border Auto-Diagnosis**: Draggable 4-edge crop (`CropRel`/`CropAbs`) with non-obscuring outer corner guides, plus 36-frame auto-diagnosis for black bars, variable borders, Y/U/V dirty edge lines, interlacing/combing (`vivtc`/`bwdif` recommendation), and diagonal staircase aliasing (AA recommendation).
+  - **Chapters, Seams & Scening**: OGM chapter import/export, automatic MKV/MP4 embedded chapter extraction (`ffprobe`), Blu-ray `.mpls` PlayItem seam detection, and scening export (`replace_ranges` / x264/x265 Zones / Av1an).
+  - **Comparison Basket & Snapshots**: Persistent bookmarked frames across restarts (for saved `.vpy`, dragged media, and draft tabs), smart frame sampling, customizable naming rules, offline HTML / PNG pack / `slow.pics` export, silent snapshot templates (`S` / `Ctrl+S`), output sync modes (`Frame` / `Time` / `Independent`), and custom zoom `%`.
+- **Fast Encoding Editor**:
+  - Chrome-style multi-tab bar, side-by-side split editor with automatic word-wrap, blank new tabs, and drag-and-drop media/raw streams (`.mkv`, `.mp4`, `.m2ts`, `.avc`, `.hevc`, `.264`, `.265`, `.dgi`, `.d2v`, `.mpls`, images) generating minimal encode-ready `.vpy` drafts (`lsmas` → `ffms2` → `bs`).
+  - Filter-chain node strip (`Shift+F5` sticky node preview & before/after A/B compare), built-in `vsview`/`vspreview` shims (`0`–`9` instant output switching), live `VSAPI` + Python diagnostics & parameter signature help, third-party Python package completion / hover docs / `F12` Go to Definition (Jedi or stdlib `importlib`/`inspect`), categorized snippets & user template library (auto-migrating legacy FlowEncode libraries on Windows), bilingual ZH/EN UI, and Windows `F9` encode preflight + FlowEncode handoff.
 
 ## Minimal CLI
 
@@ -44,7 +56,7 @@ cargo build --release --workspace
 dotnet build src/VSScope.slnx -c Release
 dotnet run --project src/VSScope.App -c Release
 
-# Build self-contained platform wheel & Desktop archive (Route A)
+# Build self-contained platform wheel & Desktop archive
 python scripts/build_wheel.py --out-dir dist --archive-dir dist-desktop
 ```
 
