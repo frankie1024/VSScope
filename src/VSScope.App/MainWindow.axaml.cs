@@ -85,6 +85,7 @@ public sealed partial class MainWindow : AppWindow
     private string? _activeVsLibraryPath;
     private bool _workerExternalMemorySupported;
     private bool _suppressUiEvents = true;
+    private bool _lastCompactInactiveTabs;
     private int _untitledCounter = 1;
     private bool _isClosing;
     private bool _allowForceClose;
@@ -1161,6 +1162,7 @@ public sealed partial class MainWindow : AppWindow
         var warningBrush = this.FindResource("AppWarningBrush") as IBrush ?? Brushes.Orange;
 
         var (pinnedWidth, regularWidth) = ComputeChromeTabWidths();
+        _lastCompactInactiveTabs = regularWidth < 104.0;
         Button? activeTabBtn = null;
 
         for (var i = 0; i < _documents.Count; i++)
@@ -2026,6 +2028,12 @@ public sealed partial class MainWindow : AppWindow
         TabStripScroll.MaxWidth = Math.Max(160.0, w - reserved);
 
         var (pinnedW, regularW) = ComputeChromeTabWidths();
+        var compactInactive = regularW < 104.0;
+        if (compactInactive != _lastCompactInactiveTabs)
+        {
+            RebuildTabStrip();
+            return;
+        }
         foreach (var child in TabStripPanel.Children)
         {
             if (child is Button { Tag: string kind } btn)
