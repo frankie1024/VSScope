@@ -315,7 +315,7 @@
             </ScrollViewer>
           </Border>
 
-          <!-- FlowEncode 2-Layer Atmospheric Gradient Backdrop (IGN TPDF dithered — zero 8-bit banding) -->
+          <!-- FlowEncode 2-Layer Atmospheric Gradient Backdrop (Serpentine Floyd-Steinberg dithered — zero 8-bit banding) -->
           <Grid Grid.Row="1">
             <controls:DitheredEditorBackdrop />
             <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0" IsHitTestVisible="False" />

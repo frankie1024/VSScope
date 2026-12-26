@@ -4,6 +4,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using FluentAvalonia.Styling;
 
 namespace VSScope.App.Controls;
@@ -12,8 +13,9 @@ namespace VSScope.App.Controls;
 /// Renders FlowEncode's exact 2-layer atmospheric editor backdrop:
 ///   radial-gradient(circle at top right, var(--accent-soft), transparent 34%),
 ///   linear-gradient(180deg, var(--surface) 0%, var(--background) 100%)
-/// using independent per-channel R/G/B serpentine Floyd-Steinberg error diffusion
-/// at exact physical display pixels (1:1 DPI, no bilinear blur) so 8-bit banding is eliminated.
+/// using independent per-channel R/G/B perturbed-threshold serpentine Floyd-Steinberg
+/// error diffusion at exact physical display pixels (1:1 DPI, no bilinear blur) so
+/// 8-bit banding is completely eliminated even under extreme contrast inspection.
 /// </summary>
 public sealed class DitheredEditorBackdrop : Control
 {
@@ -22,11 +24,18 @@ public sealed class DitheredEditorBackdrop : Control
         BitmapInterpolationMode = BitmapInterpolationMode.None
     };
 
+    private static readonly TimeSpan ResizeRebuildDelay = TimeSpan.FromMilliseconds(60);
+
     private WriteableBitmap? _cache;
     private int _cacheW;
     private int _cacheH;
     private double _cacheScale;
     private ThemeVariant? _cacheTheme;
+
+    private float[]? _errR0, _errG0, _errB0;
+    private float[]? _errR1, _errG1, _errB1;
+    private DispatcherTimer? _resizeTimer;
+    private bool _forceExactRebuild;
 
     public DitheredEditorBackdrop()
     {
@@ -43,13 +52,16 @@ public sealed class DitheredEditorBackdrop : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         ActualThemeVariantChanged -= OnThemeChanged;
+        StopResizeTimer();
         DisposeCache();
+        _errR0 = _errG0 = _errB0 = _errR1 = _errG1 = _errB1 = null;
         base.OnDetachedFromVisualTree(e);
     }
 
     private void OnThemeChanged(object? sender, EventArgs e)
     {
         _cacheTheme = null;
+        _forceExactRebuild = true;
         InvalidateVisual();
     }
 
@@ -73,24 +85,74 @@ public sealed class DitheredEditorBackdrop : Control
         var pxW = Math.Clamp((int)Math.Round(bounds.Width * scale), 1, 4096);
         var pxH = Math.Clamp((int)Math.Round(bounds.Height * scale), 1, 2560);
 
-        if (_cache is null
-            || _cacheW != pxW
-            || _cacheH != pxH
+        var mustRebuildNow = _cache is null
+            || _forceExactRebuild
             || Math.Abs(_cacheScale - scale) > 0.001
-            || !Equals(_cacheTheme, theme))
+            || !Equals(_cacheTheme, theme);
+
+        if (mustRebuildNow)
         {
-            RebuildBitmap(pxW, pxH, scale, theme);
+            StopResizeTimer();
+            _forceExactRebuild = false;
+            if (_cache is null
+                || _cacheW != pxW
+                || _cacheH != pxH
+                || Math.Abs(_cacheScale - scale) > 0.001
+                || !Equals(_cacheTheme, theme))
+            {
+                RebuildBitmap(pxW, pxH, scale, theme);
+            }
+        }
+        else if (_cacheW != pxW || _cacheH != pxH)
+        {
+            // During live window drag-resize, stretch the existing backdrop at 0 ms cost and
+            // snap to an exact 1:1 physical-pixel dithered bitmap 60 ms after resizing settles.
+            ScheduleResizeRebuild();
         }
 
         if (_cache is not null)
         {
-            using (context.PushRenderOptions(NearestBitmapOptions))
+            var srcRect = new Rect(0, 0, _cacheW, _cacheH);
+            var dstRect = new Rect(bounds.Size);
+            if (_cacheW == pxW && _cacheH == pxH)
             {
-                // Bitmap is created at 96 DPI so sourceRect (0, 0, _cacheW, _cacheH) always covers
-                // 100% of the physical pixels without Avalonia's HiDPI Size/PixelSize cropping bug,
-                // while destRect (bounds.Size) maps 1:1 onto the scaled physical display pixels.
-                context.DrawImage(_cache, new Rect(0, 0, _cacheW, _cacheH), new Rect(bounds.Size));
+                using (context.PushRenderOptions(NearestBitmapOptions))
+                {
+                    context.DrawImage(_cache, srcRect, dstRect);
+                }
             }
+            else
+            {
+                context.DrawImage(_cache, srcRect, dstRect);
+            }
+        }
+    }
+
+    private void ScheduleResizeRebuild()
+    {
+        if (_resizeTimer is null)
+        {
+            _resizeTimer = new DispatcherTimer { Interval = ResizeRebuildDelay };
+            _resizeTimer.Tick += OnResizeTimerTick;
+        }
+        _resizeTimer.Stop();
+        _resizeTimer.Start();
+    }
+
+    private void OnResizeTimerTick(object? sender, EventArgs e)
+    {
+        _resizeTimer?.Stop();
+        _forceExactRebuild = true;
+        InvalidateVisual();
+    }
+
+    private void StopResizeTimer()
+    {
+        if (_resizeTimer is not null)
+        {
+            _resizeTimer.Stop();
+            _resizeTimer.Tick -= OnResizeTimerTick;
+            _resizeTimer = null;
         }
     }
 
@@ -122,6 +184,8 @@ public sealed class DitheredEditorBackdrop : Control
             glowAlpha = 0.12f;
         }
 
+        // Created at 96 DPI so sourceRect (0, 0, width, height) maps 100% of physical pixels
+        // without Avalonia's HiDPI Size/PixelSize cropping bug.
         var bmp = new WriteableBitmap(
             new PixelSize(width, height),
             new Vector(96, 96),
@@ -130,20 +194,36 @@ public sealed class DitheredEditorBackdrop : Control
 
         // CSS `radial-gradient(circle at top right, var(--accent-soft), transparent 34%)`:
         // Default CSS radial size is `farthest-corner` = hypot(width, height).
-        // Use 38% radius with a smooth cubic-blended falloff so the warm top-right glow matches FE visually with zero edge ring.
+        // Use 38% radius with smoothstep falloff so the warm glow matches FE visually with zero edge ring.
         var diag = MathF.Sqrt((float)width * width + (float)height * height);
         var radius = MathF.Max(1.0f, diag * 0.38f);
+        var radius2 = radius * radius;
         var invRadius = 1.0f / radius;
         var invH = height > 1 ? 1.0f / (height - 1) : 0.0f;
 
-        // Per-channel Floyd-Steinberg error buffers (width + 2 padding to avoid bounds checks)
+        // Reuse per-channel Floyd-Steinberg error buffers across rebuilds (width + 2 padding)
         var bufLen = width + 2;
-        var errR0 = new float[bufLen];
-        var errG0 = new float[bufLen];
-        var errB0 = new float[bufLen];
-        var errR1 = new float[bufLen];
-        var errG1 = new float[bufLen];
-        var errB1 = new float[bufLen];
+        if (_errR0 is null || _errR0.Length < bufLen)
+        {
+            _errR0 = new float[bufLen];
+            _errG0 = new float[bufLen];
+            _errB0 = new float[bufLen];
+            _errR1 = new float[bufLen];
+            _errG1 = new float[bufLen];
+            _errB1 = new float[bufLen];
+        }
+        var errR0 = _errR0;
+        var errG0 = _errG0!;
+        var errB0 = _errB0!;
+        var errR1 = _errR1!;
+        var errG1 = _errG1!;
+        var errB1 = _errB1!;
+        Array.Clear(errR0, 0, bufLen);
+        Array.Clear(errG0, 0, bufLen);
+        Array.Clear(errB0, 0, bufLen);
+
+        const float JitterScale = 0.25f / 1023.0f;
+        const float JitterBias = 0.125f;
 
         using (var fb = bmp.Lock())
         {
@@ -152,9 +232,9 @@ public sealed class DitheredEditorBackdrop : Control
 
             for (var y = 0; y < height; y++)
             {
-                Array.Clear(errR1);
-                Array.Clear(errG1);
-                Array.Clear(errB1);
+                Array.Clear(errR1, 0, bufLen);
+                Array.Clear(errG1, 0, bufLen);
+                Array.Clear(errB1, 0, bufLen);
 
                 var ty = y * invH;
                 var baseR = topR + (botR - topR) * ty;
@@ -162,7 +242,9 @@ public sealed class DitheredEditorBackdrop : Control
                 var baseB = topB + (botB - topB) * ty;
                 var dy = (float)y;
                 var dy2 = dy * dy;
+                var rowInGlowY = dy < radius;
                 var row = basePtr + y * stride;
+                var yh = (uint)y * 668265263u;
 
                 var leftToRight = (y & 1) == 0;
                 var xStart = leftToRight ? 0 : width - 1;
@@ -171,35 +253,44 @@ public sealed class DitheredEditorBackdrop : Control
 
                 for (var x = xStart; x != xEnd; x += xStep)
                 {
-                    var dx = (float)(width - 1 - x);
-                    var dist = MathF.Sqrt(dx * dx + dy2) * invRadius;
-
                     float r = baseR;
                     float g = baseG;
                     float b = baseB;
 
-                    if (dist < 1.0f)
+                    if (rowInGlowY)
                     {
-                        var t = 1.0f - dist;
-                        // Gentle smoothstep tail prevents any Mach-band rim at 34% radius
-                        var falloff = t * t * (3.0f - 2.0f * t);
-                        var a = glowAlpha * falloff;
-                        r += (glowR - r) * a;
-                        g += (glowG - g) * a;
-                        b += (glowB - b) * a;
+                        var dx = (float)(width - 1 - x);
+                        var dist2 = dx * dx + dy2;
+                        if (dist2 < radius2)
+                        {
+                            var t = 1.0f - MathF.Sqrt(dist2) * invRadius;
+                            // Smoothstep tail eliminates any Mach-band crease at outer radius
+                            var falloff = t * t * (3.0f - 2.0f * t);
+                            var a = glowAlpha * falloff;
+                            r += (glowR - r) * a;
+                            g += (glowG - g) * a;
+                            b += (glowB - b) * a;
+                        }
                     }
 
-                    // Perturbed-threshold serpentine Floyd-Steinberg error diffusion:
-                    // tiny uncorrelated per-channel threshold jitter breaks FS limit-cycle worms
-                    // while propagating exact unbiased quantization error (true = val - q).
+                    // Single fast spatial hash unpacked into 3 independent 10-bit threshold jitters
+                    // in (-0.125, +0.125) LSB to break Floyd-Steinberg limit-cycle worms.
+                    var h = ((uint)x * 374761393u) ^ yh ^ 0x9E3779B9u;
+                    h = (h ^ (h >> 13)) * 1274126177u;
+                    h ^= h >> 16;
+
+                    var jr = (h & 0x3FFu) * JitterScale - JitterBias;
+                    var jg = ((h >> 10) & 0x3FFu) * JitterScale - JitterBias;
+                    var jb = ((h >> 20) & 0x3FFu) * JitterScale - JitterBias;
+
                     var idx = x + 1;
                     var vr = r + errR0[idx];
                     var vg = g + errG0[idx];
                     var vb = b + errB0[idx];
 
-                    var qr = Math.Clamp((int)MathF.Round(vr + HashJitter(x, y, 0x1F123BB5u)), 0, 255);
-                    var qg = Math.Clamp((int)MathF.Round(vg + HashJitter(x, y, 0x5F356495u)), 0, 255);
-                    var qb = Math.Clamp((int)MathF.Round(vb + HashJitter(x, y, 0x9E3779B9u)), 0, 255);
+                    var qr = Math.Clamp((int)MathF.Round(vr + jr), 0, 255);
+                    var qg = Math.Clamp((int)MathF.Round(vg + jg), 0, 255);
+                    var qb = Math.Clamp((int)MathF.Round(vb + jb), 0, 255);
 
                     var p = x * 4;
                     row[p] = (byte)qb;
@@ -243,15 +334,6 @@ public sealed class DitheredEditorBackdrop : Control
         _cacheH = height;
         _cacheScale = scale;
         _cacheTheme = theme;
-    }
-
-    // Fast deterministic spatial hash in (-0.125, +0.125) LSB to break error-diffusion periodic textures
-    private static float HashJitter(int x, int y, uint seed)
-    {
-        var h = ((uint)x * 374761393u) ^ ((uint)y * 668265263u) ^ seed;
-        h = (h ^ (h >> 13)) * 1274126177u;
-        h ^= h >> 16;
-        return ((h & 0xFFFFu) * (1.0f / 65535.0f) - 0.5f) * 0.25f;
     }
 
     private void DisposeCache()

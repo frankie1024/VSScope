@@ -29,16 +29,8 @@
       <SolidColorBrush x:Key="HudGlassBrush" Color="#D8121418" />
       <SolidColorBrush x:Key="HudBorderBrush" Color="#26FFFFFF" />
 
-      <!-- FlowEncode authentic warm-paper editor surface & radial terracotta glow -->
+      <!-- FlowEncode authentic warm-paper editor surface (gradient + glow rendered by DitheredEditorBackdrop) -->
       <SolidColorBrush x:Key="EditorSurfaceBrush" Color="#FFF9F6F2" />
-      <LinearGradientBrush x:Key="EditorBackdropLinearBrush" StartPoint="0%,0%" EndPoint="0%,100%">
-        <GradientStop Offset="0" Color="#FFFBF9F5" />
-        <GradientStop Offset="1" Color="#FFF6F3EE" />
-      </LinearGradientBrush>
-      <RadialGradientBrush x:Key="EditorBackdropGlowBrush" Center="100%,0%" GradientOrigin="100%,0%" RadiusX="42%" RadiusY="58%">
-        <GradientStop Offset="0" Color="#1FB76124" />
-        <GradientStop Offset="1" Color="#00B76124" />
-      </RadialGradientBrush>
       <SolidColorBrush x:Key="EditorForegroundBrush" Color="#FF221912" />
       <SolidColorBrush x:Key="EditorLineNumberBrush" Color="#FF8E7768" />
       <SolidColorBrush x:Key="EditorCurrentLineBrush" Color="#16B76124" />
@@ -67,16 +59,8 @@
       <SolidColorBrush x:Key="HudGlassBrush" Color="#D8121418" />
       <SolidColorBrush x:Key="HudBorderBrush" Color="#24FFFFFF" />
 
-      <!-- FlowEncode authentic deep-slate editor surface & warm amber-coral glow -->
+      <!-- FlowEncode authentic deep-slate editor surface (gradient + glow rendered by DitheredEditorBackdrop) -->
       <SolidColorBrush x:Key="EditorSurfaceBrush" Color="#FF161C20" />
-      <LinearGradientBrush x:Key="EditorBackdropLinearBrush" StartPoint="0%,0%" EndPoint="0%,100%">
-        <GradientStop Offset="0" Color="#FF182026" />
-        <GradientStop Offset="1" Color="#FF14181B" />
-      </LinearGradientBrush>
-      <RadialGradientBrush x:Key="EditorBackdropGlowBrush" Center="100%,0%" GradientOrigin="100%,0%" RadiusX="42%" RadiusY="58%">
-        <GradientStop Offset="0" Color="#24EF8451" />
-        <GradientStop Offset="1" Color="#00EF8451" />
-      </RadialGradientBrush>
       <SolidColorBrush x:Key="EditorForegroundBrush" Color="#FFE6E8EA" />
       <SolidColorBrush x:Key="EditorLineNumberBrush" Color="#FF6E818D" />
       <SolidColorBrush x:Key="EditorCurrentLineBrush" Color="#16EF8451" />
@@ -106,8 +90,6 @@
       <SolidColorBrush x:Key="HudBorderBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
 
       <SolidColorBrush x:Key="EditorSurfaceBrush" Color="{DynamicResource SystemColorWindowColor}" />
-      <SolidColorBrush x:Key="EditorBackdropLinearBrush" Color="{DynamicResource SystemColorWindowColor}" />
-      <SolidColorBrush x:Key="EditorBackdropGlowBrush" Color="Transparent" />
       <SolidColorBrush x:Key="EditorForegroundBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
       <SolidColorBrush x:Key="EditorLineNumberBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
       <SolidColorBrush x:Key="EditorCurrentLineBrush" Color="{DynamicResource SystemColorHighlightColor}" Opacity="0.18" />

@@ -2110,7 +2110,7 @@ public sealed partial class MainWindow : AppWindow
         }
     }
 
-    private async Task OpenLocalPathAsync(string path, bool autoEvaluateScript = false, bool autoEvaluateMedia = true, uint? initialFrameOverride = null)
+    private async Task OpenLocalPathAsync(string path, bool autoEvaluateScript = false, bool autoEvaluateMedia = false, uint? initialFrameOverride = null)
     {
         if (!File.Exists(path))
         {
@@ -3949,7 +3949,7 @@ public sealed partial class MainWindow : AppWindow
                         break;
                     }
                     var autoPreview = req.Action == "preview" || req.Frame is not null;
-                    await OpenLocalPathAsync(req.Path, autoEvaluateScript: autoPreview, initialFrameOverride: req.Frame);
+                    await OpenLocalPathAsync(req.Path, autoEvaluateScript: autoPreview, autoEvaluateMedia: autoPreview, initialFrameOverride: req.Frame);
                     if (!autoPreview)
                     {
                         PlatformWindowHelper.RestoreAndBringToFront(this);
