@@ -1,6 +1,6 @@
 [project]
 name = "vsscope"
-version = "0.1.3"
+version = "0.1.4"
 description = "Standalone high-performance VapourSynth script editor, frame-accurate Vulkan previewer, and A/B comparator"
 readme = "../README.md"
 license = { text = "GPL-3.0-only" }
