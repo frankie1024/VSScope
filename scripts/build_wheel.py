@@ -78,7 +78,7 @@ def build_binaries(rid: str, stage_bin: Path, semver_version: str, self_containe
         raise FileNotFoundError(f"Built worker binary missing: {worker_src}")
 
     sc_flag = "true" if self_contained else "false"
-    run([
+    publish_cmd = [
         "dotnet",
         "publish",
         str(ROOT / "src" / "VSScope.App" / "VSScope.App.csproj"),
@@ -93,7 +93,14 @@ def build_binaries(rid: str, stage_bin: Path, semver_version: str, self_containe
         "-p:DebugSymbols=false",
         "-o",
         str(stage_bin),
-    ])
+    ]
+    if self_contained:
+        publish_cmd.extend([
+            "-p:PublishSingleFile=true",
+            "-p:IncludeNativeLibrariesForSelfExtract=true",
+            "-p:EnableCompressionInSingleFile=true",
+        ])
+    run(publish_cmd)
     shutil.copy2(worker_src, stage_bin / worker_name)
 
 
