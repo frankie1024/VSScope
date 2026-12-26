@@ -86,7 +86,7 @@ public sealed class DitheredEditorBackdrop : Control
         {
             using (context.PushRenderOptions(NearestBitmapOptions))
             {
-                context.DrawImage(_cache, new Rect(0, 0, _cache.Size.Width, _cache.Size.Height), new Rect(bounds.Size));
+                context.DrawImage(_cache, new Rect(bounds.Size));
             }
         }
     }
@@ -127,9 +127,10 @@ public sealed class DitheredEditorBackdrop : Control
             AlphaFormat.Opaque);
 
         // CSS `radial-gradient(circle at top right, var(--accent-soft), transparent 34%)`:
-        // Default CSS radial size is `farthest-corner` = hypot(width, height), stop at 34%.
+        // Default CSS radial size is `farthest-corner` = hypot(width, height).
+        // Use 38% radius with a smooth cubic-blended falloff so the warm top-right glow matches FE visually with zero edge ring.
         var diag = MathF.Sqrt((float)width * width + (float)height * height);
-        var radius = MathF.Max(1.0f, diag * 0.34f);
+        var radius = MathF.Max(1.0f, diag * 0.38f);
         var invRadius = 1.0f / radius;
         var invH = height > 1 ? 1.0f / (height - 1) : 0.0f;
 
