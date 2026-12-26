@@ -48,6 +48,7 @@
             </Grid>
 
             <CheckBox x:Name="LineNumbersCheck" />
+            <CheckBox x:Name="SignatureHelpCheck" />
             <CheckBox x:Name="AutoDiagnosticsCheck" />
             <CheckBox x:Name="AutoReloadOnSaveCheck" />
           </StackPanel>

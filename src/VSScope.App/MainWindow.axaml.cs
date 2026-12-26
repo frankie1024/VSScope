@@ -1323,7 +1323,7 @@ public sealed partial class MainWindow : AppWindow
 
     private void UpdateSignatureHelp(AvaloniaEdit.TextEditor editor, string? precomputedText = null)
     {
-        if (_pluginCatalog.Count == 0)
+        if (!_settings.ShowSignatureHelp || _pluginCatalog.Count == 0)
         {
             SignatureHelpBorder.IsVisible = false;
             return;
@@ -2412,6 +2412,14 @@ public sealed partial class MainWindow : AppWindow
         ScriptEditor.ShowLineNumbers = _settings.ShowLineNumbers;
         SecondaryEditor.ShowLineNumbers = _settings.ShowLineNumbers;
         DiagnosticsBadgeButton.IsVisible = _settings.AutoDiagnostics;
+        if (!_settings.ShowSignatureHelp)
+        {
+            SignatureHelpBorder.IsVisible = false;
+        }
+        else
+        {
+            UpdateSignatureHelp(ActiveEditor);
+        }
         SendToFeButton.IsVisible = OperatingSystem.IsWindows() && (_settings.ShowSendToFe || !string.IsNullOrWhiteSpace(_fePipeName) || _feInstalledDetected);
         PreflightMenuItem.IsVisible = OperatingSystem.IsWindows();
         ApplyEditorThemeHighlighting();

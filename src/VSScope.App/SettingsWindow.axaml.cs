@@ -44,6 +44,7 @@ public sealed partial class SettingsWindow : Window
         ThemeLightItem.Content = L.T("浅色", "Light");
         LblFontSize.Text = L.T("编辑器字号", "Editor Font Size");
         LineNumbersCheck.Content = L.T("在编辑器中显示行号", "Show line numbers in script editor");
+        SignatureHelpCheck.Content = L.T("在编辑器底部显示函数参数签名提示", "Show function parameter signature help bar");
         AutoDiagnosticsCheck.Content = L.T("实时语法与插件诊断", "Live syntax & plugin diagnostics");
         AutoReloadOnSaveCheck.Content = L.T("保存脚本 (Ctrl+S) 时自动刷新预览", "Auto-reload open preview window on Save (Ctrl+S)");
 
@@ -100,6 +101,7 @@ public sealed partial class SettingsWindow : Window
         SelectByTag(ThemeBox, s.Theme, 0);
         FontSizeBox.Value = (decimal)s.EditorFontSize;
         LineNumbersCheck.IsChecked = s.ShowLineNumbers;
+        SignatureHelpCheck.IsChecked = s.ShowSignatureHelp;
         AutoDiagnosticsCheck.IsChecked = s.AutoDiagnostics;
         AutoReloadOnSaveCheck.IsChecked = s.AutoReloadPreviewOnSave;
         SelectByTag(DisplayScalingBox, s.DisplayScalingMode, 0);
@@ -243,6 +245,7 @@ public sealed partial class SettingsWindow : Window
             Theme = (ThemeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "system",
             EditorFontSize = (double)(FontSizeBox.Value ?? 13m),
             ShowLineNumbers = LineNumbersCheck.IsChecked == true,
+            ShowSignatureHelp = SignatureHelpCheck.IsChecked == true,
             AutoDiagnostics = AutoDiagnosticsCheck.IsChecked == true,
             AutoReloadPreviewOnSave = AutoReloadOnSaveCheck.IsChecked == true,
             DisplayScalingMode = (DisplayScalingBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto",

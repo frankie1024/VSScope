@@ -17,6 +17,9 @@ public sealed record AppSettings
     [JsonPropertyName("show_line_numbers")]
     public bool ShowLineNumbers { get; init; } = true;
 
+    [JsonPropertyName("show_signature_help")]
+    public bool ShowSignatureHelp { get; init; }
+
     [JsonPropertyName("auto_diagnostics")]
     public bool AutoDiagnostics { get; init; } = true;
 
