@@ -70,8 +70,8 @@ public sealed class DitheredEditorBackdrop : Control
 
         var scale = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
         if (scale <= 0 || !double.IsFinite(scale)) scale = 1.0;
-        var pxW = Math.Clamp((int)Math.Round(bounds.Width * scale), 1, 3840);
-        var pxH = Math.Clamp((int)Math.Round(bounds.Height * scale), 1, 2160);
+        var pxW = Math.Clamp((int)Math.Round(bounds.Width * scale), 1, 4096);
+        var pxH = Math.Clamp((int)Math.Round(bounds.Height * scale), 1, 2560);
 
         if (_cache is null
             || _cacheW != pxW
@@ -86,7 +86,10 @@ public sealed class DitheredEditorBackdrop : Control
         {
             using (context.PushRenderOptions(NearestBitmapOptions))
             {
-                context.DrawImage(_cache, new Rect(bounds.Size));
+                // Bitmap is created at 96 DPI so sourceRect (0, 0, _cacheW, _cacheH) always covers
+                // 100% of the physical pixels without Avalonia's HiDPI Size/PixelSize cropping bug,
+                // while destRect (bounds.Size) maps 1:1 onto the scaled physical display pixels.
+                context.DrawImage(_cache, new Rect(0, 0, _cacheW, _cacheH), new Rect(bounds.Size));
             }
         }
     }
@@ -119,10 +122,9 @@ public sealed class DitheredEditorBackdrop : Control
             glowAlpha = 0.12f;
         }
 
-        var dpi = 96.0 * scale;
         var bmp = new WriteableBitmap(
             new PixelSize(width, height),
-            new Vector(dpi, dpi),
+            new Vector(96, 96),
             PixelFormat.Bgra8888,
             AlphaFormat.Opaque);
 
@@ -187,15 +189,17 @@ public sealed class DitheredEditorBackdrop : Control
                         b += (glowB - b) * a;
                     }
 
-                    // Tiny uncorrelated per-channel sub-LSB jitter breaks up regular FS limit cycles
+                    // Perturbed-threshold serpentine Floyd-Steinberg error diffusion:
+                    // tiny uncorrelated per-channel threshold jitter breaks FS limit-cycle worms
+                    // while propagating exact unbiased quantization error (true = val - q).
                     var idx = x + 1;
-                    var sr = r + errR0[idx] + HashJitter(x, y, 0x1F123BB5u);
-                    var sg = g + errG0[idx] + HashJitter(x, y, 0x5F356495u);
-                    var sb = b + errB0[idx] + HashJitter(x, y, 0x9E3779B9u);
+                    var vr = r + errR0[idx];
+                    var vg = g + errG0[idx];
+                    var vb = b + errB0[idx];
 
-                    var qr = Math.Clamp((int)MathF.Round(sr), 0, 255);
-                    var qg = Math.Clamp((int)MathF.Round(sg), 0, 255);
-                    var qb = Math.Clamp((int)MathF.Round(sb), 0, 255);
+                    var qr = Math.Clamp((int)MathF.Round(vr + HashJitter(x, y, 0x1F123BB5u)), 0, 255);
+                    var qg = Math.Clamp((int)MathF.Round(vg + HashJitter(x, y, 0x5F356495u)), 0, 255);
+                    var qb = Math.Clamp((int)MathF.Round(vb + HashJitter(x, y, 0x9E3779B9u)), 0, 255);
 
                     var p = x * 4;
                     row[p] = (byte)qb;
@@ -203,9 +207,9 @@ public sealed class DitheredEditorBackdrop : Control
                     row[p + 2] = (byte)qr;
                     row[p + 3] = 255;
 
-                    var er = sr - qr;
-                    var eg = sg - qg;
-                    var eb = sb - qb;
+                    var er = vr - qr;
+                    var eg = vg - qg;
+                    var eb = vb - qb;
 
                     // Serpentine Floyd-Steinberg diffusion (7/16 forward, 3/16 back-down, 5/16 down, 1/16 fwd-down)
                     var fwd = idx + xStep;
