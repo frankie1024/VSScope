@@ -1,6 +1,7 @@
 <uiw:AppWindow xmlns="https://github.com/avaloniaui"
                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                xmlns:ae="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
+               xmlns:controls="clr-namespace:VSScope.App.Controls"
                xmlns:ui="using:FluentAvalonia.UI.Controls"
                xmlns:uiw="using:FluentAvalonia.UI.Windowing"
                x:Class="VSScope.App.MainWindow"
@@ -314,10 +315,9 @@
             </ScrollViewer>
           </Border>
 
-          <!-- FlowEncode 2-Layer Atmospheric Gradient Backdrop behind Transparent AvaloniaEdit -->
+          <!-- FlowEncode 2-Layer Atmospheric Gradient Backdrop (IGN TPDF dithered — zero 8-bit banding) -->
           <Grid Grid.Row="1">
-            <Border Background="{DynamicResource EditorBackdropLinearBrush}" IsHitTestVisible="False" />
-            <Border Background="{DynamicResource EditorBackdropGlowBrush}" IsHitTestVisible="False" />
+            <controls:DitheredEditorBackdrop />
             <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0" IsHitTestVisible="False" />
 
             <Grid x:Name="EditorSplitGrid" ColumnDefinitions="*,0,0" ClipToBounds="True">
