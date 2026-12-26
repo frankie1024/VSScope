@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: GitHub Discussions (Q&A & Workflow Tips)
+    url: https://github.com/frankie1024/VSScope/discussions
+    about: Ask questions, share VapourSynth filter setups, or showcase A/B comparisons.
+  - name: PyPI Package
+    url: https://pypi.org/project/vsscope/
+    about: View published Python wheels and installation details.

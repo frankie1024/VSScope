@@ -1,28 +1,60 @@
 [project]
 name = "vsscope"
 version = "0.1.4"
-description = "Standalone high-performance VapourSynth script editor, frame-accurate Vulkan previewer, and A/B comparator"
+description = "Modern VapourSynth script editor, zero-copy Vulkan HDR previewer, and A/B video comparison workbench (PSNR/SSIM/CAMBI, scening, slow.pics) for Windows & Linux"
 readme = "../README.md"
 license = { text = "GPL-3.0-only" }
 requires-python = ">=3.10"
 authors = [{ name = "VSScope Contributors" }]
-keywords = ["vapoursynth", "video", "previewer", "editor", "vulkan", "hdr", "encoding"]
+keywords = [
+    "vapoursynth",
+    "vsedit",
+    "vspreview",
+    "vsview",
+    "vsjetpack",
+    "video",
+    "video-encoding",
+    "video-comparison",
+    "previewer",
+    "script-editor",
+    "vulkan",
+    "hdr",
+    "hdr10",
+    "dolby-vision",
+    "psnr",
+    "ssim",
+    "cambi",
+    "slowpics",
+    "bdrip",
+    "x265",
+    "av1",
+]
 classifiers = [
     "Development Status :: 4 - Beta",
-    "Environment :: X11 Applications",
     "Environment :: Win32 (MS Windows)",
+    "Environment :: X11 Applications",
+    "Intended Audience :: Developers",
     "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
+    "Programming Language :: C#",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Programming Language :: Rust",
+    "Topic :: Multimedia :: Graphics :: Viewers",
     "Topic :: Multimedia :: Video",
+    "Topic :: Multimedia :: Video :: Display",
+    "Topic :: Software Development :: Quality Assurance",
 ]
 
 [project.urls]
 Homepage = "https://github.com/frankie1024/VSScope"
 Repository = "https://github.com/frankie1024/VSScope"
+Releases = "https://github.com/frankie1024/VSScope/releases"
 Issues = "https://github.com/frankie1024/VSScope/issues"
 
 [project.optional-dependencies]

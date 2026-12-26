@@ -1,0 +1,25 @@
+name: Feature Request
+description: Suggest a new feature, comparison mode, filter helper, or workflow improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Workflow Pain Point
+      description: What VapourSynth editing, previewing, or encoding task are you trying to solve?
+      placeholder: When encoding / inspecting ..., I currently have to ...
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior, UI control, shortcut, or CLI option you'd like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context / References
+      description: Links to related tools (e.g. vspreview, vsview, vsjetpack, slow.pics), mockups, or examples.
