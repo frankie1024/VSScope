@@ -215,6 +215,8 @@ pub struct FrameHistogram {
     pub is_rgb: bool,
     pub is_gray: bool,
     pub is_full_range: bool,
+    #[serde(default)]
+    pub is_float: bool,
     pub bits_per_sample: u32,
     pub bins_p0: Vec<u32>,
     #[serde(default)]

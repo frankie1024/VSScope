@@ -156,7 +156,8 @@ public sealed record FrameHistogramData(
     [property: JsonPropertyName("max_p0")] float MaxP0,
     [property: JsonPropertyName("mean_p0")] float MeanP0,
     [property: JsonPropertyName("under_legal_pct")] float UnderLegalPct,
-    [property: JsonPropertyName("over_legal_pct")] float OverLegalPct);
+    [property: JsonPropertyName("over_legal_pct")] float OverLegalPct,
+    [property: JsonPropertyName("is_float")] bool IsFloat = false);
 
 public sealed record PlaneSample(
     [property: JsonPropertyName("name")] string Name,

@@ -75,16 +75,16 @@ public sealed class HistogramOverlay : Control
 
         if (_data is null || _data.BinsP0 is not { Length: 256 }) return;
 
-        // Limited-range legal guides (16 and 235)
-        if (!_data.IsFullRange)
+        // Limited-range legal guides (16 and 235) for integer TV-range clips only
+        if (!_data.IsFullRange && !_data.IsFloat)
         {
             var x16 = (16.0 / 255.0) * w;
             var x235 = (235.0 / 255.0) * w;
-            if (_data.UnderLegalPct > 0.05f)
+            if (_data.UnderLegalPct >= 0.05f)
             {
                 context.FillRectangle(IllegalZoneBrush, new Rect(0, 0, x16, h));
             }
-            if (_data.OverLegalPct > 0.05f)
+            if (_data.OverLegalPct >= 0.05f)
             {
                 context.FillRectangle(IllegalZoneBrush, new Rect(x235, 0, Math.Max(0, w - x235), h));
             }

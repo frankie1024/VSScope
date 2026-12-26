@@ -82,6 +82,12 @@ public static class RepairScriptBuilder
         {
             parts.Add(isChinese ? "检测到斜线锯齿（推荐抗锯齿）" : "Aliasing detected (Recommended: AA)");
         }
+        if (r.SampledFrames == 0 && !r.Crop.IsEmpty)
+        {
+            parts.Add(isChinese
+                ? "有效区域过小，未完成脏边/交错/锯齿分析"
+                : "Active area too small for edge/combing/aliasing analysis");
+        }
         if (parts.Count == 0)
         {
             return isChinese

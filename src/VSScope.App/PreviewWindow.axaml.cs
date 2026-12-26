@@ -265,10 +265,12 @@ public sealed partial class PreviewWindow : Window
         WirePreviewFocusReturnHandlers();
         Activated += (_, _) => UpdateWindowImeState();
         Deactivated += (_, _) => CancelHoldStates();
-        PropsSearchBox.GotFocus += (_, _) => PlatformWindowHelper.SetImeEnabled(this, true);
-        PropsSearchBox.LostFocus += (_, _) => PlatformWindowHelper.SetImeEnabled(this, ChapterRenameBox.IsKeyboardFocusWithin);
-        ChapterRenameBox.GotFocus += (_, _) => PlatformWindowHelper.SetImeEnabled(this, true);
-        ChapterRenameBox.LostFocus += (_, _) => PlatformWindowHelper.SetImeEnabled(this, PropsSearchBox.IsKeyboardFocusWithin);
+        TextBox[] imeTextBoxes = [PropsSearchBox, ChapterRenameBox, SceneLabelBox, SceneRenameBox];
+        foreach (var tb in imeTextBoxes)
+        {
+            tb.GotFocus += (_, _) => UpdateWindowImeState();
+            tb.LostFocus += (_, _) => Dispatcher.UIThread.Post(UpdateWindowImeState, DispatcherPriority.Input);
+        }
         PropertyChanged += (_, ev) =>
         {
             if (ev.Property == WindowStateProperty && WindowState != WindowState.Minimized)
@@ -404,6 +406,8 @@ public sealed partial class PreviewWindow : Window
         RefreshPropsDisplay();
         RebuildSceneRangesList();
         UpdateCompareShiftResetButton();
+        RefreshDiagnosticBadgeFromLastState();
+        UpdatePureRestoreLabel();
         if (_showHistogram) UpdateHistogramHud(_lastHistogram);
         UpdateSplitPlanesOverlayVisual(PreviewHost.CurrentDisplayRect);
     });
@@ -780,6 +784,8 @@ public sealed partial class PreviewWindow : Window
             _lastRenderedSlotATransfer = null;
             _lastRenderedColorProps = null;
             _lastRenderedColorPropsA = null;
+            _lastHistogram = null;
+            UpdateHistogramHud(null);
             UpdateContextualControls();
             UpdateFrameInfoHud();
             StatusText.Text = L.T("脚本执行完成，但未设置任何视频输出（缺少 set_output()）。", "Script produced no video output (missing set_output()).");
@@ -1296,6 +1302,12 @@ public sealed partial class PreviewWindow : Window
             CancelChapterRename();
             return;
         }
+        if (SceneRenameRow.IsVisible)
+        {
+            OnSceneRenameCancelClicked(null, new RoutedEventArgs());
+            RequestPreviewFocus();
+            return;
+        }
         if (IsEditableTextFocused())
         {
             RequestPreviewFocus();
@@ -1524,7 +1536,10 @@ public sealed partial class PreviewWindow : Window
 
     private void UpdateWindowImeState()
     {
-        var allowIme = PropsSearchBox.IsKeyboardFocusWithin || ChapterRenameBox.IsKeyboardFocusWithin;
+        var allowIme = PropsSearchBox.IsKeyboardFocusWithin
+            || ChapterRenameBox.IsKeyboardFocusWithin
+            || SceneLabelBox.IsKeyboardFocusWithin
+            || SceneRenameBox.IsKeyboardFocusWithin;
         PlatformWindowHelper.SetImeEnabled(this, allowIme);
     }
 
@@ -1541,6 +1556,8 @@ public sealed partial class PreviewWindow : Window
         || CropTopBox.IsKeyboardFocusWithin
         || CropBottomBox.IsKeyboardFocusWithin
         || ChapterRenameBox.IsKeyboardFocusWithin
+        || SceneLabelBox.IsKeyboardFocusWithin
+        || SceneRenameBox.IsKeyboardFocusWithin
         || PropsSearchBox.IsKeyboardFocusWithin
         || PipetteDetailBox.IsKeyboardFocusWithin
         || CustomZoomBox.IsKeyboardFocusWithin;
@@ -1561,7 +1578,7 @@ public sealed partial class PreviewWindow : Window
         UpdateWindowImeState();
         Dispatcher.UIThread.Post(() =>
         {
-            if (!_isClosing && IsActive && !ChapterRenamePanel.IsVisible && !IsAnyFlyoutOpen())
+            if (!_isClosing && IsActive && !ChapterRenamePanel.IsVisible && !SceneRenameRow.IsVisible && !IsAnyFlyoutOpen())
             {
                 PreviewHost.Focus();
                 UpdateWindowImeState();
@@ -1588,7 +1605,7 @@ public sealed partial class PreviewWindow : Window
             {
                 flyout.Closed += (_, _) =>
                 {
-                    if (!ChapterRenamePanel.IsVisible)
+                    if (!ChapterRenamePanel.IsVisible && !SceneRenameRow.IsVisible)
                     {
                         RequestPreviewFocus();
                     }
@@ -1623,7 +1640,7 @@ public sealed partial class PreviewWindow : Window
     private void OnPreviewInputEnterKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter || IsAnyFlyoutOpen()) return;
-        if (PropsSearchBox.IsKeyboardFocusWithin)
+        if (PropsSearchBox.IsKeyboardFocusWithin || SceneLabelBox.IsKeyboardFocusWithin)
         {
             RequestPreviewFocus();
             return;
@@ -1636,7 +1653,7 @@ public sealed partial class PreviewWindow : Window
 
     private void OnPreviewControlButtonClicked(object? sender, RoutedEventArgs e)
     {
-        if (_isClosing || !IsActive || ChapterRenamePanel.IsVisible || IsAnyFlyoutOpen()) return;
+        if (_isClosing || !IsActive || ChapterRenamePanel.IsVisible || SceneRenameRow.IsVisible || IsAnyFlyoutOpen()) return;
         if (e.Source is not Control ctrl) return;
         if (ctrl is DropDownButton or SplitButton || ctrl.FindAncestorOfType<SplitButton>() is not null) return;
         if (ReferenceEquals(ctrl, FocusEditorBtn)
@@ -2171,6 +2188,11 @@ public sealed partial class PreviewWindow : Window
         var saved = ScriptSessionStore.Load(scriptPath);
         _basket.Clear();
         _sceneRanges.Clear();
+        _editingSceneRange = null;
+        SceneRenameRow.IsVisible = false;
+        _pendingSceneIn = null;
+        PendingSceneInText.IsVisible = false;
+        SceneLabelBox.Text = string.Empty;
         _chapters.Clear();
         SetCropBoxes(new CropRect(0, 0, 0, 0));
 
@@ -4125,6 +4147,7 @@ public sealed partial class PreviewWindow : Window
             ? SceneRangeHelper.BuildNamedSceneList(_sceneRanges)
             : SceneRangeHelper.BuildQpfile(_sceneRanges, includeEndBoundary: false, maxFrame: maxFrame);
         await using var stream = await picked.OpenWriteAsync();
+        if (stream.CanSeek) stream.SetLength(0);
         await using var writer = new StreamWriter(stream);
         await writer.WriteAsync(content);
         StatusText.Text = L.T($"已保存 {picked.Name}。", $"Saved {picked.Name}.");
@@ -4212,7 +4235,7 @@ public sealed partial class PreviewWindow : Window
 
         if (cmp.SlotAPinned)
         {
-            CompareBadgeAText.Text = $"A · {L.T("[锁定]", "[Pin]")} {_pinnedLabel}\n{_pinnedWidth}×{_pinnedHeight}";
+            CompareBadgeAText.Text = $"A · {L.T("[固定]", "[Pin]")} {_pinnedLabel}\n{_pinnedWidth}×{_pinnedHeight}";
         }
         else
         {
@@ -4331,7 +4354,8 @@ public sealed partial class PreviewWindow : Window
             _lastPropsB,
             _lastPropsA,
             onlyDiffs: _compareMode != "single" && PropsOnlyDiffsToggle.IsChecked == true,
-            searchQuery: PropsSearchBox.Text);
+            searchQuery: PropsSearchBox.Text,
+            isChinese: L.IsZh);
         if (lines.Count == 0) return;
         await Clipboard.SetTextAsync(string.Join(Environment.NewLine, lines));
         StatusText.Text = L.T($"已复制 {lines.Count} 条帧属性。", $"Copied {lines.Count} frame property line(s).");
@@ -4349,20 +4373,26 @@ public sealed partial class PreviewWindow : Window
             includeHeaders: true);
 
         var mono = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default;
-        var headerBrush = this.FindResource("CompareSlotABrush") as IBrush ?? Brushes.SkyBlue;
-        var warnBrush = this.FindResource("AppWarningBrush") as IBrush ?? Brushes.Gold;
         var controls = new List<Control>(items.Count);
         foreach (var item in items)
         {
             if (item.IsHeader)
             {
-                controls.Add(new TextBlock
+                var headerTb = new TextBlock
                 {
                     Text = item.Text,
                     FontSize = 10.5,
                     FontWeight = FontWeight.SemiBold,
-                    Foreground = headerBrush,
                     Margin = new Thickness(0, controls.Count > 0 ? 6 : 1, 0, 1)
+                };
+                headerTb.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("CompareSlotABrush"));
+                controls.Add(new ListBoxItem
+                {
+                    Content = headerTb,
+                    IsHitTestVisible = false,
+                    Focusable = false,
+                    Padding = new Thickness(0),
+                    MinHeight = 0
                 });
             }
             else
@@ -4376,7 +4406,7 @@ public sealed partial class PreviewWindow : Window
                 };
                 if (item.IsAlert)
                 {
-                    tb.Foreground = warnBrush;
+                    tb.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("AppWarningBrush"));
                     tb.FontWeight = FontWeight.SemiBold;
                 }
                 controls.Add(tb);
@@ -4392,6 +4422,7 @@ public sealed partial class PreviewWindow : Window
         HistogramHudBorder.IsVisible = _showHistogram;
         if (_showHistogram)
         {
+            UpdateHistogramHud(null);
             ScheduleActiveFrameRender();
         }
         else
@@ -4414,6 +4445,8 @@ public sealed partial class PreviewWindow : Window
             _suppressUiEvents = false;
         }
         _showHistogram = false;
+        _lastHistogram = null;
+        HistogramView.UpdateData(null, HistogramPlanesBtn.IsChecked == true, HistogramLogBtn.IsChecked == true);
         HistogramHudBorder.IsVisible = false;
         RefreshDiagnosticBadgeFromLastState();
     }
@@ -4445,11 +4478,18 @@ public sealed partial class PreviewWindow : Window
             ? (hist.IsRgb ? "RGB" : "YUV")
             : (hist.IsRgb ? L.T("均值", "Avg") : "Y");
         HistogramView.UpdateData(hist, allPlanes, logScale);
-        var rangeTag = hist.IsFullRange ? L.T("全范围", "Full") : "TV";
+        var rangeTag = hist.IsFloat
+            ? L.T("浮点", "Float")
+            : (hist.IsFullRange ? L.T("全范围", "Full") : "TV");
+        var depthSuffix = hist.IsFloat ? $"{hist.BitsPerSample}f" : $"{hist.BitsPerSample}b";
         var baseStats = L.T(
-            $"最小 {hist.MinP0:F0} · 均值 {hist.MeanP0:F1} · 最大 {hist.MaxP0:F0} ({rangeTag} {hist.BitsPerSample}b)",
-            $"Min {hist.MinP0:F0} · Mean {hist.MeanP0:F1} · Max {hist.MaxP0:F0} ({rangeTag} {hist.BitsPerSample}b)");
-        if (!hist.IsFullRange && (hist.UnderLegalPct >= 0.05f || hist.OverLegalPct >= 0.05f))
+            $"最小 {hist.MinP0:F0} · 均值 {hist.MeanP0:F1} · 最大 {hist.MaxP0:F0} ({rangeTag} {depthSuffix})",
+            $"Min {hist.MinP0:F0} · Mean {hist.MeanP0:F1} · Max {hist.MaxP0:F0} ({rangeTag} {depthSuffix})");
+        if (hist.IsFloat && (hist.UnderLegalPct >= 0.05f || hist.OverLegalPct >= 0.05f))
+        {
+            HistogramStatsText.Text = $"{baseStats}\n<0.0: {hist.UnderLegalPct:F2}% · >1.0: {hist.OverLegalPct:F2}%";
+        }
+        else if (!hist.IsFloat && !hist.IsFullRange && (hist.UnderLegalPct >= 0.05f || hist.OverLegalPct >= 0.05f))
         {
             HistogramStatsText.Text = $"{baseStats}\n<16: {hist.UnderLegalPct:F2}% · >235: {hist.OverLegalPct:F2}%";
         }
@@ -4462,7 +4502,11 @@ public sealed partial class PreviewWindow : Window
     private void UpdateSplitPlanesOverlayVisual(Rect displayRect)
     {
         var plane = (PlaneComboBox?.SelectedItem as ComboBoxItem)?.Tag as string ?? "color";
-        var show = plane == "split_planes" && _compareMode == "single" && displayRect.Width > 0 && displayRect.Height > 0;
+        var show = _activeOutput is not null
+            && plane == "split_planes"
+            && _compareMode == "single"
+            && displayRect.Width > 0
+            && displayRect.Height > 0;
         var hasAlpha = _activeOutput?.HasAlpha == true;
         SplitPlanesOverlay.UpdateState(displayRect, show, _activePlaneFamily, hasAlpha);
     }
@@ -5156,7 +5200,7 @@ public sealed partial class PreviewWindow : Window
         var expectedW = _compareMode == "side_by_side" ? maxW * 2 : maxW;
         var expectedH = Math.Max(aH, outB.Height);
 
-        var labelA = slotAPinned ? $"A: {L.T("[锁定]", "[Pin]")} {_pinnedLabel}" : $"A: [{outA.Index}] {outA.Name} #{frameA}";
+        var labelA = slotAPinned ? $"A: {L.T("[固定]", "[Pin]")} {_pinnedLabel}" : $"A: [{outA.Index}] {outA.Name} #{frameA}";
         var labelB = $"B: [{outB.Index}] {outB.Name} #{frameB}";
 
         _renderScheduler.Schedule(new FrameRenderRequest(
@@ -5370,7 +5414,7 @@ public sealed partial class PreviewWindow : Window
             RefreshPropsDisplay();
         }
         UpdateSplitPlanesOverlayVisual(PreviewHost.CurrentDisplayRect);
-        if (_showHistogram && rendered.Histogram is not null)
+        if (_showHistogram)
         {
             UpdateHistogramHud(rendered.Histogram);
         }
@@ -5758,13 +5802,45 @@ public sealed partial class PreviewWindow : Window
         if (_activeOutput is null) return;
         if (_compareMode == "single")
         {
-            var px = Math.Min(x, Math.Max(1u, _activeOutput.Width) - 1);
-            var py = Math.Min(y, Math.Max(1u, _activeOutput.Height) - 1);
+            var w = Math.Max(1u, _activeOutput.Width);
+            var h = Math.Max(1u, _activeOutput.Height);
+            var vx = Math.Min(x, w - 1);
+            var vy = Math.Min(y, h - 1);
+            var px = vx;
+            var py = vy;
+            var plane = (PlaneComboBox?.SelectedItem as ComboBoxItem)?.Tag as string ?? "color";
+            if (plane == "split_planes")
+            {
+                if (_activePlaneFamily == "gray")
+                {
+                    if (_activeOutput.HasAlpha && w > 2)
+                    {
+                        var midX = w >> 1;
+                        var isRight = vx > midX;
+                        var lx = isRight ? vx - midX - 1 : Math.Min(vx, Math.Max(midX, 1u) - 1);
+                        var qw = isRight ? Math.Max(w - midX - 1, 1u) : Math.Max(midX, 1u);
+                        px = Math.Min((uint)((ulong)lx * w / qw), w - 1);
+                    }
+                }
+                else if (w > 2 && h > 2)
+                {
+                    var midX = w >> 1;
+                    var midY = h >> 1;
+                    var isRight = vx > midX;
+                    var isBottom = vy > midY;
+                    var lx = isRight ? vx - midX - 1 : Math.Min(vx, Math.Max(midX, 1u) - 1);
+                    var ly = isBottom ? vy - midY - 1 : Math.Min(vy, Math.Max(midY, 1u) - 1);
+                    var qw = isRight ? Math.Max(w - midX - 1, 1u) : Math.Max(midX, 1u);
+                    var qh = isBottom ? Math.Max(h - midY - 1, 1u) : Math.Max(midY, 1u);
+                    px = Math.Min((uint)((ulong)lx * w / qw), w - 1);
+                    py = Math.Min((uint)((ulong)ly * h / qh), h - 1);
+                }
+            }
             _pipetteScheduler.Schedule(new PipetteRequest(
                 CompareDual: false,
                 OutputA: _activeOutput.Index, FrameA: _currentFrame, Ax: px, Ay: py, HasSlotA: true, SlotAPinned: false,
                 OutputB: _activeOutput.Index, FrameB: _currentFrame, Bx: px, By: py, HasSlotB: false,
-                ViewportX: px, ViewportY: py, IsLocked: isLocked,
+                ViewportX: vx, ViewportY: vy, IsLocked: isLocked,
                 CompareMode: "single", SizeAlign: "uniform_fit"));
             return;
         }

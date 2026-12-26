@@ -71,6 +71,9 @@ public sealed class DitheredEditorBackdrop : Control
         var theme = ActualThemeVariant;
         if (Equals(theme, FluentAvaloniaTheme.HighContrastTheme))
         {
+            StopResizeTimer();
+            DisposeCache();
+            _errR0 = _errG0 = _errB0 = _errR1 = _errG1 = _errB1 = null;
             if (this.TryFindResource("EditorSurfaceBrush", theme, out var res) && res is IBrush hcBrush)
             {
                 context.FillRectangle(hcBrush, new Rect(bounds.Size));

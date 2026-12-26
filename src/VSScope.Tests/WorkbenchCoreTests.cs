@@ -455,7 +455,8 @@ public sealed class WorkbenchCoreTests
         Assert.Contains("cropped = core.std.Crop(flt, left=2, right=2, top=144, bottom=144)", crop2.UpdatedScript);
         Assert.DoesNotContain("top=140", crop2.UpdatedScript);
 
-        var cropAbs = SmartScriptEditor.ApplyCrop(crop2.UpdatedScript, 0, new CropRect(4, 4, 140, 140), isAbsolute: true, clipWidth: 1920, clipHeight: 1080);
+        // Replace mode (accumulateExisting: false): overwrite existing Crop with absolute CropAbs on the uncropped input dimensions
+        var cropAbs = SmartScriptEditor.ApplyCrop(crop2.UpdatedScript, 0, new CropRect(4, 4, 140, 140), isAbsolute: true, clipWidth: 1920, clipHeight: 1080, accumulateExisting: false);
         Assert.True(cropAbs.UpdatedInPlace);
         Assert.Contains("cropped = core.std.CropAbs(flt, width=1912, height=800, left=4, top=140)", cropAbs.UpdatedScript);
         Assert.DoesNotContain("std.Crop(", cropAbs.UpdatedScript);
@@ -1727,5 +1728,248 @@ public sealed class WorkbenchCoreTests
         var repaired = RepairScriptBuilder.ApplyRepair(script, 0, rep, DirtyEdgeRepairMode.FillBorders);
         Assert.Contains("resized = core.std.Crop(src, top=24, bottom=24)", repaired.UpdatedScript);
         Assert.Single(repaired.UpdatedScript.Split('\n'), l => l.Contains("std.Crop"));
+    }
+
+    [Fact]
+    public void RedTeam_RepairWizard_VivtcPlusBbmod_ResolvesAwfAlias()
+    {
+        const string script = """
+            import vapoursynth as vs
+            core = vs.core
+            src = core.std.BlankClip(width=1920, height=1080, format=vs.YUV420P8)
+            src.set_output()
+            """;
+        var rep = new DirtyEdgeReport(new CropRect(0, 0, 0, 0), 2, 2, 1, 1, 0.9, 10, "Dirty");
+        var opts = new RepairWizardOptions(
+            rep,
+            EdgeMode: DirtyEdgeRepairMode.AwsmfuncBbmod,
+            Deinterlace: RepairDeinterlacePreset.VivtcIvtc);
+        var res = RepairScriptBuilder.ApplyWizard(script, 0, opts);
+
+        Assert.Contains("import awsmfunc as awf", res.UpdatedScript);
+        Assert.Contains("from vsdeinterlace import vdecimate, vfm", res.UpdatedScript);
+        Assert.Contains("awf.bbmod(", res.UpdatedScript);
+        Assert.DoesNotContain("vdecimate.bbmod(", res.UpdatedScript);
+    }
+
+    [Fact]
+    public void RedTeam_SmartScriptEditor_CropMergeSafetyAndBoundaries()
+    {
+        // 1. awf.zresize(preset=720) & vsscale .scale(...) & SeparateFields() must block upstream merge
+        const string zresizePreset = """
+            import vapoursynth as vs
+            import awsmfunc as awf
+            core = vs.core
+            src = core.std.BlankClip(width=1920, height=1080)
+            c = core.std.Crop(src, top=10, bottom=10)
+            r = awf.zresize(c, preset=720)
+            r.set_output()
+            """;
+        var r1 = SmartScriptEditor.ApplyCrop(zresizePreset, 0, new CropRect(0, 0, 4, 4));
+        Assert.False(r1.UpdatedInPlace);
+        Assert.Contains("c = core.std.Crop(src, top=10, bottom=10)", r1.UpdatedScript);
+
+        const string hermiteScale = """
+            import vapoursynth as vs
+            from vsscale import Hermite
+            core = vs.core
+            src = core.std.BlankClip(width=1920, height=1080)
+            c = core.std.Crop(src, top=10, bottom=10)
+            r = Hermite(linear=True).scale(c, 1280, 720)
+            r.set_output()
+            """;
+        var r2 = SmartScriptEditor.ApplyCrop(hermiteScale, 0, new CropRect(0, 0, 4, 4));
+        Assert.False(r2.UpdatedInPlace);
+
+        const string sepFields = """
+            import vapoursynth as vs
+            core = vs.core
+            src = core.std.BlankClip(width=1920, height=1080)
+            c = core.std.Crop(src, top=10, bottom=10)
+            f = c.std.SeparateFields()
+            f.set_output()
+            """;
+        var r3 = SmartScriptEditor.ApplyCrop(sepFields, 0, new CropRect(0, 0, 4, 4));
+        Assert.False(r3.UpdatedInPlace);
+
+        // 2. Chained call after Crop(...) must NOT be overwritten
+        const string chained = """
+            import vapoursynth as vs
+            core = vs.core
+            src = core.std.BlankClip(width=1920, height=1080)
+            c = core.std.Crop(src, top=10).std.BoxBlur()
+            c.set_output()
+            """;
+        var r4 = SmartScriptEditor.ApplyCrop(chained, 0, new CropRect(0, 0, 4, 4));
+        Assert.False(r4.UpdatedInPlace);
+        Assert.Contains(".std.BoxBlur()", r4.UpdatedScript);
+
+        // 3. Non-literal crop expression (`top=h`) must abort in-place merge
+        const string exprCrop = """
+            import vapoursynth as vs
+            core = vs.core
+            h = 20
+            src = core.std.BlankClip(width=1920, height=1080)
+            c = core.std.Crop(src, top=h, bottom=h)
+            c.set_output()
+            """;
+        var r5 = SmartScriptEditor.ApplyCrop(exprCrop, 0, new CropRect(0, 0, 4, 4));
+        Assert.False(r5.UpdatedInPlace);
+        Assert.Contains("top=h, bottom=h", r5.UpdatedScript);
+
+        // 4. Multi-clip combinator (`replace_ranges`) and shared upstream variable must block in-place merge
+        const string sharedBranch = """
+            import vapoursynth as vs
+            core = vs.core
+            src = core.std.BlankClip(width=1920, height=1080)
+            c = core.std.Crop(src, top=10, bottom=10)
+            a = c.std.BoxBlur()
+            b = c.std.FlipVertical()
+            a.set_output(0)
+            b.set_output(1)
+            """;
+        var r6 = SmartScriptEditor.ApplyCrop(sharedBranch, 0, new CropRect(0, 0, 4, 4));
+        Assert.False(r6.UpdatedInPlace);
+        Assert.Contains("c = core.std.Crop(src, top=10, bottom=10)", r6.UpdatedScript);
+
+        // 5. Absolute crop accumulates left/top offsets cleanly (and parses x=/y= aliases)
+        const string absCrop = """
+            import vapoursynth as vs
+            core = vs.core
+            src = core.std.BlankClip(width=1920, height=1080)
+            c = core.std.CropAbs(src, width=1880, height=1060, x=20, y=10)
+            c.set_output()
+            """;
+        var r7 = SmartScriptEditor.ApplyCrop(absCrop, 0, new CropRect(10, 10, 4, 4), isAbsolute: true, clipWidth: 1880, clipHeight: 1060);
+        Assert.True(r7.UpdatedInPlace);
+        Assert.Contains("c = core.std.CropAbs(src, width=1860, height=1052, left=30, top=14)", r7.UpdatedScript);
+
+        // 6. Indented set_output preserves block indentation
+        const string indentedOut = """
+            import vapoursynth as vs
+            core = vs.core
+            src = core.std.BlankClip(width=1920, height=1080)
+            if True:
+                src.set_output()
+            """;
+        var r8 = SmartScriptEditor.ApplyCrop(indentedOut, 0, new CropRect(0, 0, 10, 10));
+        Assert.Contains("    cropped = core.std.Crop(src, top=10, bottom=10)", r8.UpdatedScript);
+        Assert.Contains("    cropped.set_output()", r8.UpdatedScript);
+    }
+
+    [Fact]
+    public void RedTeam_SmartScriptEditor_EnsureImportLine_SafeOnComplexForms()
+    {
+        // Parenthesized multi-line import already contains depth; must NOT duplicate or corrupt
+        const string multiLineImp = """
+            import vapoursynth as vs
+            from vstools import (
+                core,
+                depth,
+            )
+            src = core.std.BlankClip()
+            src.set_output()
+            """;
+        var r1 = SmartScriptEditor.ApplyFilterTemplate(multiLineImp, 0, "{target} = depth({var}, 10)", importLine: "from vstools import depth", derivedVar: "d");
+        Assert.Single(r1.UpdatedScript.Split('\n'), l => l.Contains("from vstools import"));
+
+        // Wildcard import must NOT append `, DitherType` onto `import *`
+        const string wildcardImp = """
+            import vapoursynth as vs
+            from vstools import *
+            core = vs.core
+            src = core.std.BlankClip()
+            src.set_output()
+            """;
+        var r2 = SmartScriptEditor.ApplyFilterTemplate(wildcardImp, 0, "{target} = depth({var}, 10)", importLine: "from vstools import depth", derivedVar: "d");
+        Assert.DoesNotContain("import *,", r2.UpdatedScript);
+        Assert.Contains("from vstools import depth", r2.UpdatedScript);
+
+        // Backslash continuation must NOT corrupt syntax
+        const string backslashImp = """
+            import vapoursynth as vs
+            from vstools import \
+                core
+            src = core.std.BlankClip()
+            src.set_output()
+            """;
+        var r3 = SmartScriptEditor.ApplyFilterTemplate(backslashImp, 0, "{target} = depth({var}, 10)", importLine: "from vstools import depth", derivedVar: "d");
+        Assert.DoesNotContain("\\,", r3.UpdatedScript);
+        Assert.Contains("from vstools import depth", r3.UpdatedScript);
+    }
+
+    [Fact]
+    public void RedTeam_UserLibraryStore_SnippetsGuidesAndTempVars()
+    {
+        var aaLight = UserLibraryStore.BuiltInSnippets.First(s => s.Id == "builtin-aa-light");
+        Assert.Contains("_aa =", aaLight.Code);
+        Assert.DoesNotContain("\naa =", "\n" + aaLight.Code);
+
+        var maskDetail = UserLibraryStore.BuiltInSnippets.First(s => s.Id == "builtin-mask-detail");
+        Assert.Contains("_dmask =", maskDetail.Code);
+
+        var bm3d = UserLibraryStore.BuiltInSnippets.First(s => s.Id == "builtin-denoise-bm3d");
+        Assert.Null(bm3d.RequiredPlugins);
+
+        // Multi-line guide prefixes every line with '#'
+        var multiGuide = new UserSnippet("t1", "Test", "{target} = {var}", "out", null, false, null, null, null, "第一行说明\n第二行说明", "Line 1\nLine 2");
+        const string baseScript = "import vapoursynth as vs\ncore = vs.core\nsrc = core.std.BlankClip()\nsrc.set_output()\n";
+        var applied = UserLibraryStore.ApplySnippet(baseScript, multiGuide, isChinese: true, includeGuideComment: true);
+        Assert.Contains("# 第一行说明\n# 第二行说明\n", applied.UpdatedScript.ReplaceLineEndings("\n"));
+
+        // AddOrUpdateSnippet preserves existing GuideZh/GuideEn
+        var tmpPath = Path.Combine(Path.GetTempPath(), $"vsscope_lib_{Guid.NewGuid():N}.json");
+        try
+        {
+            var initial = new UserLibraryDocument([multiGuide], []);
+            UserLibraryStore.Save(initial, tmpPath);
+            var updated = UserLibraryStore.AddOrUpdateSnippet("Test", "{target} = {var}.std.FlipVertical()", "out", null, existingId: "t1", filePath: tmpPath);
+            var saved = updated.Snippets.Single(s => s.Id == "t1");
+            Assert.Equal("第一行说明\n第二行说明", saved.GuideZh);
+            Assert.Equal("Line 1\nLine 2", saved.GuideEn);
+        }
+        finally
+        {
+            if (File.Exists(tmpPath)) File.Delete(tmpPath);
+        }
+    }
+
+    [Fact]
+    public void RedTeam_SceneRangeHelper_And_FramePropsHelper_EdgeCases()
+    {
+        // Av1an -1 end frame resolves to maxFrame
+        var av1an = SceneRangeHelper.ParseSceneText("100 -1 svt-av1 --crf 18", maxFrame: 2499);
+        Assert.Single(av1an);
+        Assert.Equal((100u, 2499u), (av1an[0].StartFrame, av1an[0].EndFrame));
+
+        // Multi-line/commented x264 zones & slash in label not misparsed
+        var zones = SceneRangeHelper.ParseSceneText("# zones\n100,200,b=0.8/500,600,q=16\n");
+        Assert.Equal(2, zones.Count);
+        var labelSlash = SceneRangeHelper.ParseSceneText("100, 200, OP / Credit");
+        Assert.Single(labelSlash);
+        Assert.Equal("OP / Credit", labelSlash[0].Name);
+
+        // Label with [OP] and (1, 2) must NOT trigger tuple parser; exclusive=True subtracts 1
+        var bracketLabel = SceneRangeHelper.ParseSceneText("100..250 [OP] (1, 2)");
+        Assert.Single(bracketLabel);
+        Assert.Equal((100u, 250u), (bracketLabel[0].StartFrame, bracketLabel[0].EndFrame));
+
+        var excl = SceneRangeHelper.ParseSceneText("clip = replace_ranges(clip, flt, [(10, 20)], exclusive=True)");
+        Assert.Single(excl);
+        Assert.Equal((10u, 19u), (excl[0].StartFrame, excl[0].EndFrame));
+
+        // OGM CHAPTER1= without zero padding
+        var ogm = SceneRangeHelper.ParseSceneText("CHAPTER1=00:00:00.000\nCHAPTER1NAME=Intro\nCHAPTER2=00:00:10.000\nCHAPTER2NAME=Part A", maxFrame: 1000, fpsNum: 24, fpsDen: 1);
+        Assert.Equal(2, ogm.Count);
+        Assert.Equal((0u, 239u, "Intro"), (ogm[0].StartFrame, ogm[0].EndFrame, ogm[0].Name));
+
+        // Qpfile unhashed label & out-of-bounds skip
+        var qp = SceneRangeHelper.ParseSceneText("100 K OP\n5000 K Beyond", maxFrame: 1000);
+        Assert.Single(qp);
+        Assert.Equal((100u, 1000u, "OP"), (qp[0].StartFrame, qp[0].EndFrame, qp[0].Name));
+
+        // FramePropsHelper._AbsoluteTime extreme value must not throw OverflowException
+        var formatted = FramePropsHelper.FormatValue("_AbsoluteTime", "1e20", isChinese: false);
+        Assert.Equal("1e20", formatted);
     }
 }

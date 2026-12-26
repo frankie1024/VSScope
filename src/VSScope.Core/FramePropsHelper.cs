@@ -127,7 +127,10 @@ public static class FramePropsHelper
                 }
                 break;
             case "_AbsoluteTime":
-                if (double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var sec) && double.IsFinite(sec) && sec >= 0)
+                if (double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out var sec)
+                    && double.IsFinite(sec)
+                    && sec >= 0
+                    && sec <= 360_000_000.0)
                 {
                     var ts = TimeSpan.FromSeconds(sec);
                     return $"{trimmed} ({(int)ts.TotalHours:00}:{ts.Minutes:00}:{ts.Seconds:00}.{ts.Milliseconds:000})";

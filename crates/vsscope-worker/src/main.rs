@@ -285,6 +285,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
     let mut generation: u64 = 0;
     let mut cache = FrameLruCache::new(1024);
     let mut alpha_cache = FrameLruCache::new(128);
+    let mut last_histogram: Option<((u64, i32, u32), vsscope_proto::FrameHistogram)> = None;
     let mut shm = shm::ShmTransport::new();
 
     // Dedicated stdin reader thread so CancelOp/Shutdown take effect immediately even while a long scan is running.
@@ -497,7 +498,16 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     Vec::new()
                 };
                 let histogram = if include_histogram {
-                    Some(Box::new(analysis::compute_frame_histogram(&frame, &color)))
+                    let hkey = (generation, output_index, frame_number);
+                    if let Some((k, ref h)) = last_histogram
+                        && k == hkey
+                    {
+                        Some(Box::new(h.clone()))
+                    } else {
+                        let computed = analysis::compute_frame_histogram(&frame, &color);
+                        last_histogram = Some((hkey, computed.clone()));
+                        Some(Box::new(computed))
+                    }
                 } else {
                     None
                 };
@@ -765,7 +775,16 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     Vec::new()
                 };
                 let histogram = if include_histogram {
-                    Some(Box::new(analysis::compute_frame_histogram(&frame_b_ref, &color_b)))
+                    let hkey = (generation, output_b, frame_b);
+                    if let Some((k, ref h)) = last_histogram
+                        && k == hkey
+                    {
+                        Some(Box::new(h.clone()))
+                    } else {
+                        let computed = analysis::compute_frame_histogram(&frame_b_ref, &color_b);
+                        last_histogram = Some((hkey, computed.clone()));
+                        Some(Box::new(computed))
+                    }
                 } else {
                     None
                 };
@@ -2333,5 +2352,87 @@ oob.set_output(1)
         assert_eq!(hist.bins_p0[245], 32 * 64);
         assert!((hist.under_legal_pct - 50.0).abs() < 0.1, "under={}", hist.under_legal_pct);
         assert!((hist.over_legal_pct - 50.0).abs() < 0.1, "over={}", hist.over_legal_pct);
+    }
+
+    #[test]
+    fn redteam_v013_split_planes_alignment_and_float_rgb_histograms() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let runtime = VsRuntime::load(None).expect("load VS");
+        let mut pipe = VulkanVideoPipeline::new(None).expect("vulkan pipeline");
+
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+# Output 0: RGB24 64x64 where col 0 has G=250 (else G=20), row 0 has B=240 (else B=30)
+r = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=1, color=[100])
+g_left = core.std.BlankClip(width=2, height=64, format=vs.GRAY8, length=1, color=[250])
+g_rest = core.std.BlankClip(width=62, height=64, format=vs.GRAY8, length=1, color=[20])
+g = core.std.StackHorizontal([g_left, g_rest])
+b_top = core.std.BlankClip(width=64, height=2, format=vs.GRAY8, length=1, color=[240])
+b_rest = core.std.BlankClip(width=64, height=62, format=vs.GRAY8, length=1, color=[30])
+b = core.std.StackVertical([b_top, b_rest])
+rgb = core.std.ShufflePlanes([r, g, b], [0, 0, 0], vs.RGB)
+rgb.set_output(0)
+
+# Output 1: Float YUV444PS tagged _Range=0 with -0.2, 0.5, 1.3, +inf, nan pixels
+f_neg = core.std.BlankClip(width=16, height=16, format=vs.GRAYS, length=1, color=[-0.2])
+f_mid = core.std.BlankClip(width=16, height=16, format=vs.GRAYS, length=1, color=[0.5])
+f_ovr = core.std.BlankClip(width=16, height=16, format=vs.GRAYS, length=1, color=[1.3])
+f_inf = core.std.BlankClip(width=16, height=16, format=vs.GRAYS, length=1, color=[1.0]).std.Expr("1 0 /")
+f_nan = core.std.BlankClip(width=16, height=16, format=vs.GRAYS, length=1, color=[0.0]).std.Expr("0 0 /")
+y_flt = core.std.StackHorizontal([f_neg, f_mid, f_ovr, f_inf, f_nan])
+uv_zero = core.std.BlankClip(width=80, height=16, format=vs.GRAYS, length=1, color=[0.0])
+yuv_flt = core.std.ShufflePlanes([y_flt, uv_zero, uv_zero], [0, 0, 0], vs.YUV).std.SetFrameProps(_Range=0)
+yuv_flt.set_output(1)
+
+# Output 2: Limited-range RGB24 where R=128 (legal), G=10 (under), B=245 (over)
+rgb_tv = core.std.BlankClip(width=32, height=32, format=vs.RGB24, length=1, color=[128, 10, 245]).std.SetFrameProps(_Range=0)
+rgb_tv.set_output(2)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "rt_v013.vpy", None, false)
+            .expect("eval rt_v013");
+
+        // 1. Verify SplitPlanes Q1/Q2 col-0/row-0 alignment & divider protection under DisplayFilter
+        let f0 = sess.get_frame(0, 0).expect("f0");
+        let c0 = f0.color_props();
+        let view = vsscope_proto::RenderViewParams {
+            plane_mode: PlaneViewMode::SplitPlanes,
+            display_filter: vsscope_proto::DisplayFilter::EdgeHighlight,
+            dither_mode: vsscope_proto::DitherMode::None,
+            ..Default::default()
+        };
+        let (w, h, rgba) = pipe
+            .render_frame_export_rgba(&f0, None, &c0, &view)
+            .expect("render split rgb");
+        assert_eq!((w, h), (64, 64));
+        let px_r = |x: u32, y: u32| rgba[((y * w + x) * 4) as usize];
+        // Divider at mid_x=32 and mid_y=32 must stay neutral slate (~87, 94, 107) unaffected by EdgeHighlight
+        assert!((px_r(32, 10) as i32 - 87).abs() <= 2, "divider x=32 got {}", px_r(32, 10));
+        assert!((px_r(10, 32) as i32 - 87).abs() <= 2, "divider y=32 got {}", px_r(10, 32));
+        // Q1 pixel (33, 10) must sample source col 0 (G=250), not shifted past the 2px stripe
+        assert!((px_r(33, 10) as i32 - 250).abs() <= 3, "Q1 col 0 got {}", px_r(33, 10));
+        // Q2 pixel (10, 33) must sample source row 0 (B=240)
+        assert!((px_r(10, 33) as i32 - 240).abs() <= 3, "Q2 row 0 got {}", px_r(10, 33));
+
+        // 2. Verify float YUV histogram: is_float=true, is_full_range=true, NaN skipped, +Inf in bin 255
+        let f1 = sess.get_frame(1, 0).expect("f1");
+        let c1 = f1.color_props();
+        let h_flt = analysis::compute_frame_histogram(&f1, &c1);
+        assert!(h_flt.is_float, "float clip must set is_float=true");
+        assert!(h_flt.is_full_range, "float clip must report is_full_range=true");
+        assert_eq!(h_flt.bins_p0[0], 16 * 16, "only -0.2 belongs in bin 0 (not NaN or +Inf)");
+        assert_eq!(h_flt.bins_p0[255], 2 * 16 * 16, "1.3 and +Inf both belong in bin 255");
+        // Out of 4 finite/inf non-NaN tiles: 1/4 = 25% under 0.0, 2/4 = 50% over 1.0
+        assert!((h_flt.under_legal_pct - 25.0).abs() < 0.2, "float under={}", h_flt.under_legal_pct);
+        assert!((h_flt.over_legal_pct - 50.0).abs() < 0.2, "float over={}", h_flt.over_legal_pct);
+
+        // 3. Verify RGB limited-range clipping tracks all 3 channels (G under, B over => 33.3% each)
+        let f2 = sess.get_frame(2, 0).expect("f2");
+        let c2 = f2.color_props();
+        let h_rgb = analysis::compute_frame_histogram(&f2, &c2);
+        assert!(h_rgb.is_rgb);
+        assert!(!h_rgb.is_full_range);
+        assert!((h_rgb.under_legal_pct - 33.33).abs() < 0.2, "rgb under={}", h_rgb.under_legal_pct);
+        assert!((h_rgb.over_legal_pct - 33.33).abs() < 0.2, "rgb over={}", h_rgb.over_legal_pct);
     }
 }

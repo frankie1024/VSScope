@@ -400,15 +400,15 @@ public static partial class ScriptPipeline
         sb.AppendLine("    errs = []");
         sb.AppendLine("    for name, fn in ((");
         sb.AppendLine("        (\"lsmas\", lambda: __vsscope_qc_core.lsmas.LWLibavSource(p)),");
-        sb.AppendLine("        (\"ffms2\", lambda: __vsscope_qc_core.ffms2.Source(p)),");
         sb.AppendLine("        (\"bs\", lambda: __vsscope_qc_core.bs.VideoSource(p)),");
+        sb.AppendLine("        (\"ffms2\", lambda: __vsscope_qc_core.ffms2.Source(p)),");
         sb.AppendLine("    )):");
         sb.AppendLine("        if hasattr(__vsscope_qc_core, name):");
         sb.AppendLine("            try:");
         sb.AppendLine("                return fn()");
         sb.AppendLine("            except Exception as e:");
         sb.AppendLine("                errs.append(f\"{name}: {e}\")");
-        sb.AppendLine("    raise RuntimeError(\"; \".join(errs) if errs else \"No source plugin found (install lsmas, ffms2, or bestsource).\")");
+        sb.AppendLine("    raise RuntimeError(\"; \".join(errs) if errs else \"No source plugin found (install lsmas, bestsource, or ffms2).\")");
         sb.AppendLine($"__vsscope_qc_clip_b = __vsscope_qc_open(\"{esc}\", is_img={(isImg ? "True" : "False")})");
         sb.AppendLine("__vsscope_qc_vs.clear_outputs()");
         sb.AppendLine("__vsscope_qc_out(__vsscope_qc_clip_a, \"A: Script\", index=0, alpha=__vsscope_qc_alpha_a)");

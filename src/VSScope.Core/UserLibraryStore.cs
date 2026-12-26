@@ -118,7 +118,7 @@ public static class UserLibraryStore
         new("builtin-denoise-mv", "Denoise MC (vsdenoise.mc_degrain + DFTTest)", "{target} = mc_degrain({var}, prefilter=Prefilter.DFTTEST, preset=MVToolsPreset.HQ_SAD, thsad=120, tr=2)", "denoised", "from vsdenoise import MVToolsPreset, Prefilter, mc_degrain", false, "Denoise & Deband", "运动补偿降噪 (mc_degrain + DFTTest 预滤波)", null,
             "运动补偿降噪（实拍/厚噪点推荐）：thsad 越大降噪越强（建议 80~200），tr 为时域半径（1~3），追求速度可换 Prefilter.MINBLUR",
             "Motion-compensated denoise: thsad controls strength (80-200), tr=temporal radius (1-3), Prefilter.MINBLUR for faster prefiltering"),
-        new("builtin-denoise-bm3d", "Denoise BM3D (vsdenoise.bm3d, Auto 32-bit)", "{target} = depth(bm3d(depth({var}, 32), sigma=1.2, tr=2), {var})", "denoised", "from vstools import depth\nfrom vsdenoise import bm3d", false, "Denoise & Deband", "BM3D 降噪 (自动 32-bit 浮点位深转换)", ["bm3d"],
+        new("builtin-denoise-bm3d", "Denoise BM3D (vsdenoise.bm3d, Auto 32-bit)", "{target} = depth(bm3d(depth({var}, 32), sigma=1.2, tr=2), {var})", "denoised", "from vstools import depth\nfrom vsdenoise import bm3d", false, "Denoise & Deband", "BM3D 降噪 (自动 32-bit 浮点位深转换)", null,
             "BM3D 高精度降噪：sigma 控制强度（轻度 0.6~1.2 / 中度 1.5~2.5，可传 [Y, U, V] 列表），tr 为时域半径（1~2），自动进行 32-bit 浮点位深转换",
             "BM3D denoise (auto 32-bit float conversion): sigma=strength (0.6-2.5 or [Y, U, V]), tr=temporal radius (1-2)"),
         new("builtin-denoise-dft", "Denoise DFTTest (vsdenoise.DFTTest)", "{target} = DFTTest(sloc={0.0: 2.0, 1.0: 2.0}, tr=1).denoise({var})", "denoised", "from vsdenoise import DFTTest", false, "Denoise & Deband", "频域降噪 (vsdenoise.DFTTest)", null,
@@ -156,10 +156,10 @@ public static class UserLibraryStore
         new("builtin-aa-eedi3", "Based AA Strong (vsaa.based_aa + EEDI3)", "{target} = based_aa({var}, rfactor=2.0, supersampler=NNEDI3(), antialiaser=EEDI3())", "aa", "from vsaa import EEDI3, NNEDI3, based_aa", false, "AA / IVTC / Mask", "强效边缘导向抗锯齿 (based_aa + EEDI3)", null,
             "强效抗锯齿：NNEDI3 超采 + EEDI3 边缘导向插值，适用于严重锯齿斜线；rfactor 可在 1.5~2.0 间权衡速度与精度",
             "Strong edge-directed AA for severe stair-stepping: NNEDI3 supersampling + EEDI3 antialiaser; tune rfactor (1.5-2.0) for speed vs quality"),
-        new("builtin-aa-light", "Luma AA Blend (NNEDI3 + Merge 0.5)", "aa = NNEDI3(nns=3, qual=2).antialias({var}.std.SetFieldBased(0), planes=[0])\n{target} = core.std.Merge({var}, aa, weight=0.5)", "aa", "from vsaa import NNEDI3", false, "AA / IVTC / Mask", "亮度轻度抗锯齿 (NNEDI3 + Merge 0.5)", null,
+        new("builtin-aa-light", "Luma AA Blend (NNEDI3 + Merge 0.5)", "_aa = NNEDI3(nns=3, qual=2).antialias({var}.std.SetFieldBased(0), planes=[0])\n{target} = core.std.Merge({var}, _aa, weight=0.5)", "aa", "from vsaa import NNEDI3", false, "AA / IVTC / Mask", "亮度轻度抗锯齿 (NNEDI3 + Merge 0.5)", null,
             "亮度轻度抗锯齿：仅处理 Y 平面；nns=3/qual=2 保证线条平滑（提速可降为 nns=2, qual=1），线条柔化时调低 weight（0.3~0.6）",
             "Light luma-only AA: nns=3/qual=2 for clean edges (nns=2/qual=1 for speed); lower Merge weight (0.3-0.6) if lines soften"),
-        new("builtin-mask-detail", "Detail Mask Merge (vsmasktools.detail_mask_neo)", "mask = detail_mask_neo({var}, sigma=5.0, detail_brz=0.005, lines_brz=0.08)\n{target} = core.std.MaskedMerge(flt, {var}, mask)", "merged", "from vsmasktools import detail_mask_neo", false, "AA / IVTC / Mask", "细节保护遮罩融合 (detail_mask_neo)", ["std"],
+        new("builtin-mask-detail", "Detail Mask Merge (vsmasktools.detail_mask_neo)", "_dmask = detail_mask_neo({var}, sigma=5.0, detail_brz=0.005, lines_brz=0.08)\n{target} = core.std.MaskedMerge(flt, {var}, _dmask)", "merged", "from vsmasktools import detail_mask_neo", false, "AA / IVTC / Mask", "细节保护遮罩融合 (detail_mask_neo)", ["std"],
             "细节保护遮罩：把 flt 替换为滤镜后变量；detail_brz/lines_brz 越低保留越多细节与线条，sigma 控制预平滑强度",
             "Detail protection mask: replace flt with filtered clip; lower detail_brz/lines_brz preserves more fine detail & lineart"),
         new("builtin-deint-qtgmc", "Deinterlace HQ (vsdeinterlace.QTempGaussMC)", "{target} = QTempGaussMC().deinterlace({var}, tff=True)", "deint", "from vsdeinterlace import QTempGaussMC", false, "AA / IVTC / Mask", "高质量运动补偿反交错 (QTempGaussMC)", null,
@@ -418,7 +418,9 @@ public static class UserLibraryStore
                 existing?.IsPinned ?? false,
                 existing?.Category,
                 existing?.NameZh,
-                existing?.RequiredPlugins);
+                existing?.RequiredPlugins,
+                existing?.GuideZh,
+                existing?.GuideEn);
 
             if (idx >= 0) list[idx] = entry;
             else list.Add(entry);
@@ -534,7 +536,10 @@ public static class UserLibraryStore
                 : (snippet.GuideEn ?? snippet.GuideZh);
             if (!string.IsNullOrWhiteSpace(guide) && !code.TrimStart().StartsWith('#'))
             {
-                code = $"# {guide.Trim()}\n{code}";
+                var commentBlock = string.Join(
+                    "\n",
+                    guide.ReplaceLineEndings("\n").Trim().Split('\n').Select(static l => $"# {l.TrimEnd()}"));
+                code = $"{commentBlock}\n{code}";
             }
         }
         return SmartScriptEditor.ApplyFilterTemplate(

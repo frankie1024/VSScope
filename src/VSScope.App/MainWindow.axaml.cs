@@ -863,7 +863,13 @@ public sealed partial class MainWindow : AppWindow
                 if (targetDoc is null) return;
                 var res = RepairScriptBuilder.ApplyWizard(targetDoc.Content, outputIdx, opts);
                 ApplySmartEditResult(targetDoc, res, L.T($"已应用修复向导 -> '{res.ResolvedVariableName}'。", $"Applied Repair Wizard -> '{res.ResolvedVariableName}'."));
-                _previewWindow?.ClearCommittedCropOverlay();
+                if (opts.EdgeReport is { } er
+                    && (!er.Crop.IsEmpty
+                        || (opts.EdgeMode == DirtyEdgeRepairMode.CropOnly
+                            && (er.DirtyLeft > 0 || er.DirtyRight > 0 || er.DirtyTop > 0 || er.DirtyBottom > 0))))
+                {
+                    _previewWindow?.ClearCommittedCropOverlay();
+                }
                 if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
             }, L.T("应用修复向导失败", "Apply Repair Wizard failed"));
             win.InsertFrameNumberRequested += frameNum =>
@@ -1334,7 +1340,8 @@ public sealed partial class MainWindow : AppWindow
             return;
         }
 
-        var prefix = $"{sig.FullName}(";
+        var fnHead = $"{sig.FullName}(";
+        var prefix = fnHead;
         var active = string.Empty;
         var suffix = ")";
         if (sig.Parameters.Count > 0)
@@ -1342,7 +1349,30 @@ public sealed partial class MainWindow : AppWindow
             var idx = Math.Clamp(sig.ActiveParameterIndex, 0, sig.Parameters.Count - 1);
             if (idx > 0)
             {
-                prefix += string.Join(", ", sig.Parameters.Take(idx)) + ", ";
+                var before = sig.Parameters.Take(idx).ToList();
+                var fullPrefix = fnHead + string.Join(", ", before) + ", ";
+                const int maxPrefixChars = 72;
+                if (fullPrefix.Length <= maxPrefixChars)
+                {
+                    prefix = fullPrefix;
+                }
+                else
+                {
+                    var kept = new List<string>();
+                    var budget = Math.Max(16, maxPrefixChars - fnHead.Length - 6);
+                    var used = 0;
+                    for (var k = before.Count - 1; k >= 0; k--)
+                    {
+                        var addLen = before[k].Length + (kept.Count > 0 ? 2 : 0);
+                        if (kept.Count > 0 && used + addLen > budget) break;
+                        kept.Add(before[k]);
+                        used += addLen;
+                    }
+                    kept.Reverse();
+                    prefix = kept.Count < before.Count
+                        ? $"{fnHead}..., {string.Join(", ", kept)}, "
+                        : fullPrefix;
+                }
             }
             active = sig.Parameters[idx];
             if (idx + 1 < sig.Parameters.Count)

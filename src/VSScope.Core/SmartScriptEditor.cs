@@ -180,7 +180,7 @@ public static partial class SmartScriptEditor
 
         string BuildStmt(string lhs, string inputClip, CropRect effectiveCrop)
         {
-            if (isAbsolute && clipWidth > effectiveCrop.Left + effectiveCrop.Right && clipHeight > effectiveCrop.Top + effectiveCrop.Bottom)
+            if (isAbsolute && clipWidth > (ulong)effectiveCrop.Left + effectiveCrop.Right && clipHeight > (ulong)effectiveCrop.Top + effectiveCrop.Bottom)
             {
                 var w = clipWidth - effectiveCrop.Left - effectiveCrop.Right;
                 var h = clipHeight - effectiveCrop.Top - effectiveCrop.Bottom;
@@ -194,16 +194,31 @@ public static partial class SmartScriptEditor
         var match = FindUpstreamCropInChain(lines, target.SetOutputLineIndex, varName);
         if (match is { } existing)
         {
-            var canUpdateInPlace = !isAbsolute || existing.IsDirectOutputVar;
+            var canFitNewAbs = clipWidth > (ulong)crop.Left + crop.Right && clipHeight > (ulong)crop.Top + crop.Bottom;
+            var canFitExistingAbs = existing.AbsWidth is > 0 and var existingW
+                && existing.AbsHeight is > 0 and var existingH
+                && existingW > (ulong)crop.Left + crop.Right
+                && existingH > (ulong)crop.Top + crop.Bottom;
+
+            var canUpdateInPlace = isAbsolute
+                ? existing.IsDirectOutputVar && (!accumulateExisting || canFitNewAbs)
+                : existing.Kind == ExistingCropKind.Relative || !accumulateExisting || canFitExistingAbs;
+
             if (canUpdateInPlace)
             {
                 string updatedStmt;
-                if (!isAbsolute && existing.Kind == ExistingCropKind.Absolute && accumulateExisting
-                    && existing.AbsWidth is > 0 and var aw && existing.AbsHeight is > 0 and var ah
-                    && aw > crop.Left + crop.Right && ah > crop.Top + crop.Bottom)
+                if (isAbsolute && accumulateExisting && canFitNewAbs)
                 {
-                    var newW = aw - crop.Left - crop.Right;
-                    var newH = ah - crop.Top - crop.Bottom;
+                    var newW = clipWidth - crop.Left - crop.Right;
+                    var newH = clipHeight - crop.Top - crop.Bottom;
+                    var newL = existing.Crop.Left + crop.Left;
+                    var newT = existing.Crop.Top + crop.Top;
+                    updatedStmt = $"{existing.TargetVar} = core.std.CropAbs({existing.InputClip}, width={newW}, height={newH}, left={newL}, top={newT})";
+                }
+                else if (!isAbsolute && existing.Kind == ExistingCropKind.Absolute && accumulateExisting && canFitExistingAbs)
+                {
+                    var newW = existing.AbsWidth!.Value - crop.Left - crop.Right;
+                    var newH = existing.AbsHeight!.Value - crop.Top - crop.Bottom;
                     var newL = existing.Crop.Left + crop.Left;
                     var newT = existing.Crop.Top + crop.Top;
                     updatedStmt = $"{existing.TargetVar} = core.std.CropAbs({existing.InputClip}, width={newW}, height={newH}, left={newL}, top={newT})";
@@ -236,7 +251,8 @@ public static partial class SmartScriptEditor
         addedImport |= EnsureBaseClipIfMissing(lines, ref target, out var appendOutput);
         var oldVar = target.VariableName;
         var targetVar = ResolveUniqueVariableName("cropped", CollectBoundIdentifiers(lines, oldVar));
-        var stmt = BuildStmt(targetVar, oldVar, crop);
+        var outputIndent = target.FoundSetOutput ? GetLineIndent(lines, target.SetOutputLineIndex) : string.Empty;
+        var stmt = outputIndent + BuildStmt(targetVar, oldVar, crop);
         var insertAt = InsertBeforeLine(lines, target.SetOutputLineIndex, [stmt]);
         FinalizeOutputLine(lines, target, insertAt, 1, oldVar, targetVar, appendOutput);
 
@@ -270,6 +286,17 @@ public static partial class SmartScriptEditor
         var isDirect = true;
         var limit = Math.Min(setOutputLineIndex, lines.Count);
         var visited = new HashSet<string>(StringComparer.Ordinal);
+        var consumerStart = setOutputLineIndex;
+        var consumerEnd = setOutputLineIndex < lines.Count
+            ? FindStatementEndLineIndex(lines, setOutputLineIndex)
+            : setOutputLineIndex;
+
+        static string CleanContinuation(string s)
+        {
+            var stripped = StripInlineCommentPreserveStrings(s).TrimEnd();
+            if (stripped.EndsWith('\\')) stripped = stripped[..^1].TrimEnd();
+            return stripped;
+        }
 
         for (var i = limit - 1; i >= 0; i--)
         {
@@ -280,7 +307,7 @@ public static partial class SmartScriptEditor
             if (!string.Equals(lhs, currentVar, StringComparison.Ordinal)) continue;
 
             var endIdx = FindStatementEndLineIndex(lines, i);
-            var fullStmt = string.Join(" ", lines.Skip(i).Take(endIdx - i + 1).Select(StripInlineCommentPreserveStrings)).Trim();
+            var fullStmt = string.Join(" ", lines.Skip(i).Take(endIdx - i + 1).Select(CleanContinuation)).Trim();
             var eqIdx = fullStmt.IndexOf('=');
             if (eqIdx < 0) break;
             var rhs = fullStmt[(eqIdx + 1)..].Trim();
@@ -288,21 +315,39 @@ public static partial class SmartScriptEditor
             var cropMatch = GenericCropCallRegex().Match(rhs);
             if (cropMatch.Success)
             {
-                var isMethodStyle = cropMatch.Groups["recv"].Success;
-                var funcSuffix = cropMatch.Groups["suffix"].Value;
-                var kind = string.Equals(funcSuffix, "Abs", StringComparison.OrdinalIgnoreCase)
-                    ? ExistingCropKind.Absolute
-                    : ExistingCropKind.Relative;
-                var inputClip = isMethodStyle
-                    ? cropMatch.Groups["recv"].Value
-                    : ExtractFirstClipArg(fullStmt, lhs);
-                var (parsedCrop, absW, absH) = ParseCropArguments(fullStmt, isMethodStyle, kind);
-                return new UpstreamCropMatch(
-                    i, endIdx, assign.Groups["indent"].Value, lhs, inputClip, kind, parsedCrop, absW, absH, isDirect);
+                var openIdx = rhs.IndexOf('(');
+                var closeIdx = openIdx >= 0 ? FindMatchingParenIndex(rhs, openIdx) : -1;
+                if (closeIdx == rhs.Length - 1)
+                {
+                    var isMethodStyle = cropMatch.Groups["recv"].Success;
+                    var funcSuffix = cropMatch.Groups["suffix"].Value;
+                    var kind = string.Equals(funcSuffix, "Abs", StringComparison.OrdinalIgnoreCase)
+                        ? ExistingCropKind.Absolute
+                        : ExistingCropKind.Relative;
+                    var inputClip = isMethodStyle
+                        ? cropMatch.Groups["recv"].Value
+                        : ExtractFirstClipArg(rhs, lhs);
+                    if (!TryParseCropArguments(rhs, isMethodStyle, kind, out var parsedCrop, out var absW, out var absH))
+                    {
+                        break;
+                    }
+                    if (HasExternalConsumers(lines, endIdx + 1, lhs, consumerStart, consumerEnd))
+                    {
+                        break;
+                    }
+                    return new UpstreamCropMatch(
+                        i, endIdx, assign.Groups["indent"].Value, lhs, inputClip, kind, parsedCrop, absW, absH, isDirect);
+                }
             }
 
-            // Do not merge an earlier crop across a dimension-changing operation (resize with W/H, AddBorders, Stack, descale, etc.)
-            if (IsDimensionChangingRhs(rhs))
+            // Do not merge an earlier crop across a dimension-changing operation, multi-clip combinator, or clip splice.
+            if (IsDimensionChangingRhs(rhs) || MultiClipCombinatorRegex().IsMatch(rhs) || HasTopLevelPlus(rhs))
+            {
+                break;
+            }
+
+            // Do not walk upward if the intermediate variable is also consumed by another output or branch.
+            if (HasExternalConsumers(lines, endIdx + 1, lhs, consumerStart, consumerEnd))
             {
                 break;
             }
@@ -313,6 +358,8 @@ public static partial class SmartScriptEditor
             {
                 break;
             }
+            consumerStart = i;
+            consumerEnd = endIdx;
             if (!string.Equals(upstreamVar, currentVar, StringComparison.Ordinal))
             {
                 if (!visited.Add(currentVar)) break;
@@ -329,13 +376,98 @@ public static partial class SmartScriptEditor
         return null;
     }
 
+    private static bool HasExternalConsumers(
+        List<string> lines,
+        int scanStartLine,
+        string varName,
+        int allowedStart,
+        int allowedEnd)
+    {
+        var identPattern = new Regex($@"(?<!\.)\b{Regex.Escape(varName)}\b(?!\s*=[^=])", RegexOptions.CultureInvariant);
+        for (var j = scanStartLine; j < lines.Count; j++)
+        {
+            var raw = lines[j];
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var assign = AssignmentRegex().Match(raw);
+            var isSameVarReassign = assign.Success
+                && assign.Groups["indent"].Length == 0
+                && string.Equals(assign.Groups["var"].Value, varName, StringComparison.Ordinal);
+
+            if (j >= allowedStart && j <= allowedEnd)
+            {
+                if (isSameVarReassign) break;
+                continue;
+            }
+
+            var code = StripStringsAndComments(raw);
+            if (isSameVarReassign)
+            {
+                var eq = code.IndexOf('=');
+                if (eq >= 0 && identPattern.IsMatch(code[(eq + 1)..]))
+                {
+                    return true;
+                }
+                break;
+            }
+
+            if (identPattern.IsMatch(code))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string StripStringsAndComments(string line)
+    {
+        var sb = new StringBuilder(line.Length);
+        var quote = '\0';
+        for (var i = 0; i < line.Length; i++)
+        {
+            var ch = line[i];
+            if (quote != '\0')
+            {
+                if (ch == '\\' && i + 1 < line.Length) { i++; continue; }
+                if (ch == quote) quote = '\0';
+                continue;
+            }
+            if (ch == '#') break;
+            if (ch is '\'' or '"') { quote = ch; sb.Append(' '); continue; }
+            sb.Append(ch);
+        }
+        return sb.ToString();
+    }
+
+    private static bool HasTopLevelPlus(string expr)
+    {
+        var depth = 0;
+        var quote = '\0';
+        for (var i = 0; i < expr.Length; i++)
+        {
+            var ch = expr[i];
+            if (quote != '\0')
+            {
+                if (ch == '\\' && i + 1 < expr.Length) { i++; continue; }
+                if (ch == quote) quote = '\0';
+                continue;
+            }
+            if (ch is '\'' or '"') { quote = ch; continue; }
+            if (ch is '(' or '[' or '{') depth++;
+            else if (ch is ')' or ']' or '}') depth = Math.Max(0, depth - 1);
+            else if (ch == '+' && depth == 0) return true;
+        }
+        return false;
+    }
+
+    private static bool IsModuleNamespace(string ident) =>
+        ident is "core" or "vs" or "awf" or "haf" or "mvsf" or "vstools" or "fmtc" or "resize" or "descale" or "vsscale";
+
     private static bool IsDimensionChangingRhs(string rhs)
     {
         if (DimensionChangingNameRegex().IsMatch(rhs)) return true;
 
-        // Check resize / scale / resample / zresize calls: only dimension-changing when explicit width/height or numeric positional dims exist.
-        var callMatch = ResizeLikeCallRegex().Match(rhs);
-        if (callMatch.Success)
+        // Check resize / scale / resample / zresize calls: dimension-changing when explicit size/preset kwargs or non-None positional dims exist.
+        foreach (Match callMatch in ResizeLikeCallRegex().Matches(rhs))
         {
             var openIdx = rhs.IndexOf('(', callMatch.Index);
             var closeIdx = openIdx >= 0 ? FindMatchingParenIndex(rhs, openIdx) : -1;
@@ -343,7 +475,9 @@ public static partial class SmartScriptEditor
             {
                 var inner = rhs[(openIdx + 1)..closeIdx];
                 var args = SplitTopLevelArgs(inner);
-                var isMethodStyle = callMatch.Groups["recv"].Success;
+                var recv = callMatch.Groups["recv"].Success ? callMatch.Groups["recv"].Value : string.Empty;
+                var isScaleMethod = callMatch.Value.Contains(".scale", StringComparison.Ordinal);
+                var isMethodStyle = !isScaleMethod && recv.Length > 0 && !IsModuleNamespace(recv);
                 var positionalIdx = 0;
                 foreach (var rawArg in args)
                 {
@@ -353,17 +487,18 @@ public static partial class SmartScriptEditor
                     if (eq > 0)
                     {
                         var key = arg[..eq].Trim();
-                        if (key is "width" or "height" or "w" or "h") return true;
+                        if (key is "width" or "height" or "w" or "h" or "preset" or "scale" or "scaleh" or "scalev" or "sw" or "sh")
+                        {
+                            return true;
+                        }
                     }
                     else
                     {
                         // Function style: arg 0 is clip, arg 1/2 are width/height. Method style: arg 0/1 are width/height.
-                        if ((!isMethodStyle && positionalIdx >= 1) || (isMethodStyle && positionalIdx >= 0))
+                        var isDimSlot = isMethodStyle ? positionalIdx is 0 or 1 : positionalIdx is 1 or 2;
+                        if (isDimSlot && !string.Equals(arg, "None", StringComparison.Ordinal))
                         {
-                            if (uint.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
-                            {
-                                return true;
-                            }
+                            return true;
                         }
                         positionalIdx++;
                     }
@@ -381,12 +516,7 @@ public static partial class SmartScriptEditor
         if (methodRecv.Success)
         {
             var recv = methodRecv.Groups["recv"].Value;
-            if (!string.Equals(recv, "core", StringComparison.Ordinal)
-                && !string.Equals(recv, "vs", StringComparison.Ordinal)
-                && !string.Equals(recv, "awf", StringComparison.Ordinal)
-                && !string.Equals(recv, "haf", StringComparison.Ordinal)
-                && !string.Equals(recv, "mvsf", StringComparison.Ordinal)
-                && !string.Equals(recv, "vstools", StringComparison.Ordinal))
+            if (!IsModuleNamespace(recv))
             {
                 return recv;
             }
@@ -421,30 +551,40 @@ public static partial class SmartScriptEditor
         return null;
     }
 
-    private static (CropRect Crop, uint? AbsWidth, uint? AbsHeight) ParseCropArguments(
-        string fullStmt,
+    private static bool TryParseCropArguments(
+        string callExpr,
         bool isMethodStyle,
-        ExistingCropKind kind)
+        ExistingCropKind kind,
+        out CropRect crop,
+        out uint? absW,
+        out uint? absH)
     {
+        crop = new CropRect(0, 0, 0, 0);
+        absW = null;
+        absH = null;
         uint left = 0, right = 0, top = 0, bottom = 0;
-        uint? absW = null, absH = null;
 
-        var openIdx = fullStmt.IndexOf('(');
-        var closeIdx = openIdx >= 0 ? FindMatchingParenIndex(fullStmt, openIdx) : -1;
-        if (openIdx < 0 || closeIdx <= openIdx) return (new CropRect(0, 0, 0, 0), null, null);
+        var openIdx = callExpr.IndexOf('(');
+        var closeIdx = openIdx >= 0 ? FindMatchingParenIndex(callExpr, openIdx) : -1;
+        if (openIdx < 0 || closeIdx <= openIdx) return false;
 
-        var args = SplitTopLevelArgs(fullStmt[(openIdx + 1)..closeIdx]);
+        var args = SplitTopLevelArgs(callExpr[(openIdx + 1)..closeIdx]);
         var posIdx = 0;
         foreach (var rawArg in args)
         {
             var arg = rawArg.Trim();
             if (arg.Length == 0) continue;
+            if (arg.StartsWith('*')) return false;
             var eq = FindTopLevelEquals(arg);
             if (eq > 0)
             {
                 var key = arg[..eq].Trim();
                 var valStr = arg[(eq + 1)..].Trim();
-                if (!uint.TryParse(valStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var val)) continue;
+                if (key == "clip") continue;
+                if (!uint.TryParse(valStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+                {
+                    return false;
+                }
                 switch (key)
                 {
                     case "left": left = val; break;
@@ -453,13 +593,20 @@ public static partial class SmartScriptEditor
                     case "bottom": bottom = val; break;
                     case "width": absW = val; break;
                     case "height": absH = val; break;
+                    case "x" when kind == ExistingCropKind.Absolute: left = val; break;
+                    case "y" when kind == ExistingCropKind.Absolute: top = val; break;
+                    default: return false;
                 }
             }
             else
             {
                 var effectivePos = isMethodStyle ? posIdx : posIdx - 1; // skip arg 0 (clip) for function style
-                if (effectivePos >= 0 && uint.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+                if (effectivePos >= 0)
                 {
+                    if (!uint.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+                    {
+                        return false;
+                    }
                     if (kind == ExistingCropKind.Relative)
                     {
                         switch (effectivePos)
@@ -468,6 +615,7 @@ public static partial class SmartScriptEditor
                             case 1: right = val; break;
                             case 2: top = val; break;
                             case 3: bottom = val; break;
+                            default: return false;
                         }
                     }
                     else
@@ -478,6 +626,7 @@ public static partial class SmartScriptEditor
                             case 1: absH = val; break;
                             case 2: left = val; break;
                             case 3: top = val; break;
+                            default: return false;
                         }
                     }
                 }
@@ -485,7 +634,8 @@ public static partial class SmartScriptEditor
             }
         }
 
-        return (new CropRect(left, right, top, bottom), absW, absH);
+        crop = new CropRect(left, right, top, bottom);
+        return true;
     }
 
     private static int FindMatchingParenIndex(string text, int openIndex)
@@ -544,10 +694,13 @@ public static partial class SmartScriptEditor
     [GeneratedRegex(@"^(?:(?:vs\.)?core\.std\.Crop(?<suffix>Rel|Abs)?|(?<recv>[A-Za-z_][A-Za-z0-9_]*)\.std\.Crop(?<suffix>Rel|Abs)?)\s*\(")]
     private static partial Regex GenericCropCallRegex();
 
-    [GeneratedRegex(@"\b(?:AddBorders|StackHorizontal|StackVertical|Transpose|Descale|Descaler|descale|nnedi3_rpow2)\b")]
+    [GeneratedRegex(@"\b(?:AddBorders|StackHorizontal|StackVertical|Transpose|Descale|Descaler|descale|nnedi3_rpow2|SeparateFields|DoubleWeave|Weave)\b")]
     private static partial Regex DimensionChangingNameRegex();
 
-    [GeneratedRegex(@"(?:(?<recv>[A-Za-z_][A-Za-z0-9_]*)\.)?(?:resize\.\w+|zresize|fmtc\.resample|Spline36|Spline16|Lanczos|Bicubic|Bilinear|Point)\s*\(")]
+    [GeneratedRegex(@"\b(?:replace_ranges|MaskedMerge|Merge|MergeDiff|MakeDiff|LimitFilter|Splice|Interleave|Expr|Lut2)\b")]
+    private static partial Regex MultiClipCombinatorRegex();
+
+    [GeneratedRegex(@"(?:(?<recv>[A-Za-z_][A-Za-z0-9_]*)\.)?(?:resize\.\w+|zresize|fmtc\.resample|Spline36|Spline16|Lanczos|Bicubic|Bilinear|Point|scale)\s*\(")]
     private static partial Regex ResizeLikeCallRegex();
 
     [GeneratedRegex(@"^(?<recv>[A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z_][A-Za-z0-9_.]*\s*\(")]
@@ -591,6 +744,15 @@ public static partial class SmartScriptEditor
             statements.Add(string.Create(
                 CultureInfo.InvariantCulture,
                 $"{targetVar} = {current}.resize.Spline36(src_left={shiftX:0.###}, src_top={shiftY:0.###})"));
+        }
+
+        var outputIndent = target.FoundSetOutput ? GetLineIndent(lines, target.SetOutputLineIndex) : string.Empty;
+        if (outputIndent.Length > 0)
+        {
+            for (var sIdx = 0; sIdx < statements.Count; sIdx++)
+            {
+                statements[sIdx] = outputIndent + statements[sIdx];
+            }
         }
 
         var insertAt = InsertBeforeLine(lines, target.SetOutputLineIndex, statements);
@@ -655,14 +817,23 @@ public static partial class SmartScriptEditor
         var addedImport = EnsureVapourSynthRuntime(lines, needsCore, needsVs, out _);
 
         string resolvedAlias = string.Empty;
+        var hasModuleAlias = false;
         if (!string.IsNullOrWhiteSpace(importLine))
         {
             foreach (var rawImp in importLine.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                addedImport |= EnsureImportLine(lines, rawImp, out var alias);
-                if (string.IsNullOrEmpty(resolvedAlias) && !string.IsNullOrEmpty(alias))
+                addedImport |= EnsureImportLine(lines, rawImp, out var alias, out var isModuleAlias);
+                if (!string.IsNullOrEmpty(alias))
                 {
-                    resolvedAlias = alias;
+                    if (isModuleAlias && !hasModuleAlias)
+                    {
+                        resolvedAlias = alias;
+                        hasModuleAlias = true;
+                    }
+                    else if (string.IsNullOrEmpty(resolvedAlias))
+                    {
+                        resolvedAlias = alias;
+                    }
                 }
             }
         }
@@ -718,10 +889,17 @@ public static partial class SmartScriptEditor
             }
         }
 
-        var rendered = rawLines.Select(line => line
-            .Replace("{var}", oldVar, StringComparison.Ordinal)
-            .Replace("{target}", targetVar, StringComparison.Ordinal)
-            .Replace("{alias}", resolvedAlias, StringComparison.Ordinal)).ToList();
+        var outputIndent = !isMidPipeline && target.FoundSetOutput ? GetLineIndent(lines, target.SetOutputLineIndex) : string.Empty;
+        var rendered = rawLines.Select(line =>
+        {
+            var replaced = line
+                .Replace("{var}", oldVar, StringComparison.Ordinal)
+                .Replace("{target}", targetVar, StringComparison.Ordinal)
+                .Replace("{alias}", resolvedAlias, StringComparison.Ordinal);
+            return outputIndent.Length > 0 && !string.IsNullOrWhiteSpace(replaced)
+                ? outputIndent + replaced
+                : replaced;
+        }).ToList();
 
         var insertAt = InsertBeforeLine(lines, insertLineIdx, rendered);
         if (isMidPipeline)
@@ -1528,12 +1706,17 @@ public static partial class SmartScriptEditor
         return added;
     }
 
-    private static bool EnsureImportLine(List<string> lines, string importLine, out string resolvedAlias)
+    private static bool EnsureImportLine(List<string> lines, string importLine, out string resolvedAlias) =>
+        EnsureImportLine(lines, importLine, out resolvedAlias, out _);
+
+    private static bool EnsureImportLine(List<string> lines, string importLine, out string resolvedAlias, out bool isModuleAlias)
     {
         resolvedAlias = string.Empty;
+        isModuleAlias = false;
         var modMatch = ImportModuleRegex().Match(importLine);
         if (modMatch.Success)
         {
+            isModuleAlias = true;
             var mod = modMatch.Groups["mod"].Value;
             var defAlias = modMatch.Groups["alias"].Success ? modMatch.Groups["alias"].Value : mod;
             foreach (var line in lines)
@@ -1556,7 +1739,16 @@ public static partial class SmartScriptEditor
             var mod = fromMatch.Groups["mod"].Value;
             var requested = fromMatch.Groups["names"].Value
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            resolvedAlias = requested.Length > 0 ? requested[0] : fromMatch.Groups["names"].Value.Trim();
+            if (requested.Length > 0)
+            {
+                var firstItem = requested[0];
+                var asIdx = firstItem.IndexOf(" as ", StringComparison.Ordinal);
+                resolvedAlias = asIdx >= 0 ? firstItem[(asIdx + 4)..].Trim() : firstItem;
+            }
+            else
+            {
+                resolvedAlias = fromMatch.Groups["names"].Value.Trim();
+            }
 
             var alreadyImported = new HashSet<string>(StringComparer.Ordinal);
             var mergeLineIdx = -1;
@@ -1564,15 +1756,31 @@ public static partial class SmartScriptEditor
             {
                 var existing = FromImportRegex().Match(lines[i]);
                 if (!existing.Success || existing.Groups["mod"].Value != mod) continue;
-                var rawNames = existing.Groups["names"].Value;
+
+                var endIdx = FindStatementEndLineIndex(lines, i);
+                var rawBlock = string.Join(" ", lines.Skip(i).Take(endIdx - i + 1).Select(StripInlineCommentPreserveStrings));
+                var importPos = rawBlock.IndexOf(" import ", StringComparison.Ordinal);
+                var rawNames = importPos >= 0 ? rawBlock[(importPos + 8)..] : existing.Groups["names"].Value;
+                rawNames = rawNames.Replace("(", string.Empty, StringComparison.Ordinal)
+                    .Replace(")", string.Empty, StringComparison.Ordinal)
+                    .Replace("\\", string.Empty, StringComparison.Ordinal);
+
                 foreach (var p in rawNames.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
                     alreadyImported.Add(p);
                 }
-                if (mergeLineIdx < 0 && !lines[i].Contains('#') && !lines[i].Contains('('))
+
+                if (mergeLineIdx < 0
+                    && endIdx == i
+                    && !lines[i].Contains('#')
+                    && !lines[i].Contains('(')
+                    && !lines[i].Contains('\\')
+                    && !lines[i].Contains('*')
+                    && !lines[i].Contains(';'))
                 {
                     mergeLineIdx = i;
                 }
+                i = endIdx;
             }
 
             var missing = requested.Where(s => !alreadyImported.Contains(s)).ToList();
@@ -1595,6 +1803,15 @@ public static partial class SmartScriptEditor
         }
         lines.Insert(FindAfterLastImportIndex(lines), importLine);
         return true;
+    }
+
+    private static string GetLineIndent(List<string> lines, int lineIndex)
+    {
+        if (lineIndex < 0 || lineIndex >= lines.Count) return string.Empty;
+        var line = lines[lineIndex];
+        var len = 0;
+        while (len < line.Length && line[len] is ' ' or '\t') len++;
+        return len > 0 ? line[..len] : string.Empty;
     }
 
     private static bool EnsureBaseClipIfMissing(List<string> lines, ref SmartScriptOutputTarget target, out bool appendOutput)
@@ -1722,7 +1939,7 @@ public static partial class SmartScriptEditor
     {
         var open = statement.IndexOf('(');
         if (open < 0) return fallbackVar;
-        var close = statement.LastIndexOf(')');
+        var close = FindMatchingParenIndex(statement, open);
         var inside = close > open ? statement[(open + 1)..close] : statement[(open + 1)..];
         var args = SplitTopLevelArgs(inside);
         foreach (var rawArg in args)

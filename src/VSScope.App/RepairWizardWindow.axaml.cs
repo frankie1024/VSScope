@@ -84,7 +84,7 @@ public sealed partial class RepairWizardWindow : Window
         {
             if (loadedPlugins.Contains("edgefixer")) EdgeModeComboBox.SelectedIndex = 1;
             else if (loadedPlugins.Contains("fb")) EdgeModeComboBox.SelectedIndex = 2;
-            else EdgeModeComboBox.SelectedIndex = 0;
+            else EdgeModeComboBox.SelectedIndex = 3; // std.Crop only (no external border plugin required)
         }
 
         if (_report is not null)

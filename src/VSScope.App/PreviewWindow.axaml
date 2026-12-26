@@ -201,82 +201,83 @@
                      Foreground="White" />
         </Border>
 
-        <!-- Real-Time Native Plane Histogram HUD -->
-        <ThemeVariantScope RequestedThemeVariant="Dark"
-                           HorizontalAlignment="Right"
-                           VerticalAlignment="Bottom"
-                           Margin="10,10,10,10">
-          <Border x:Name="HistogramHudBorder"
-                  Padding="8,6"
-                  Background="{DynamicResource HudGlassBrush}"
-                  BorderBrush="{DynamicResource HudBorderBrush}"
-                  BorderThickness="1"
-                  CornerRadius="6"
-                  IsVisible="False">
-            <StackPanel Spacing="5">
-              <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4">
-                <TextBlock x:Name="HistogramHeaderText"
-                           Text="Histogram"
+        <!-- Bottom-Right Stacked HUDs: Real-Time Native Plane Histogram + Pure-Frame Restore Pill -->
+        <StackPanel HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Margin="10"
+                    Spacing="6">
+          <ThemeVariantScope RequestedThemeVariant="Dark"
+                             HorizontalAlignment="Right">
+            <Border x:Name="HistogramHudBorder"
+                    Padding="8,6"
+                    Background="{DynamicResource HudGlassBrush}"
+                    BorderBrush="{DynamicResource HudBorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    IsVisible="False">
+              <StackPanel Spacing="5">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4">
+                  <TextBlock x:Name="HistogramHeaderText"
+                             Text="Histogram"
+                             FontFamily="{StaticResource AppMonoFont}"
+                             FontSize="11"
+                             FontWeight="SemiBold"
+                             Foreground="#FFE2E8F0"
+                             VerticalAlignment="Center" />
+                  <ToggleButton x:Name="HistogramPlanesBtn"
+                                Grid.Column="1"
+                                Classes="subtle"
+                                MinHeight="20"
+                                Padding="5,1"
+                                FontSize="10.5"
+                                IsChecked="True"
+                                Content="YUV"
+                                Click="OnHistogramOptionClicked" />
+                  <ToggleButton x:Name="HistogramLogBtn"
+                                Grid.Column="2"
+                                Classes="subtle"
+                                MinHeight="20"
+                                Padding="5,1"
+                                FontSize="10.5"
+                                Content="Log"
+                                Click="OnHistogramOptionClicked" />
+                  <Button x:Name="HistogramCloseBtn"
+                          Grid.Column="3"
+                          Classes="subtle"
+                          MinHeight="20"
+                          Padding="5,0"
+                          FontSize="11.5"
+                          Foreground="#FFB0BEC5"
+                          Content="×"
+                          Click="OnCloseHistogramClicked" />
+                </Grid>
+                <controls:HistogramOverlay x:Name="HistogramView" Width="264" Height="96" />
+                <TextBlock x:Name="HistogramStatsText"
                            FontFamily="{StaticResource AppMonoFont}"
-                           FontSize="11"
-                           FontWeight="SemiBold"
-                           Foreground="#FFE2E8F0"
-                           VerticalAlignment="Center" />
-                <ToggleButton x:Name="HistogramPlanesBtn"
-                              Grid.Column="1"
-                              Classes="subtle"
-                              MinHeight="20"
-                              Padding="5,1"
-                              FontSize="10.5"
-                              IsChecked="True"
-                              Content="YUV"
-                              Click="OnHistogramOptionClicked" />
-                <ToggleButton x:Name="HistogramLogBtn"
-                              Grid.Column="2"
-                              Classes="subtle"
-                              MinHeight="20"
-                              Padding="5,1"
-                              FontSize="10.5"
-                              Content="Log"
-                              Click="OnHistogramOptionClicked" />
-                <Button x:Name="HistogramCloseBtn"
-                        Grid.Column="3"
-                        Classes="subtle"
-                        MinHeight="20"
-                        Padding="5,0"
-                        FontSize="11.5"
-                        Foreground="#FFB0BEC5"
-                        Content="×"
-                        Click="OnCloseHistogramClicked" />
-              </Grid>
-              <controls:HistogramOverlay x:Name="HistogramView" Width="264" Height="96" />
-              <TextBlock x:Name="HistogramStatsText"
-                         FontFamily="{StaticResource AppMonoFont}"
-                         FontSize="10.5"
-                         Foreground="#FFD0D6E0"
-                         MaxWidth="264"
-                         TextWrapping="Wrap" />
-            </StackPanel>
-          </Border>
-        </ThemeVariantScope>
+                           FontSize="10.5"
+                           Foreground="#FFD0D6E0"
+                           MaxWidth="264"
+                           TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+          </ThemeVariantScope>
 
-        <!-- Pure-Frame Mode Minimal Corner Restore Pill (visible only in DeckState == PureFrame, never auto-pops on hover) -->
-        <Button x:Name="PureModeRestoreBtn"
-                HorizontalAlignment="Right"
-                VerticalAlignment="Bottom"
-                Margin="10"
-                Padding="8,4"
-                MinHeight="24"
-                Background="#A8141414"
-                BorderBrush="#33FFFFFF"
-                BorderThickness="1"
-                CornerRadius="4"
-                Foreground="#D8FFFFFF"
-                Opacity="0.5"
-                FontFamily="{StaticResource AppMonoFont}"
-                FontSize="11"
-                IsVisible="False"
-                Click="OnRestoreDeckFromPureClicked" />
+          <!-- Pure-Frame Mode Minimal Corner Restore Pill (visible only in DeckState == PureFrame, never auto-pops on hover) -->
+          <Button x:Name="PureModeRestoreBtn"
+                  HorizontalAlignment="Right"
+                  Padding="8,4"
+                  MinHeight="24"
+                  Background="#A8141414"
+                  BorderBrush="#33FFFFFF"
+                  BorderThickness="1"
+                  CornerRadius="4"
+                  Foreground="#D8FFFFFF"
+                  Opacity="0.5"
+                  FontFamily="{StaticResource AppMonoFont}"
+                  FontSize="11"
+                  IsVisible="False"
+                  Click="OnRestoreDeckFromPureClicked" />
+        </StackPanel>
 
         <!-- Floating / Pinnable Single or Dual A|B Pixel Magnifier Loupe -->
         <Canvas x:Name="FloatingLoupeCanvas" IsHitTestVisible="False">

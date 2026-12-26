@@ -1369,10 +1369,10 @@ pub fn compute_frame_histogram(frame: &VsFrameRef, color: &FrameColorProps) -> F
     let fmt = frame.format();
     let is_rgb = fmt.colorFamily == CF_RGB;
     let is_gray = fmt.colorFamily == CF_GRAY || fmt.numPlanes <= 1;
-    let is_full_range = color.effective_full_range(is_rgb);
+    let is_float = fmt.sampleType == ST_FLOAT;
+    let is_full_range = is_float || color.effective_full_range(is_rgb);
     let bits = (fmt.bitsPerSample as u32).clamp(8, 32);
     let bps = fmt.bytesPerSample.max(1) as usize;
-    let is_float = fmt.sampleType == ST_FLOAT;
     let num_planes = (fmt.numPlanes as usize).clamp(1, 3);
 
     let max_int = if is_float {
@@ -1392,6 +1392,7 @@ pub fn compute_frame_histogram(frame: &VsFrameRef, color: &FrameColorProps) -> F
     let mut count_p0 = 0u64;
     let mut under_legal = 0u64;
     let mut over_legal = 0u64;
+    let mut legal_samples = 0u64;
 
     for (p, plane_bins) in bins.iter_mut().enumerate().take(num_planes) {
         let w = frame.width(p) as usize;
@@ -1408,6 +1409,7 @@ pub fn compute_frame_histogram(frame: &VsFrameRef, color: &FrameColorProps) -> F
         }
         let step = if (w as u64) * (h as u64) > 2_200_000 { 2usize } else { 1usize };
         let is_float_chroma = is_float && !is_rgb && !is_gray && p > 0;
+        let check_legal_plane = p == 0 || is_rgb;
 
         let mut y = 0usize;
         while y < h {
@@ -1429,9 +1431,18 @@ pub fn compute_frame_histogram(frame: &VsFrameRef, color: &FrameColorProps) -> F
                     0.0
                 };
 
+                if is_float && raw.is_nan() {
+                    x += step;
+                    continue;
+                }
+
                 let norm = if is_float {
                     let v = if is_float_chroma { raw + 0.5 } else { raw };
-                    if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+                    if v.is_infinite() {
+                        if v.is_sign_positive() { 1.0 } else { 0.0 }
+                    } else {
+                        v.clamp(0.0, 1.0)
+                    }
                 } else {
                     (raw / max_int).clamp(0.0, 1.0)
                 };
@@ -1444,6 +1455,9 @@ pub fn compute_frame_histogram(frame: &VsFrameRef, color: &FrameColorProps) -> F
                     if v255 > max_p0 { max_p0 = v255; }
                     sum_p0 += v255;
                     count_p0 += 1;
+                }
+                if check_legal_plane {
+                    legal_samples += 1;
                     if !is_full_range && !is_float {
                         if raw < legal_low_y {
                             under_legal += 1;
@@ -1464,16 +1478,18 @@ pub fn compute_frame_histogram(frame: &VsFrameRef, color: &FrameColorProps) -> F
         }
     }
 
-    let (min_val, max_val, mean_val, under_pct, over_pct) = if count_p0 > 0 {
+    let (min_val, max_val, mean_val) = if count_p0 > 0 {
+        (min_p0 as f32, max_p0 as f32, (sum_p0 / count_p0 as f64) as f32)
+    } else {
+        (0.0, 0.0, 0.0)
+    };
+    let (under_pct, over_pct) = if legal_samples > 0 {
         (
-            min_p0 as f32,
-            max_p0 as f32,
-            (sum_p0 / count_p0 as f64) as f32,
-            (under_legal as f64 * 100.0 / count_p0 as f64) as f32,
-            (over_legal as f64 * 100.0 / count_p0 as f64) as f32,
+            (under_legal as f64 * 100.0 / legal_samples as f64) as f32,
+            (over_legal as f64 * 100.0 / legal_samples as f64) as f32,
         )
     } else {
-        (0.0, 0.0, 0.0, 0.0, 0.0)
+        (0.0, 0.0)
     };
 
     let [bins_p0, bins_p1, bins_p2] = bins;
@@ -1481,6 +1497,7 @@ pub fn compute_frame_histogram(frame: &VsFrameRef, color: &FrameColorProps) -> F
         is_rgb,
         is_gray,
         is_full_range,
+        is_float,
         bits_per_sample: bits,
         bins_p0,
         bins_p1,

@@ -77,6 +77,36 @@ fn sample_p0(px: f32, py: f32, ix: i32, iy: i32, has_shift: bool) -> f32 {
     );
 }
 
+fn sample_p1(px: f32, py: f32, ix: i32, iy: i32, has_shift: bool) -> f32 {
+    if (!has_shift) {
+        return read_elem_p1(ix, iy);
+    }
+    let x0 = i32(floor(px));
+    let y0 = i32(floor(py));
+    let fx = px - f32(x0);
+    let fy = py - f32(y0);
+    return mix(
+        mix(read_elem_p1(x0, y0), read_elem_p1(x0 + 1, y0), fx),
+        mix(read_elem_p1(x0, y0 + 1), read_elem_p1(x0 + 1, y0 + 1), fx),
+        fy
+    );
+}
+
+fn sample_p2(px: f32, py: f32, ix: i32, iy: i32, has_shift: bool) -> f32 {
+    if (!has_shift) {
+        return read_elem_p2(ix, iy);
+    }
+    let x0 = i32(floor(px));
+    let y0 = i32(floor(py));
+    let fx = px - f32(x0);
+    let fy = py - f32(y0);
+    return mix(
+        mix(read_elem_p2(x0, y0), read_elem_p2(x0 + 1, y0), fx),
+        mix(read_elem_p2(x0, y0 + 1), read_elem_p2(x0 + 1, y0 + 1), fx),
+        fy
+    );
+}
+
 fn sample_rgb(px: f32, py: f32, ix: i32, iy: i32, has_shift: bool) -> vec3<f32> {
     if (!has_shift) {
         return vec3<f32>(read_elem_p0(ix, iy), read_elem_p1(ix, iy), read_elem_p2(ix, iy));
@@ -443,6 +473,7 @@ fn main(
 
     var rgb = vec3<f32>(0.0);
     var split_allow_tonemap = false;
+    var is_split_divider = false;
 
     if (u.plane_mode == 5u) {
         // Split Planes: 2x2 grid (P0 | P1 / P2 | Color or Alpha) for 3-plane formats,
@@ -453,11 +484,12 @@ fn main(
             if (u.has_alpha_tex != 0u) {
                 if (gid.x == mid_x) {
                     rgb = vec3<f32>(0.34, 0.37, 0.42);
+                    is_split_divider = true;
                 } else {
                     let is_right = gid.x > mid_x;
-                    let lx = select(gid.x, gid.x - mid_x, is_right);
-                    let qw = select(mid_x, u.width - mid_x, is_right);
-                    let sx = (f32(lx) + 0.5) * f32(u.width) / max(f32(qw), 1.0) - 0.5 + u.subpixel_x;
+                    let lx = select(gid.x, gid.x - mid_x - 1u, is_right);
+                    let qw = select(mid_x, max(u.width - mid_x - 1u, 1u), is_right);
+                    let sx = clamp((f32(lx) + 0.5) * f32(u.width) / max(f32(qw), 1.0) - 0.5 + u.subpixel_x, 0.0, f32(u.width - 1u));
                     if (!is_right) {
                         let raw_val = sample_p0(sx, py, i32(round(sx)), src_y_int, true);
                         let v = select(raw_val / max_int, clamp(raw_val, 0.0, 1.0), u.sample_type == 1u);
@@ -478,15 +510,30 @@ fn main(
             }
         } else if (gid.x == mid_x || gid.y == mid_y) {
             rgb = vec3<f32>(0.34, 0.37, 0.42);
+            is_split_divider = true;
         } else {
             let is_right = gid.x > mid_x;
             let is_bottom = gid.y > mid_y;
-            let lx = select(gid.x, gid.x - mid_x, is_right);
-            let ly = select(gid.y, gid.y - mid_y, is_bottom);
-            let qw = select(mid_x, u.width - mid_x, is_right);
-            let qh = select(mid_y, u.height - mid_y, is_bottom);
+            let lx = select(gid.x, gid.x - mid_x - 1u, is_right);
+            let ly = select(gid.y, gid.y - mid_y - 1u, is_bottom);
+            let qw = select(mid_x, max(u.width - mid_x - 1u, 1u), is_right);
+            let qh = select(mid_y, max(u.height - mid_y - 1u, 1u), is_bottom);
             let sx = clamp((f32(lx) + 0.5) * f32(u.width) / max(f32(qw), 1.0) - 0.5 + u.subpixel_x, 0.0, f32(u.width - 1u));
-            let sy = clamp((f32(ly) + 0.5) * f32(u.height) / max(f32(qh), 1.0) - 0.5 + u.subpixel_y, 0.0, f32(u.height - 1u));
+            var sy = clamp((f32(ly) + 0.5) * f32(u.height) / max(f32(qh), 1.0) - 0.5 + u.subpixel_y, 0.0, f32(u.height - 1u));
+            if (u.separate_fields != 0u) {
+                let is_bff = u.field_based == 1;
+                let first_h = select(i32((u.height + 1u) >> 1u), i32(u.height >> 1u), is_bff);
+                let sy_i = i32(round(sy));
+                let in_first = sy_i < first_h;
+                let first_parity = select(0, 1, is_bff);
+                let second_parity = 1 - first_parity;
+                let mapped_y = select(
+                    (sy_i - first_h) * 2 + second_parity,
+                    sy_i * 2 + first_parity,
+                    in_first
+                );
+                sy = f32(clamp(mapped_y, 0, i32(u.height) - 1)) + u.subpixel_y;
+            }
             let isx = i32(round(sx));
             let isy = i32(round(sy));
 
@@ -499,7 +546,7 @@ fn main(
                 // Q1 (Top-Right): Plane 1 (U / G)
                 var raw_val: f32 = 0.0;
                 if (u.color_family == 2u) {
-                    raw_val = sample_rgb(sx, sy, isx, isy, true).g;
+                    raw_val = sample_p1(sx, sy, isx, isy, true);
                 } else {
                     raw_val = sample_chroma_pair(chroma_coord(sx, sy), true).x;
                 }
@@ -511,7 +558,7 @@ fn main(
                 // Q2 (Bottom-Left): Plane 2 (V / B)
                 var raw_val: f32 = 0.0;
                 if (u.color_family == 2u) {
-                    raw_val = sample_rgb(sx, sy, isx, isy, true).b;
+                    raw_val = sample_p2(sx, sy, isx, isy, true);
                 } else {
                     raw_val = sample_chroma_pair(chroma_coord(sx, sy), true).y;
                 }
@@ -747,7 +794,7 @@ fn main(
         }
     }
 
-    if (u.tone_map_mode != 0u && (u.plane_mode == 0u || split_allow_tonemap) && u.display_filter != 4u && (u.transfer == 16 || u.transfer == 18)) {
+    if (u.tone_map_mode != 0u && ((u.plane_mode == 0u && u.display_filter != 4u) || split_allow_tonemap) && (u.transfer == 16 || u.transfer == 18)) {
         let is_hlg = u.transfer == 18;
         var nits_rgb: vec3<f32>;
         if (is_hlg) {
@@ -788,7 +835,7 @@ fn main(
         }
     }
 
-    if (u.display_filter == 1u) {
+    if (!is_split_divider && u.display_filter == 1u) {
         let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
         let gain = clamp(u.filter_gain, 1.0, 8.0);
         rgb = clamp(
@@ -796,7 +843,7 @@ fn main(
             vec3<f32>(0.0),
             vec3<f32>(1.0)
         );
-    } else if (u.display_filter == 2u) {
+    } else if (!is_split_divider && u.display_filter == 2u) {
         let s = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * 255.0;
         let phase_corr = (5.5 * 3.14159265 - 128.0 / 5.0) * 0.5;
         let offs = vec3<f32>(0.0, -5.0, 5.0);
@@ -808,7 +855,7 @@ fn main(
             sol[ch] = clamp(127.5 - 127.9999 * cos(ph), 0.0, 255.0) / 255.0;
         }
         rgb = sol;
-    } else if (u.display_filter == 3u) {
+    } else if (!is_split_divider && u.display_filter == 3u && u.plane_mode != 5u) {
         let ix = i32(gid.x);
         let y_step = select(1, 2, u.separate_fields != 0u);
         let inv = select(1.0 / max_int, 1.0, u.sample_type == 1u);
