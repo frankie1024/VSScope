@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a self-contained PEP 427 platform wheel for VSScope (Route A, zero external deps)."""
+"""Build a self-contained PEP 427 platform wheel for VSScope."""
 
 from __future__ import annotations
 
@@ -171,7 +171,7 @@ def build_metadata(version: str) -> bytes:
         "Metadata-Version: 2.1",
         "Name: vsscope",
         f"Version: {version}",
-        "Summary: Standalone high-performance VapourSynth script editor, strict WYSIWYG Vulkan previewer, and A/B comparator",
+        "Summary: Standalone high-performance VapourSynth script editor, frame-accurate Vulkan previewer, and A/B comparator",
         "Home-page: https://github.com/frankie1024/VSScope",
         "Project-URL: Repository, https://github.com/frankie1024/VSScope",
         "Project-URL: Issues, https://github.com/frankie1024/VSScope/issues",
@@ -268,7 +268,7 @@ def build_wheel(
 
 def main() -> int:
     def_rid, def_plat = default_platform_info()
-    parser = argparse.ArgumentParser(description="Build VSScope platform wheel (Route A)")
+    parser = argparse.ArgumentParser(description="Build self-contained VSScope platform wheel")
     parser.add_argument("--version", default=None, help="Override package version (default: python/pyproject.toml)")
     parser.add_argument("--rid", default=def_rid, help=f".NET RID (default: {def_rid})")
     parser.add_argument("--plat-tag", default=def_plat, help=f"PyPI wheel platform tag (default: {def_plat})")

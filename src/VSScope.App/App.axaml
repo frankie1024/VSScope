@@ -14,7 +14,7 @@
     <sty:FluentAvaloniaTheme PreferSystemTheme="True" PreferUserAccentColor="True" />
     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
 
-    <!-- FlowEncode-aligned subtle borderless Fluent 2 toolbar buttons -->
+    <!-- Subtle borderless Fluent 2 toolbar buttons -->
     <Style Selector="Button.subtle">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
@@ -82,7 +82,7 @@
       <Setter Property="Foreground" Value="{DynamicResource AppAccentBrush}" />
     </Style>
 
-    <!-- FlowEncode borderless Accent text primary CommandBar action (Preview / Encode) -->
+    <!-- Borderless Accent text primary CommandBar action (Preview / Encode) -->
     <Style Selector="Button.accentSubtle">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />

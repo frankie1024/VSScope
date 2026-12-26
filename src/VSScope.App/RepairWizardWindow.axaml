@@ -31,6 +31,7 @@
           <Grid ColumnDefinitions="130,*">
             <TextBlock x:Name="LblEdgeMode" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
             <ComboBox x:Name="EdgeModeComboBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
+              <ComboBoxItem x:Name="BbmodItem" Tag="bbmod" />
               <ComboBoxItem x:Name="EdgeFixerItem" Tag="edgefixer" />
               <ComboBoxItem x:Name="FillBordersItem" Tag="fillborders" />
               <ComboBoxItem x:Name="CropOnlyItem" Tag="croponly" />
@@ -60,7 +61,7 @@
             <TextBlock x:Name="LblDeband" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
             <ComboBox x:Name="DebandComboBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
               <ComboBoxItem x:Name="DebandNoneItem" Tag="none" />
-              <ComboBoxItem x:Name="DebandF3kdbItem" Tag="neo_f3kdb" />
+              <ComboBoxItem x:Name="DebandF3kdbItem" Tag="f3k_deband" />
               <ComboBoxItem x:Name="DebandPlaceboItem" Tag="placebo" />
             </ComboBox>
           </Grid>

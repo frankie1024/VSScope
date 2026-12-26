@@ -43,7 +43,7 @@
             </StackPanel>
           </Grid>
 
-          <!-- ITSS Spacing & Deterministic Seed -->
+          <!-- Minimum Frame Spacing & Deterministic Seed -->
           <Grid ColumnDefinitions="*,120" ColumnSpacing="8">
             <TextBlock x:Name="LblMinSpacing" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
             <NumericUpDown x:Name="MinSpacingBox" Grid.Column="1" Minimum="0" Maximum="5000" Value="24" Increment="12" FormatString="0" ShowButtonSpinner="False" />

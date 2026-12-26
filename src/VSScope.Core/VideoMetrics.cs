@@ -19,7 +19,7 @@ public static class VideoMetrics
 
     public static string FormatFps(long fpsNum, long fpsDen)
     {
-        if (fpsNum <= 0 || fpsDen <= 0) return "CFR ?";
+        if (fpsNum <= 0 || fpsDen <= 0) return "VFR";
         var fps = (double)fpsNum / fpsDen;
         return string.Create(CultureInfo.InvariantCulture, $"{fps:0.###} fps ({fpsNum}/{fpsDen})");
     }
@@ -44,12 +44,12 @@ public static class VideoMetrics
                 0 => "RGB",
                 1 => "BT.709",
                 4 => "FCC",
-                5 => "BT.470bg",
+                5 => "BT.470BG",
                 6 => "BT.601",
-                7 => "SMPTE240M",
+                7 => "SMPTE 240M",
                 8 => "YCgCo",
-                9 => "BT.2020ncl",
-                10 => "BT.2020cl",
+                9 => "BT.2020 NCL",
+                10 => "BT.2020 CL",
                 14 => "ICtCp",
                 _ => width > 1920 || height > 1080 || isHdr ? "BT.2020*" : (width >= 1280 || height >= 720 ? "BT.709*" : "BT.601*")
             };
@@ -66,7 +66,7 @@ public static class VideoMetrics
             16 => "PQ",
             18 => "HLG",
             13 => "sRGB",
-            1 => "709",
+            1 => "BT.709",
             _ => null
         };
 

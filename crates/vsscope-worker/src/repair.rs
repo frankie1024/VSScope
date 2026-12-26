@@ -164,6 +164,15 @@ pub fn scan_dirty_edges_cancellable(
     }
 
     if sampled_frames == 0 {
+        let has_crop = crop.left > 0 || crop.right > 0 || crop.top > 0 || crop.bottom > 0;
+        let summary = if has_crop {
+            format!(
+                "Crop L={} R={} T={} B={} · Active region too small for edge/combing/aliasing analysis",
+                crop.left, crop.right, crop.top, crop.bottom
+            )
+        } else {
+            "Clip too small to analyze".into()
+        };
         return Ok(DirtyEdgeReport {
             crop,
             dirty_left: 0,
@@ -172,7 +181,7 @@ pub fn scan_dirty_edges_cancellable(
             dirty_bottom: 0,
             confidence: 0.0,
             sampled_frames: 0,
-            summary: format_summary_ex(crop, 0, 0, 0, 0, false, false, 0, false, None, false),
+            summary,
             variable_crop: false,
             variable_crop_delta: 0,
             variable_crop_frames: Vec::new(),
@@ -331,14 +340,17 @@ fn format_summary_ex(
         parts.push(format!("Variable borders (Δ≥{variable_delta}px)"));
     }
     if has_dirty {
-        parts.push(format!("Dirty{tag} L={dl} R={dr} T={dt} B={db}"));
+        parts.push(format!("Dirty edges{tag} L={dl} R={dr} T={dt} B={db}"));
     }
     if interlace {
-        let rec = interlace_rec.unwrap_or("bwdif");
-        parts.push(format!("Combing/Interlaced (rec: {rec})"));
+        let rec = match interlace_rec {
+            Some("vivtc") => "Recommended: IVTC (vivtc)",
+            _ => "Recommended: Deinterlace (BWDIF/QTGMC)",
+        };
+        parts.push(format!("Combing/Interlaced ({rec})"));
     }
     if aliasing {
-        parts.push("Aliasing/Staircase (rec: AA)".into());
+        parts.push("Aliasing detected (Recommended: AA)".into());
     }
     if parts.is_empty() {
         "No black bars, dirty edges, combing, or aliasing detected".into()
@@ -382,7 +394,7 @@ fn measure_frame_combing(p: &PlaneView<'_>, x0: usize, y0: usize, x1: usize, y1:
     }
 }
 
-/// Pure-Rust port of diagonal staircase/aliasing tile detection (24×24 tiles in H & V orientations).
+/// Detects diagonal stair-stepping/aliasing across 24×24 luma tiles in horizontal and vertical orientations.
 fn count_staircase_tiles(p: &PlaneView<'_>, x0: usize, y0: usize, x1: usize, y1: usize) -> u32 {
     const SIZE: usize = 24;
     let active_w = x1.saturating_sub(x0);

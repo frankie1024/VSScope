@@ -114,6 +114,7 @@ pub enum PlaneViewMode {
     Plane1,
     Plane2,
     Alpha,
+    SplitPlanes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +208,24 @@ pub struct OutputDescriptor {
 pub struct FramePropertyEntry {
     pub key: String,
     pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FrameHistogram {
+    pub is_rgb: bool,
+    pub is_gray: bool,
+    pub is_full_range: bool,
+    pub bits_per_sample: u32,
+    pub bins_p0: Vec<u32>,
+    #[serde(default)]
+    pub bins_p1: Vec<u32>,
+    #[serde(default)]
+    pub bins_p2: Vec<u32>,
+    pub min_p0: f32,
+    pub max_p0: f32,
+    pub mean_p0: f32,
+    pub under_legal_pct: f32,
+    pub over_legal_pct: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -405,6 +424,8 @@ pub enum WorkerRequest {
         shm_name: Option<String>,
         shm_capacity: Option<usize>,
         include_all_props: bool,
+        #[serde(default)]
+        include_histogram: bool,
     },
     PinSnapshot {
         request_id: u64,
@@ -430,6 +451,8 @@ pub enum WorkerRequest {
         shm_capacity: Option<usize>,
         #[serde(default)]
         include_all_props: bool,
+        #[serde(default)]
+        include_histogram: bool,
     },
     SamplePixel {
         request_id: u64,
@@ -586,6 +609,8 @@ pub enum WorkerResponse {
         properties: Vec<FramePropertyEntry>,
         #[serde(default)]
         properties_a: Vec<FramePropertyEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        histogram: Option<Box<FrameHistogram>>,
     },
     PixelSampled {
         request_id: u64,

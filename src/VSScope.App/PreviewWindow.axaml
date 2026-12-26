@@ -22,6 +22,7 @@
       <Grid x:Name="ViewportCardBorder" Grid.Column="0" Background="{DynamicResource PreviewCanvasBrush}" ClipToBounds="True">
         <controls:GpuPreviewHost x:Name="PreviewHost" />
         <controls:GridOverlay x:Name="GridOverlay" IsVisible="False" />
+        <controls:SplitPlanesOverlay x:Name="SplitPlanesOverlay" IsVisible="False" />
         <controls:CropOverlay x:Name="CropOverlay" IsVisible="False" />
         <controls:PipetteReticleOverlay x:Name="PipetteReticle" IsVisible="False" />
 
@@ -200,6 +201,65 @@
                      Foreground="White" />
         </Border>
 
+        <!-- Real-Time Native Plane Histogram HUD -->
+        <ThemeVariantScope RequestedThemeVariant="Dark"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Bottom"
+                           Margin="10,10,10,10">
+          <Border x:Name="HistogramHudBorder"
+                  Padding="8,6"
+                  Background="{DynamicResource HudGlassBrush}"
+                  BorderBrush="{DynamicResource HudBorderBrush}"
+                  BorderThickness="1"
+                  CornerRadius="6"
+                  IsVisible="False">
+            <StackPanel Spacing="5">
+              <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4">
+                <TextBlock x:Name="HistogramHeaderText"
+                           Text="Histogram"
+                           FontFamily="{StaticResource AppMonoFont}"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           Foreground="#FFE2E8F0"
+                           VerticalAlignment="Center" />
+                <ToggleButton x:Name="HistogramPlanesBtn"
+                              Grid.Column="1"
+                              Classes="subtle"
+                              MinHeight="20"
+                              Padding="5,1"
+                              FontSize="10.5"
+                              IsChecked="True"
+                              Content="YUV"
+                              Click="OnHistogramOptionClicked" />
+                <ToggleButton x:Name="HistogramLogBtn"
+                              Grid.Column="2"
+                              Classes="subtle"
+                              MinHeight="20"
+                              Padding="5,1"
+                              FontSize="10.5"
+                              Content="Log"
+                              Click="OnHistogramOptionClicked" />
+                <Button x:Name="HistogramCloseBtn"
+                        Grid.Column="3"
+                        Classes="subtle"
+                        MinHeight="20"
+                        Padding="5,0"
+                        FontSize="11.5"
+                        Foreground="#FFB0BEC5"
+                        Content="×"
+                        Click="OnCloseHistogramClicked" />
+              </Grid>
+              <controls:HistogramOverlay x:Name="HistogramView" Width="264" Height="96" />
+              <TextBlock x:Name="HistogramStatsText"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="10.5"
+                         Foreground="#FFD0D6E0"
+                         MaxWidth="264"
+                         TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+        </ThemeVariantScope>
+
         <!-- Pure-Frame Mode Minimal Corner Restore Pill (visible only in DeckState == PureFrame, never auto-pops on hover) -->
         <Button x:Name="PureModeRestoreBtn"
                 HorizontalAlignment="Right"
@@ -297,7 +357,7 @@
             </StackPanel>
           </Border>
 
-          <!-- Props Panel (Last tab, matching FE layout) -->
+          <!-- Props Panel -->
           <Grid x:Name="InspectorPropsPanel" Grid.Row="2" RowDefinitions="Auto,Auto,*" IsVisible="False">
             <Border Grid.Row="0"
                     Padding="10,7"
@@ -330,7 +390,7 @@
               <Button x:Name="BasketClearBtn" Grid.Column="2" Classes="subtle" Content="Clear" Click="OnBasketClearClicked" />
             </Grid>
 
-            <!-- Collapsible Worst-Frame Scan Section (shown only when >= 2 outputs exist) -->
+            <!-- Collapsible Worst-Frame & Banding Scan Section -->
             <Border x:Name="WorstScanCardBorder"
                     Grid.Row="1"
                     Background="{DynamicResource CardAltBrush}"
@@ -361,10 +421,10 @@
                       <ComboBoxItem Content="CAMBI" Tag="cambi" />
                     </ComboBox>
                     <ComboBox x:Name="WorstSampleCountComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="1" FontSize="11">
-                      <ComboBoxItem Content="30f" Tag="30" />
-                      <ComboBoxItem Content="60f" Tag="60" />
-                      <ComboBoxItem Content="120f" Tag="120" />
-                      <ComboBoxItem Content="240f" Tag="240" />
+                      <ComboBoxItem x:Name="WorstSample30Item" Content="30f" Tag="30" />
+                      <ComboBoxItem x:Name="WorstSample60Item" Content="60f" Tag="60" />
+                      <ComboBoxItem x:Name="WorstSample120Item" Content="120f" Tag="120" />
+                      <ComboBoxItem x:Name="WorstSample240Item" Content="240f" Tag="240" />
                     </ComboBox>
                   </Grid>
                   <Grid ColumnDefinitions="Auto,*,Auto,*" ColumnSpacing="4">
@@ -402,20 +462,40 @@
           </Grid>
 
           <!-- Scening / Ranges Panel -->
-          <Grid x:Name="InspectorScenesPanel" Grid.Row="2" RowDefinitions="Auto,Auto,*,Auto" Margin="8" RowSpacing="6" IsVisible="False">
+          <Grid x:Name="InspectorScenesPanel" Grid.Row="2" RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="8" RowSpacing="6" IsVisible="False">
             <Grid Grid.Row="0" ColumnDefinitions="*,*,Auto" ColumnSpacing="4">
               <Button x:Name="SceneMarkInBtn" Content="Mark In" HorizontalAlignment="Stretch" Padding="4,4" Click="OnSceneMarkInClicked" />
               <Button x:Name="SceneMarkOutBtn" Grid.Column="1" Content="Mark Out" HorizontalAlignment="Stretch" Padding="4,4" Click="OnSceneMarkOutClicked" />
               <Button x:Name="SceneClearBtn" Grid.Column="2" Classes="subtle" Content="Clear" Padding="6,4" Click="OnSceneClearClicked" />
             </Grid>
-            <TextBlock x:Name="PendingSceneInText" Grid.Row="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource AppWarningBrush}" IsVisible="False" />
-            <ScrollViewer Grid.Row="2">
+            <TextBox x:Name="SceneLabelBox"
+                     Grid.Row="1"
+                     InputMethod.IsInputMethodEnabled="True"
+                     Watermark="Optional label (e.g. OP, Deband)..."
+                     FontSize="11.5" />
+            <StackPanel Grid.Row="2" Spacing="4">
+              <TextBlock x:Name="PendingSceneInText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource AppWarningBrush}" IsVisible="False" />
+              <Grid x:Name="SceneRenameRow" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" IsVisible="False">
+                <TextBox x:Name="SceneRenameBox" InputMethod.IsInputMethodEnabled="True" FontSize="11.5" KeyDown="OnSceneRenameKeyDown" />
+                <Button x:Name="SceneRenameSaveBtn" Grid.Column="1" Classes="accentSubtle" Content="OK" Padding="6,2" FontSize="11" Click="OnSceneRenameSaveClicked" />
+                <Button x:Name="SceneRenameCancelBtn" Grid.Column="2" Classes="subtle" Content="×" Padding="6,2" FontSize="11" Click="OnSceneRenameCancelClicked" />
+              </Grid>
+            </StackPanel>
+            <ScrollViewer Grid.Row="3">
               <StackPanel x:Name="SceneRangesListPanel" Spacing="4" />
             </ScrollViewer>
-            <StackPanel Grid.Row="3" Spacing="4">
+            <StackPanel Grid.Row="4" Spacing="4">
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                <Button x:Name="SceneImportBtn" Classes="subtle" Content="Import..." HorizontalAlignment="Stretch" Padding="4,4" Click="OnImportScenesClicked" />
+                <Button x:Name="ScenePasteImportBtn" Grid.Column="1" Classes="subtle" Content="Paste Import" HorizontalAlignment="Stretch" Padding="4,4" Click="OnPasteImportScenesClicked" />
+              </Grid>
               <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
                 <Button x:Name="InsertRangesBtn" Content="Insert ranges" HorizontalAlignment="Stretch" Padding="4,4" Click="OnInsertReplaceRangesClicked" />
                 <Button x:Name="CopyRangesBtn" Grid.Column="1" Content="Copy ranges" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyReplaceRangesClicked" />
+              </Grid>
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
+                <Button x:Name="CopyQpfileBtn" Content="Copy qpfile" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyQpfileClicked" />
+                <Button x:Name="ExportQpfileBtn" Grid.Column="1" Classes="subtle" Content="Save qpfile..." HorizontalAlignment="Stretch" Padding="4,4" Click="OnExportQpfileClicked" />
               </Grid>
               <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
                 <Button x:Name="CopyZonesBtn" Content="Copy Zones" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyZonesClicked" />
@@ -530,7 +610,7 @@
 
           <Border Width="1" Height="16" Margin="2,0" Background="{DynamicResource CardBorderBrush}" />
 
-          <!-- Clean Alignment Popover (FlowEncode pattern — zero wrapping!) -->
+          <!-- Clean Alignment Popover -->
           <DropDownButton x:Name="CompareAlignPopoverBtn" Classes="subtle" MinWidth="84" Content="Align">
             <DropDownButton.Flyout>
               <Flyout Placement="TopEdgeAlignedLeft">
@@ -617,7 +697,7 @@
       </Grid>
     </Border>
 
-    <!-- Row 3: FlowEncode-Aligned Bottom Control Console (3-Tier H-Key Collapsible) -->
+    <!-- Row 3: Bottom Control Console (3-Tier H-Key Collapsible) -->
     <Border x:Name="ControlCardBorder"
             Grid.Row="3"
             Background="{DynamicResource CardBrush}"
@@ -772,7 +852,7 @@
                 <StackPanel Orientation="Horizontal" Spacing="1">
                   <ToggleButton x:Name="SegCompareSingle" Classes="segItem" MinWidth="46" Content="Single" IsChecked="True" Tag="single" Click="OnCompareSegmentClicked" />
                   <ToggleButton x:Name="SegCompareWipe" Classes="segItem" MinWidth="46" Content="Wipe" Tag="wipe" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareSbs" Classes="segItem" MinWidth="46" Content="SxS" Tag="side_by_side" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareSbs" Classes="segItem" MinWidth="46" Content="SBS" Tag="side_by_side" Click="OnCompareSegmentClicked" />
                   <ToggleButton x:Name="SegCompareDiff" Classes="segItem" MinWidth="46" Content="Diff" Tag="difference" Click="OnCompareSegmentClicked" />
                   <ToggleButton x:Name="SegCompareBlink" Classes="segItem" MinWidth="46" Content="Blink" Tag="blink" Click="OnCompareSegmentClicked" />
                 </StackPanel>
@@ -818,19 +898,19 @@
                       <Grid x:Name="HdrModeRow" ColumnDefinitions="92,*" IsVisible="False">
                         <TextBlock x:Name="LblHdrMode" Text="HDR Mode" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <ComboBox x:Name="ToneMapComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnViewOptionChanged">
-                          <ComboBoxItem x:Name="HdrRawItem" Content="Direct" Tag="passthrough" />
+                          <ComboBoxItem x:Name="HdrRawItem" Content="Passthrough" Tag="passthrough" />
                           <ComboBoxItem Content="BT.2390" Tag="bt2390" />
                           <ComboBoxItem Content="Mobius" Tag="mobius" />
                           <ComboBoxItem Content="Reinhard" Tag="reinhard" />
-                          <ComboBoxItem Content="Clip" Tag="clip" />
-                          <ComboBoxItem x:Name="HdrNitMapItem" Content="Nit Map" Tag="nit_heatmap" />
+                          <ComboBoxItem x:Name="HdrClipItem" Content="Clip" Tag="clip" />
+                          <ComboBoxItem x:Name="HdrNitMapItem" Content="Luminance Heatmap" Tag="nit_heatmap" />
                         </ComboBox>
                       </Grid>
 
                       <Grid x:Name="NitsPanel" ColumnDefinitions="92,*,56" IsVisible="False">
                         <TextBlock x:Name="LblTargetPeak" Text="Target Peak" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <Slider x:Name="TargetNitsSlider" Grid.Column="1" Minimum="50" Maximum="1000" Value="203" ValueChanged="OnTargetNitsChanged" />
-                        <TextBlock x:Name="TargetNitsText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Text="203 nit" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        <TextBlock x:Name="TargetNitsText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Text="203 nits" HorizontalAlignment="Right" VerticalAlignment="Center" />
                       </Grid>
 
                       <Grid ColumnDefinitions="92,*">
@@ -840,6 +920,7 @@
                           <ComboBoxItem x:Name="Plane0Item" Content="Plane 0" Tag="plane0" />
                           <ComboBoxItem x:Name="Plane1Item" Content="Plane 1" Tag="plane1" />
                           <ComboBoxItem x:Name="Plane2Item" Content="Plane 2" Tag="plane2" />
+                          <ComboBoxItem x:Name="PlaneSplitItem" Content="Split Planes (2×2)" Tag="split_planes" />
                           <ComboBoxItem x:Name="PlaneAlphaItem" Content="Alpha" Tag="alpha" />
                         </ComboBox>
                       </Grid>
@@ -848,10 +929,10 @@
                         <TextBlock x:Name="LblFilter" Text="Filter" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <ComboBox x:Name="FilterComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnViewOptionChanged">
                           <ComboBoxItem x:Name="FilterOffItem" Content="Off" Tag="none" />
-                          <ComboBoxItem x:Name="FilterLegalItem" Content="Legal Range Alert" Tag="legal_range_alert" />
-                          <ComboBoxItem Content="ShadowBoost" Tag="shadow_boost" />
-                          <ComboBoxItem Content="Solar" Tag="solar" />
-                          <ComboBoxItem Content="EdgeHighlight" Tag="edge_highlight" />
+                          <ComboBoxItem x:Name="FilterLegalItem" Content="Limited (TV) Range Alert" Tag="legal_range_alert" />
+                          <ComboBoxItem x:Name="FilterShadowBoostItem" Content="Shadow Boost" Tag="shadow_boost" />
+                          <ComboBoxItem x:Name="FilterSolarItem" Content="Solarize" Tag="solar" />
+                          <ComboBoxItem x:Name="FilterEdgeHighlightItem" Content="Edge Highlight" Tag="edge_highlight" />
                         </ComboBox>
                       </Grid>
 
@@ -866,24 +947,25 @@
                         <ComboBox x:Name="GridOverlayComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnGridOverlayChanged">
                           <ComboBoxItem x:Name="GridOffItem" Content="Off" Tag="0" />
                           <ComboBoxItem Content="8×8" Tag="8" />
-                          <ComboBoxItem Content="16×16 (Macroblock)" Tag="16" />
+                          <ComboBoxItem x:Name="Grid16Item" Content="16×16 (Macroblock)" Tag="16" />
                           <ComboBoxItem Content="32×32" Tag="32" />
-                          <ComboBoxItem Content="64×64 (CTU)" Tag="64" />
+                          <ComboBoxItem x:Name="Grid64Item" Content="64×64 (CTU)" Tag="64" />
                         </ComboBox>
                       </Grid>
 
                       <Grid x:Name="ChromaRow" ColumnDefinitions="92,*">
                         <TextBlock x:Name="LblChroma" Text="Chroma" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <ComboBox x:Name="ChromaKernelComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="2" SelectionChanged="OnViewOptionChanged">
-                          <ComboBoxItem Content="Point" Tag="point" />
-                          <ComboBoxItem Content="Bilinear" Tag="bilinear" />
-                          <ComboBoxItem Content="Bicubic" Tag="bicubic" />
+                          <ComboBoxItem x:Name="PreviewChromaPointItem" Content="Point" Tag="point" />
+                          <ComboBoxItem x:Name="PreviewChromaBilinearItem" Content="Bilinear" Tag="bilinear" />
+                          <ComboBoxItem Content="Bicubic (Mitchell)" Tag="bicubic" />
                           <ComboBoxItem Content="Spline36" Tag="spline36" />
                         </ComboBox>
                       </Grid>
 
                       <CheckBox x:Name="SarToggleButton" Content="Apply SAR display aspect ratio" Click="OnSarToggled" />
                       <CheckBox x:Name="FieldsToggleButton" Content="Separate interlaced fields" Click="OnViewOptionClicked" />
+                      <CheckBox x:Name="HistogramToggleButton" Content="Histogram overlay" Click="OnHistogramToggled" />
                       <Button x:Name="ResetWysiwygFlyoutBtn" Classes="subtle" Content="Reset View" HorizontalAlignment="Stretch" Click="OnResetWysiwygClicked" />
                     </StackPanel>
                   </Flyout>

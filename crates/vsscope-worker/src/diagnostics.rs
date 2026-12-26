@@ -133,7 +133,7 @@ pub fn diagnose_script_with_index(
                         column: col,
                         end_column: end_col.max(col + 1),
                         severity: "warning".into(),
-                        message: format!("Variable '{var_name}' is passed to set_output() without an assignment."),
+                        message: format!("Undefined variable '{var_name}' passed to set_output()."),
                         quick_fix_label: None,
                         quick_fix_replacement: None,
                     });
@@ -151,7 +151,7 @@ pub fn diagnose_script_with_index(
                         column: col,
                         end_column: end_col.max(col + 1),
                         severity: "warning".into(),
-                        message: format!("Variable '{var_name}' in set_output({var_name}) is not assigned."),
+                        message: format!("Undefined variable '{var_name}' passed to set_output()."),
                         quick_fix_label: None,
                         quick_fix_replacement: None,
                     });
@@ -287,7 +287,7 @@ pub fn diagnose_script_with_index(
             column: 1,
             end_column: 1,
             severity: "info".into(),
-            message: "No set_output(...) call detected yet.".into(),
+            message: "No set_output() call found.".into(),
             quick_fix_label: None,
             quick_fix_replacement: None,
         });
@@ -382,7 +382,7 @@ fn inspect_call_kwargs(
                         end_column: end_col.max(col + 1),
                         severity: "info".into(),
                         message: format!(
-                            "Odd crop argument '{kw}={v}' in '{ns}.{func_name}' requires mod2 if clip is YUV 4:2:0."
+                            "Odd crop value '{kw}={v}' in '{ns}.{func_name}': YUV 4:2:0 requires even (mod2) values."
                         ),
                         quick_fix_label: Some(format!("Round to {even_val}")),
                         quick_fix_replacement: Some(even_val),

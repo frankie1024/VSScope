@@ -60,17 +60,17 @@ public sealed partial class ComparisonExportWindow : Window
 
         Title = L.T("导出对比图 — VSScope", "Comparison Export — VSScope");
         SecOutputsText.Text = L.T("输出选择与渲染选项", "Output Selection & Render Options");
-        ApplyCurrentViewCheck.Content = L.T("应用当前预览视图（HDR 色调映射 / 亚像素 / 分场）", "Apply active view (HDR ToneMap / subpixel / fields)");
-        BurnFrameInfoCheck.Content = L.T("左上角烧录帧号与 _PictType 标签", "Burn FrameInfo & _PictType badge");
-        TimeSyncExportCheck.Content = L.T("跨帧率按时间戳换算对应帧（TimeSync）", "Map cross-FPS outputs by timestamp (TimeSync)");
+        ApplyCurrentViewCheck.Content = L.T("应用当前预览视图（HDR 色调映射 / 亚像素对齐 / 分场显示）", "Apply active view (HDR Tone Mapping / Subpixel Shift / Separate Fields)");
+        BurnFrameInfoCheck.Content = L.T("左上角叠加帧号与 _PictType 标签", "Burn frame number & _PictType badge (top-left)");
+        TimeSyncExportCheck.Content = L.T("跨帧率按时间戳同步对应帧 (TimeSync)", "Sync cross-FPS outputs by timestamp (TimeSync)");
         TimeSyncExportCheck.IsChecked = initialTimeSync;
 
         SecNamingText.Text = L.T("文件命名规则", "File Naming Rule");
         LblTemplate.Text = L.T("命名模板", "Template");
         LblPattern.Text = L.T("正则提取", "Regex Pattern");
         LblParams.Text = L.T("参数覆盖", "Params");
-        PatternBox.Watermark = L.T("可选命名捕获组，如 (?<params>crf\\d+)", "optional named groups, e.g. (?<params>crf\\d+)");
-        ParamsBox.Watermark = L.T("可选覆盖 {params}", "optional override for {params}");
+        PatternBox.Watermark = L.T("可选命名捕获组，如 (?<params>crf\\d+)", "Optional named groups, e.g. (?<params>crf\\d+)");
+        ParamsBox.Watermark = L.T("可选覆盖 {params}", "Optional override for {params}");
         SecHtmlText.Text = L.T("离线对比 HTML", "Offline Comparison HTML");
         LblHtmlMode.Text = L.T("打包模式", "Package Mode");
         HtmlAutoItem.Content = L.T("自动（≤10 帧单文件内嵌，>10 帧文件夹链接）", "Auto (Single File ≤10 frames, Folder Linked >10)");
@@ -93,7 +93,7 @@ public sealed partial class ComparisonExportWindow : Window
         SlowPicsUserBox.Watermark = L.T("用户名（留空则匿名）", "Username (optional)");
         SlowPicsPassBox.Watermark = L.T("密码（可选）", "Password (optional)");
         RememberAuthCheck.Content = SlowPicsAuthStore.SupportsSecurePasswordStorage
-            ? L.T("使用 Windows DPAPI 加密记住账号密码", "Remember credentials (Windows DPAPI encrypted)")
+            ? L.T("本地加密记住账号密码", "Remember credentials (encrypted locally)")
             : L.T("记住用户名", "Remember username");
         ClearSavedAuthBtn.Content = L.T("清除已存凭据", "Clear Saved");
         ResetNamingBtn.Content = L.T("重置命名", "Reset Naming");

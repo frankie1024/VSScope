@@ -37,16 +37,18 @@ public sealed record EncodePreflightReport(
     public bool HasAdvisoryWarnings => HasManualDebugOverlay || HasMultipleOutputs;
     public bool HasAnyIssue => HasAutoFixableIssues || HasAdvisoryWarnings;
 
-    public string FormatSummary()
+    public string FormatSummary(bool isChinese = false)
     {
         var items = new List<string>();
-        if (HasActiveSampling) items.Add("Smart Sampling active");
-        if (HasActiveAbCompare) items.Add("Before/After Compare active");
-        if (HasActiveManagedFrameInfo) items.Add("Managed FrameInfo active");
-        if (HasManualDebugOverlay) items.Add("Manual debug overlay detected");
-        if (HasMultipleOutputs) items.Add($"{OutputCount} outputs declared");
-        if (HasUnguardedVsviewImport) items.Add("Unguarded vsview/vspreview import");
-        return items.Count == 0 ? "Clean for encoding" : string.Join("; ", items);
+        if (HasActiveSampling) items.Add(isChinese ? "分段抽样预览已开启" : "Interval sampling active");
+        if (HasActiveAbCompare) items.Add(isChinese ? "滤镜前后 A/B 对比已开启" : "Before/After Compare active");
+        if (HasActiveManagedFrameInfo) items.Add(isChinese ? "帧信息叠加 (FrameInfo) 已开启" : "Managed FrameInfo active");
+        if (HasManualDebugOverlay) items.Add(isChinese ? "检测到手动调试叠加" : "Manual debug overlay detected");
+        if (HasMultipleOutputs) items.Add(isChinese ? $"存在 {OutputCount} 路输出" : $"{OutputCount} outputs declared");
+        if (HasUnguardedVsviewImport) items.Add(isChinese ? "包含未捕获异常的 vsview/vspreview 导入" : "Unguarded vsview/vspreview import");
+        return items.Count == 0
+            ? (isChinese ? "脚本已就绪，可直接压制" : "Clean for encoding")
+            : string.Join(isChinese ? "；" : "; ", items);
     }
 }
 
@@ -168,61 +170,388 @@ public static partial class SmartScriptEditor
         CropRect crop,
         bool isAbsolute = false,
         uint clipWidth = 0,
-        uint clipHeight = 0)
+        uint clipHeight = 0,
+        bool accumulateExisting = true)
     {
         var lines = SplitLines(script ?? string.Empty, out var newline);
         var addedImport = EnsureVapourSynthRuntime(lines, needsCore: true, needsVs: false, out _);
         var target = ResolveOutputTarget(string.Join(newline, lines), outputIndex);
         var varName = target.VariableName;
 
-        string BuildStmt(string lhs, string inputClip)
+        string BuildStmt(string lhs, string inputClip, CropRect effectiveCrop)
         {
-            if (isAbsolute && clipWidth > crop.Left + crop.Right && clipHeight > crop.Top + crop.Bottom)
+            if (isAbsolute && clipWidth > effectiveCrop.Left + effectiveCrop.Right && clipHeight > effectiveCrop.Top + effectiveCrop.Bottom)
             {
-                var w = clipWidth - crop.Left - crop.Right;
-                var h = clipHeight - crop.Top - crop.Bottom;
-                return $"{lhs} = core.std.CropAbs({inputClip}, width={w}, height={h}, left={crop.Left}, top={crop.Top})";
+                var w = clipWidth - effectiveCrop.Left - effectiveCrop.Right;
+                var h = clipHeight - effectiveCrop.Top - effectiveCrop.Bottom;
+                return $"{lhs} = core.std.CropAbs({inputClip}, width={w}, height={h}, left={effectiveCrop.Left}, top={effectiveCrop.Top})";
             }
-            return $"{lhs} = core.std.CropRel({inputClip}, left={crop.Left}, right={crop.Right}, top={crop.Top}, bottom={crop.Bottom})";
+            return CropHelper.BuildStdCropStatement(lhs, inputClip, effectiveCrop);
         }
 
-        var existingCropRegex = new Regex(
-            $@"^{Regex.Escape(varName)}\s*=\s*(?:(?:vs\.)?core\.std\.Crop(?:Rel|Abs)?|(?<recv>[A-Za-z_][A-Za-z0-9_]*)\.std\.Crop(?:Rel|Abs)?)\s*\(");
-
-        var limit = Math.Min(target.SetOutputLineIndex, lines.Count);
-        for (var i = limit - 1; i >= 0; i--)
+        // Trace backward along the active output's data-flow chain across dimension-preserving filters
+        // (e.g. FillBorders / awf.zresize edgefix / depth / Deband) to find an existing Crop call.
+        var match = FindUpstreamCropInChain(lines, target.SetOutputLineIndex, varName);
+        if (match is { } existing)
         {
-            var m = existingCropRegex.Match(lines[i]);
-            if (m.Success)
+            var canUpdateInPlace = !isAbsolute || existing.IsDirectOutputVar;
+            if (canUpdateInPlace)
             {
-                var endIdx = FindStatementEndLineIndex(lines, i);
-                var existingStmt = string.Join(" ", lines.Skip(i).Take(endIdx - i + 1).Select(StripInlineCommentPreserveStrings));
-                var inputClip = m.Groups["recv"].Success ? m.Groups["recv"].Value : ExtractFirstClipArg(existingStmt, varName);
-                lines[i] = BuildStmt(varName, inputClip);
-                if (endIdx > i) lines.RemoveRange(i + 1, endIdx - i);
+                string updatedStmt;
+                if (!isAbsolute && existing.Kind == ExistingCropKind.Absolute && accumulateExisting
+                    && existing.AbsWidth is > 0 and var aw && existing.AbsHeight is > 0 and var ah
+                    && aw > crop.Left + crop.Right && ah > crop.Top + crop.Bottom)
+                {
+                    var newW = aw - crop.Left - crop.Right;
+                    var newH = ah - crop.Top - crop.Bottom;
+                    var newL = existing.Crop.Left + crop.Left;
+                    var newT = existing.Crop.Top + crop.Top;
+                    updatedStmt = $"{existing.TargetVar} = core.std.CropAbs({existing.InputClip}, width={newW}, height={newH}, left={newL}, top={newT})";
+                }
+                else if (!isAbsolute && existing.Kind == ExistingCropKind.Relative)
+                {
+                    var merged = accumulateExisting
+                        ? new CropRect(
+                            existing.Crop.Left + crop.Left,
+                            existing.Crop.Right + crop.Right,
+                            existing.Crop.Top + crop.Top,
+                            existing.Crop.Bottom + crop.Bottom)
+                        : crop;
+                    updatedStmt = CropHelper.BuildStdCropStatement(existing.TargetVar, existing.InputClip, merged);
+                }
+                else
+                {
+                    updatedStmt = BuildStmt(existing.TargetVar, existing.InputClip, crop);
+                }
 
-                return new SmartScriptEditResult(string.Join(newline, lines), i + 1, varName, true, addedImport);
-            }
-
-            // Stop scanning backwards once `varName` is reassigned by a non-crop statement (e.g. a resize after an earlier crop).
-            var assign = AssignmentRegex().Match(lines[i]);
-            if (assign.Success
-                && assign.Groups["indent"].Length == 0
-                && string.Equals(assign.Groups["var"].Value, varName, StringComparison.Ordinal))
-            {
-                break;
+                lines[existing.StartLine] = existing.Indent + updatedStmt;
+                if (existing.EndLine > existing.StartLine)
+                {
+                    lines.RemoveRange(existing.StartLine + 1, existing.EndLine - existing.StartLine);
+                }
+                return new SmartScriptEditResult(string.Join(newline, lines), existing.StartLine + 1, existing.TargetVar, true, addedImport);
             }
         }
 
         addedImport |= EnsureBaseClipIfMissing(lines, ref target, out var appendOutput);
         var oldVar = target.VariableName;
         var targetVar = ResolveUniqueVariableName("cropped", CollectBoundIdentifiers(lines, oldVar));
-        var stmt = BuildStmt(targetVar, oldVar);
+        var stmt = BuildStmt(targetVar, oldVar, crop);
         var insertAt = InsertBeforeLine(lines, target.SetOutputLineIndex, [stmt]);
         FinalizeOutputLine(lines, target, insertAt, 1, oldVar, targetVar, appendOutput);
 
         return new SmartScriptEditResult(string.Join(newline, lines), insertAt + 1, targetVar, false, addedImport);
     }
+
+    public static bool HasMergeableUpstreamCrop(string script, int outputIndex)
+    {
+        var lines = SplitLines(script ?? string.Empty, out _);
+        var target = ResolveOutputTarget(script ?? string.Empty, outputIndex);
+        return FindUpstreamCropInChain(lines, target.SetOutputLineIndex, target.VariableName) is not null;
+    }
+
+    private enum ExistingCropKind { Relative, Absolute }
+
+    private sealed record UpstreamCropMatch(
+        int StartLine,
+        int EndLine,
+        string Indent,
+        string TargetVar,
+        string InputClip,
+        ExistingCropKind Kind,
+        CropRect Crop,
+        uint? AbsWidth,
+        uint? AbsHeight,
+        bool IsDirectOutputVar);
+
+    private static UpstreamCropMatch? FindUpstreamCropInChain(List<string> lines, int setOutputLineIndex, string outputVar)
+    {
+        var currentVar = outputVar;
+        var isDirect = true;
+        var limit = Math.Min(setOutputLineIndex, lines.Count);
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+
+        for (var i = limit - 1; i >= 0; i--)
+        {
+            var line = lines[i];
+            var assign = AssignmentRegex().Match(line);
+            if (!assign.Success || assign.Groups["indent"].Length > 0) continue;
+            var lhs = assign.Groups["var"].Value;
+            if (!string.Equals(lhs, currentVar, StringComparison.Ordinal)) continue;
+
+            var endIdx = FindStatementEndLineIndex(lines, i);
+            var fullStmt = string.Join(" ", lines.Skip(i).Take(endIdx - i + 1).Select(StripInlineCommentPreserveStrings)).Trim();
+            var eqIdx = fullStmt.IndexOf('=');
+            if (eqIdx < 0) break;
+            var rhs = fullStmt[(eqIdx + 1)..].Trim();
+
+            var cropMatch = GenericCropCallRegex().Match(rhs);
+            if (cropMatch.Success)
+            {
+                var isMethodStyle = cropMatch.Groups["recv"].Success;
+                var funcSuffix = cropMatch.Groups["suffix"].Value;
+                var kind = string.Equals(funcSuffix, "Abs", StringComparison.OrdinalIgnoreCase)
+                    ? ExistingCropKind.Absolute
+                    : ExistingCropKind.Relative;
+                var inputClip = isMethodStyle
+                    ? cropMatch.Groups["recv"].Value
+                    : ExtractFirstClipArg(fullStmt, lhs);
+                var (parsedCrop, absW, absH) = ParseCropArguments(fullStmt, isMethodStyle, kind);
+                return new UpstreamCropMatch(
+                    i, endIdx, assign.Groups["indent"].Value, lhs, inputClip, kind, parsedCrop, absW, absH, isDirect);
+            }
+
+            // Do not merge an earlier crop across a dimension-changing operation (resize with W/H, AddBorders, Stack, descale, etc.)
+            if (IsDimensionChangingRhs(rhs))
+            {
+                break;
+            }
+
+            // Trace upstream clip variable through non-rescaling filters (FillBorders, depth, awf.zresize edgefix, Deband, etc.)
+            var upstreamVar = ExtractUpstreamClipVariable(rhs);
+            if (string.IsNullOrWhiteSpace(upstreamVar))
+            {
+                break;
+            }
+            if (!string.Equals(upstreamVar, currentVar, StringComparison.Ordinal))
+            {
+                if (!visited.Add(currentVar)) break;
+                currentVar = upstreamVar;
+                isDirect = false;
+            }
+            else
+            {
+                // Same variable reassigned by a same-res filter (e.g. `clip = clip.std.BoxBlur()`) — keep walking up!
+                isDirect = false;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsDimensionChangingRhs(string rhs)
+    {
+        if (DimensionChangingNameRegex().IsMatch(rhs)) return true;
+
+        // Check resize / scale / resample / zresize calls: only dimension-changing when explicit width/height or numeric positional dims exist.
+        var callMatch = ResizeLikeCallRegex().Match(rhs);
+        if (callMatch.Success)
+        {
+            var openIdx = rhs.IndexOf('(', callMatch.Index);
+            var closeIdx = openIdx >= 0 ? FindMatchingParenIndex(rhs, openIdx) : -1;
+            if (openIdx >= 0 && closeIdx > openIdx)
+            {
+                var inner = rhs[(openIdx + 1)..closeIdx];
+                var args = SplitTopLevelArgs(inner);
+                var isMethodStyle = callMatch.Groups["recv"].Success;
+                var positionalIdx = 0;
+                foreach (var rawArg in args)
+                {
+                    var arg = rawArg.Trim();
+                    if (arg.Length == 0) continue;
+                    var eq = FindTopLevelEquals(arg);
+                    if (eq > 0)
+                    {
+                        var key = arg[..eq].Trim();
+                        if (key is "width" or "height" or "w" or "h") return true;
+                    }
+                    else
+                    {
+                        // Function style: arg 0 is clip, arg 1/2 are width/height. Method style: arg 0/1 are width/height.
+                        if ((!isMethodStyle && positionalIdx >= 1) || (isMethodStyle && positionalIdx >= 0))
+                        {
+                            if (uint.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                            {
+                                return true;
+                            }
+                        }
+                        positionalIdx++;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static string? ExtractUpstreamClipVariable(string rhs)
+    {
+        // Method call on a variable: `filtered.fb.FillBorders(...)` or `src.std.BoxBlur(...)`
+        var methodRecv = MethodReceiverRegex().Match(rhs);
+        if (methodRecv.Success)
+        {
+            var recv = methodRecv.Groups["recv"].Value;
+            if (!string.Equals(recv, "core", StringComparison.Ordinal)
+                && !string.Equals(recv, "vs", StringComparison.Ordinal)
+                && !string.Equals(recv, "awf", StringComparison.Ordinal)
+                && !string.Equals(recv, "haf", StringComparison.Ordinal)
+                && !string.Equals(recv, "mvsf", StringComparison.Ordinal)
+                && !string.Equals(recv, "vstools", StringComparison.Ordinal))
+            {
+                return recv;
+            }
+        }
+
+        // Function call with first positional or `clip=` identifier argument: `depth(resized, 10)` or `awf.zresize(filtered, top=1)`
+        var openIdx = rhs.IndexOf('(');
+        if (openIdx <= 0) return null;
+        var closeIdx = FindMatchingParenIndex(rhs, openIdx);
+        if (closeIdx <= openIdx) return null;
+        var args = SplitTopLevelArgs(rhs[(openIdx + 1)..closeIdx]);
+        foreach (var rawArg in args)
+        {
+            var arg = rawArg.Trim();
+            if (arg.Length == 0) continue;
+            var eq = FindTopLevelEquals(arg);
+            if (eq > 0)
+            {
+                var key = arg[..eq].Trim();
+                var val = arg[(eq + 1)..].Trim();
+                if (key is "clip" or "src" && IsValidIdentifier(val)) return val;
+            }
+            else if (IsValidIdentifier(arg) && !IsPythonLiteralOrKeyword(arg))
+            {
+                return arg;
+            }
+            else
+            {
+                break;
+            }
+        }
+        return null;
+    }
+
+    private static (CropRect Crop, uint? AbsWidth, uint? AbsHeight) ParseCropArguments(
+        string fullStmt,
+        bool isMethodStyle,
+        ExistingCropKind kind)
+    {
+        uint left = 0, right = 0, top = 0, bottom = 0;
+        uint? absW = null, absH = null;
+
+        var openIdx = fullStmt.IndexOf('(');
+        var closeIdx = openIdx >= 0 ? FindMatchingParenIndex(fullStmt, openIdx) : -1;
+        if (openIdx < 0 || closeIdx <= openIdx) return (new CropRect(0, 0, 0, 0), null, null);
+
+        var args = SplitTopLevelArgs(fullStmt[(openIdx + 1)..closeIdx]);
+        var posIdx = 0;
+        foreach (var rawArg in args)
+        {
+            var arg = rawArg.Trim();
+            if (arg.Length == 0) continue;
+            var eq = FindTopLevelEquals(arg);
+            if (eq > 0)
+            {
+                var key = arg[..eq].Trim();
+                var valStr = arg[(eq + 1)..].Trim();
+                if (!uint.TryParse(valStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out var val)) continue;
+                switch (key)
+                {
+                    case "left": left = val; break;
+                    case "right": right = val; break;
+                    case "top": top = val; break;
+                    case "bottom": bottom = val; break;
+                    case "width": absW = val; break;
+                    case "height": absH = val; break;
+                }
+            }
+            else
+            {
+                var effectivePos = isMethodStyle ? posIdx : posIdx - 1; // skip arg 0 (clip) for function style
+                if (effectivePos >= 0 && uint.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out var val))
+                {
+                    if (kind == ExistingCropKind.Relative)
+                    {
+                        switch (effectivePos)
+                        {
+                            case 0: left = val; break;
+                            case 1: right = val; break;
+                            case 2: top = val; break;
+                            case 3: bottom = val; break;
+                        }
+                    }
+                    else
+                    {
+                        switch (effectivePos)
+                        {
+                            case 0: absW = val; break;
+                            case 1: absH = val; break;
+                            case 2: left = val; break;
+                            case 3: top = val; break;
+                        }
+                    }
+                }
+                posIdx++;
+            }
+        }
+
+        return (new CropRect(left, right, top, bottom), absW, absH);
+    }
+
+    private static int FindMatchingParenIndex(string text, int openIndex)
+    {
+        var depth = 0;
+        var quote = '\0';
+        for (var i = openIndex; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (quote != '\0')
+            {
+                if (ch == '\\' && i + 1 < text.Length) { i++; continue; }
+                if (ch == quote) quote = '\0';
+                continue;
+            }
+            if (ch is '\'' or '"') { quote = ch; continue; }
+            if (ch == '(') depth++;
+            else if (ch == ')')
+            {
+                depth--;
+                if (depth == 0) return i;
+            }
+        }
+        return -1;
+    }
+
+    private static int FindTopLevelEquals(string arg)
+    {
+        var depth = 0;
+        var quote = '\0';
+        for (var i = 0; i < arg.Length; i++)
+        {
+            var ch = arg[i];
+            if (quote != '\0')
+            {
+                if (ch == '\\' && i + 1 < arg.Length) { i++; continue; }
+                if (ch == quote) quote = '\0';
+                continue;
+            }
+            if (ch is '\'' or '"') { quote = ch; continue; }
+            if (ch is '(' or '[' or '{') depth++;
+            else if (ch is ')' or ']' or '}') depth = Math.Max(0, depth - 1);
+            else if (ch == '=' && depth == 0)
+            {
+                if (i + 1 < arg.Length && arg[i + 1] == '=') { i++; continue; }
+                if (i > 0 && arg[i - 1] is '!' or '<' or '>') continue;
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static bool IsPythonLiteralOrKeyword(string ident) =>
+        ident is "True" or "False" or "None" or "core" or "vs" or "file";
+
+    [GeneratedRegex(@"^(?:(?:vs\.)?core\.std\.Crop(?<suffix>Rel|Abs)?|(?<recv>[A-Za-z_][A-Za-z0-9_]*)\.std\.Crop(?<suffix>Rel|Abs)?)\s*\(")]
+    private static partial Regex GenericCropCallRegex();
+
+    [GeneratedRegex(@"\b(?:AddBorders|StackHorizontal|StackVertical|Transpose|Descale|Descaler|descale|nnedi3_rpow2)\b")]
+    private static partial Regex DimensionChangingNameRegex();
+
+    [GeneratedRegex(@"(?:(?<recv>[A-Za-z_][A-Za-z0-9_]*)\.)?(?:resize\.\w+|zresize|fmtc\.resample|Spline36|Spline16|Lanczos|Bicubic|Bilinear|Point)\s*\(")]
+    private static partial Regex ResizeLikeCallRegex();
+
+    [GeneratedRegex(@"^(?<recv>[A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z_][A-Za-z0-9_.]*\s*\(")]
+    private static partial Regex MethodReceiverRegex();
 
     public static SmartScriptEditResult ApplyAlignment(
         string script,
@@ -1225,18 +1554,38 @@ public static partial class SmartScriptEditor
         if (fromMatch.Success)
         {
             var mod = fromMatch.Groups["mod"].Value;
-            var sym = fromMatch.Groups["names"].Value.Trim();
-            resolvedAlias = sym;
-            foreach (var line in lines)
+            var requested = fromMatch.Groups["names"].Value
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            resolvedAlias = requested.Length > 0 ? requested[0] : fromMatch.Groups["names"].Value.Trim();
+
+            var alreadyImported = new HashSet<string>(StringComparer.Ordinal);
+            var mergeLineIdx = -1;
+            for (var i = 0; i < lines.Count; i++)
             {
-                var existing = FromImportRegex().Match(line);
-                if (existing.Success && existing.Groups["mod"].Value == mod)
+                var existing = FromImportRegex().Match(lines[i]);
+                if (!existing.Success || existing.Groups["mod"].Value != mod) continue;
+                var rawNames = existing.Groups["names"].Value;
+                foreach (var p in rawNames.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
-                    var parts = existing.Groups["names"].Value.Split(',', StringSplitOptions.TrimEntries);
-                    if (parts.Contains(sym, StringComparer.Ordinal)) return false;
+                    alreadyImported.Add(p);
+                }
+                if (mergeLineIdx < 0 && !lines[i].Contains('#') && !lines[i].Contains('('))
+                {
+                    mergeLineIdx = i;
                 }
             }
-            lines.Insert(FindAfterLastImportIndex(lines), importLine);
+
+            var missing = requested.Where(s => !alreadyImported.Contains(s)).ToList();
+            if (missing.Count == 0) return false;
+
+            if (mergeLineIdx >= 0)
+            {
+                lines[mergeLineIdx] = $"{lines[mergeLineIdx].TrimEnd()}, {string.Join(", ", missing)}";
+            }
+            else
+            {
+                lines.Insert(FindAfterLastImportIndex(lines), $"from {mod} import {string.Join(", ", missing)}");
+            }
             return true;
         }
 

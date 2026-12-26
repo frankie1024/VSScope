@@ -14,7 +14,7 @@ struct RenderUniforms {
     chroma_location: i32,  // 0=left, 1=center, 2=top_left, 3=top, 4=bottom_left, 5=bottom
     chroma_kernel: u32,    // 0=Point, 1=Bilinear, 2=Bicubic, 3=Spline36
     tone_map_mode: u32,    // 0=Passthrough, 1=BT.2390, 2=Mobius, 3=Reinhard, 4=Clip, 5=NitHeatmap
-    plane_mode: u32,       // 0=Color, 1=P0, 2=P1, 3=P2, 4=Alpha
+    plane_mode: u32,       // 0=Color, 1=P0, 2=P1, 3=P2, 4=Alpha, 5=SplitPlanes
     display_filter: u32,   // 0=None, 1=ShadowBoost, 2=Solar, 3=EdgeHighlight, 4=LegalRangeAlert
     dither_mode: u32,      // 0=None, 1=Ordered
     separate_fields: u32,
@@ -30,7 +30,7 @@ struct RenderUniforms {
     filter_gain: f32,
     primaries: i32,
     field_based: i32,
-    _pad2: u32,
+    has_alpha_tex: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: RenderUniforms;
@@ -442,8 +442,152 @@ fn main(
     let max_int = f32((1u << min(u.bits_per_sample, 16u)) - 1u);
 
     var rgb = vec3<f32>(0.0);
+    var split_allow_tonemap = false;
 
-    if (u.plane_mode >= 1u && u.plane_mode <= 4u) {
+    if (u.plane_mode == 5u) {
+        // Split Planes: 2x2 grid (P0 | P1 / P2 | Color or Alpha) for 3-plane formats,
+        // or 1x2 horizontal split (Y | Alpha) for Gray + Alpha.
+        let mid_x = u.width >> 1u;
+        let mid_y = u.height >> 1u;
+        if (u.color_family == 1u) {
+            if (u.has_alpha_tex != 0u) {
+                if (gid.x == mid_x) {
+                    rgb = vec3<f32>(0.34, 0.37, 0.42);
+                } else {
+                    let is_right = gid.x > mid_x;
+                    let lx = select(gid.x, gid.x - mid_x, is_right);
+                    let qw = select(mid_x, u.width - mid_x, is_right);
+                    let sx = (f32(lx) + 0.5) * f32(u.width) / max(f32(qw), 1.0) - 0.5 + u.subpixel_x;
+                    if (!is_right) {
+                        let raw_val = sample_p0(sx, py, i32(round(sx)), src_y_int, true);
+                        let v = select(raw_val / max_int, clamp(raw_val, 0.0, 1.0), u.sample_type == 1u);
+                        rgb = vec3<f32>(v, v, v);
+                    } else {
+                        let adim = textureDimensions(alpha_tex);
+                        let ax = clamp(i32(round(sx) * f32(adim.x) / max(f32(u.width), 1.0)), 0, i32(adim.x) - 1);
+                        let ay = clamp(i32(u32(src_y_int) * adim.y / max(u.height, 1u)), 0, i32(adim.y) - 1);
+                        let a_raw = textureLoad(alpha_tex, vec2<i32>(ax, ay), 0).r * u.alpha_raw_scale;
+                        let a_norm = clamp(select(a_raw / max(u.alpha_max_int, 1.0), a_raw, u.alpha_sample_type == 1u), 0.0, 1.0);
+                        rgb = vec3<f32>(a_norm, a_norm, a_norm);
+                    }
+                }
+            } else {
+                let raw_val = sample_p0(px, py, i32(gid.x), src_y_int, has_shift);
+                let v = select(raw_val / max_int, clamp(raw_val, 0.0, 1.0), u.sample_type == 1u);
+                rgb = vec3<f32>(v, v, v);
+            }
+        } else if (gid.x == mid_x || gid.y == mid_y) {
+            rgb = vec3<f32>(0.34, 0.37, 0.42);
+        } else {
+            let is_right = gid.x > mid_x;
+            let is_bottom = gid.y > mid_y;
+            let lx = select(gid.x, gid.x - mid_x, is_right);
+            let ly = select(gid.y, gid.y - mid_y, is_bottom);
+            let qw = select(mid_x, u.width - mid_x, is_right);
+            let qh = select(mid_y, u.height - mid_y, is_bottom);
+            let sx = clamp((f32(lx) + 0.5) * f32(u.width) / max(f32(qw), 1.0) - 0.5 + u.subpixel_x, 0.0, f32(u.width - 1u));
+            let sy = clamp((f32(ly) + 0.5) * f32(u.height) / max(f32(qh), 1.0) - 0.5 + u.subpixel_y, 0.0, f32(u.height - 1u));
+            let isx = i32(round(sx));
+            let isy = i32(round(sy));
+
+            if (!is_right && !is_bottom) {
+                // Q0 (Top-Left): Plane 0 (Y / R)
+                let raw_val = sample_p0(sx, sy, isx, isy, true);
+                let v = select(raw_val / max_int, clamp(raw_val, 0.0, 1.0), u.sample_type == 1u);
+                rgb = vec3<f32>(v, v, v);
+            } else if (is_right && !is_bottom) {
+                // Q1 (Top-Right): Plane 1 (U / G)
+                var raw_val: f32 = 0.0;
+                if (u.color_family == 2u) {
+                    raw_val = sample_rgb(sx, sy, isx, isy, true).g;
+                } else {
+                    raw_val = sample_chroma_pair(chroma_coord(sx, sy), true).x;
+                }
+                let is_fc = u.sample_type == 1u && u.color_family == 3u;
+                let fv = clamp(select(raw_val, raw_val + 0.5, is_fc), 0.0, 1.0);
+                let v = select(raw_val / max_int, fv, u.sample_type == 1u);
+                rgb = vec3<f32>(v, v, v);
+            } else if (!is_right && is_bottom) {
+                // Q2 (Bottom-Left): Plane 2 (V / B)
+                var raw_val: f32 = 0.0;
+                if (u.color_family == 2u) {
+                    raw_val = sample_rgb(sx, sy, isx, isy, true).b;
+                } else {
+                    raw_val = sample_chroma_pair(chroma_coord(sx, sy), true).y;
+                }
+                let is_fc = u.sample_type == 1u && u.color_family == 3u;
+                let fv = clamp(select(raw_val, raw_val + 0.5, is_fc), 0.0, 1.0);
+                let v = select(raw_val / max_int, fv, u.sample_type == 1u);
+                rgb = vec3<f32>(v, v, v);
+            } else if (u.has_alpha_tex != 0u) {
+                // Q3 (Bottom-Right): Alpha when clip has alpha
+                let adim = textureDimensions(alpha_tex);
+                let ax = clamp(i32(sx * f32(adim.x) / max(f32(u.width), 1.0)), 0, i32(adim.x) - 1);
+                let ay = clamp(i32(sy * f32(adim.y) / max(f32(u.height), 1.0)), 0, i32(adim.y) - 1);
+                let a_raw = textureLoad(alpha_tex, vec2<i32>(ax, ay), 0).r * u.alpha_raw_scale;
+                let a_norm = clamp(select(a_raw / max(u.alpha_max_int, 1.0), a_raw, u.alpha_sample_type == 1u), 0.0, 1.0);
+                rgb = vec3<f32>(a_norm, a_norm, a_norm);
+            } else {
+                // Q3 (Bottom-Right): Color composite reference
+                split_allow_tonemap = true;
+                if (u.color_family == 2u) {
+                    let raw_rgb = sample_rgb(sx, sy, isx, isy, true);
+                    if (u.sample_type == 1u) {
+                        rgb = raw_rgb;
+                    } else if (u.full_range != 0u) {
+                        rgb = raw_rgb / max_int;
+                    } else {
+                        rgb = (raw_rgb - vec3<f32>(16.0 * scale_bits)) / (219.0 * scale_bits);
+                    }
+                } else {
+                    let raw_y = sample_p0(sx, sy, isx, isy, true);
+                    let uv = sample_chroma_pair(chroma_coord(sx, sy), true);
+                    var yn: f32 = 0.0;
+                    var cb: f32 = 0.0;
+                    var cr: f32 = 0.0;
+                    if (u.sample_type == 1u) {
+                        yn = raw_y;
+                        cb = uv.x;
+                        cr = uv.y;
+                    } else if (u.full_range != 0u) {
+                        yn = raw_y / max_int;
+                        cb = (uv.x - 128.0 * scale_bits) / max_int;
+                        cr = (uv.y - 128.0 * scale_bits) / max_int;
+                    } else {
+                        yn = (raw_y - 16.0 * scale_bits) / (219.0 * scale_bits);
+                        cb = (uv.x - 128.0 * scale_bits) / (224.0 * scale_bits);
+                        cr = (uv.y - 128.0 * scale_bits) / (224.0 * scale_bits);
+                    }
+                    if (u.matrix == 8) {
+                        let tmp = yn - cb;
+                        rgb = vec3<f32>(tmp + cr, yn + cb, tmp - cr);
+                    } else {
+                        var kr: f32 = 0.2126;
+                        var kb: f32 = 0.0722;
+                        if (u.matrix == 9 || u.matrix == 10) {
+                            kr = 0.2627;
+                            kb = 0.0593;
+                        } else if (u.matrix == 4) {
+                            kr = 0.3000;
+                            kb = 0.1100;
+                        } else if (u.matrix == 5 || u.matrix == 6) {
+                            kr = 0.2990;
+                            kb = 0.1140;
+                        } else if (u.matrix == 7) {
+                            kr = 0.2120;
+                            kb = 0.0870;
+                        }
+                        let kg = 1.0 - kr - kb;
+                        rgb = vec3<f32>(
+                            yn + 2.0 * (1.0 - kr) * cr,
+                            yn - (2.0 * kb * (1.0 - kb) / kg) * cb - (2.0 * kr * (1.0 - kr) / kg) * cr,
+                            yn + 2.0 * (1.0 - kb) * cb
+                        );
+                    }
+                }
+            }
+        }
+    } else if (u.plane_mode >= 1u && u.plane_mode <= 4u) {
         var raw_val: f32 = 0.0;
         if (u.plane_mode == 1u || u.plane_mode == 4u) {
             raw_val = sample_p0(px, py, i32(gid.x), src_y_int, has_shift);
@@ -603,7 +747,7 @@ fn main(
         }
     }
 
-    if (u.tone_map_mode != 0u && u.plane_mode == 0u && u.display_filter != 4u && (u.transfer == 16 || u.transfer == 18)) {
+    if (u.tone_map_mode != 0u && (u.plane_mode == 0u || split_allow_tonemap) && u.display_filter != 4u && (u.transfer == 16 || u.transfer == 18)) {
         let is_hlg = u.transfer == 18;
         var nits_rgb: vec3<f32>;
         if (is_hlg) {
@@ -698,7 +842,7 @@ fn main(
         rgb = mix(rgb * 0.45, vec3<f32>(0.25, 0.95, 1.0), edge);
     }
 
-    if (u.alpha_mode != 0u) {
+    if (u.alpha_mode != 0u && u.plane_mode != 5u) {
         let adim = textureDimensions(alpha_tex);
         let ax = clamp(i32(gid.x * adim.x / max(u.width, 1u)), 0, i32(adim.x) - 1);
         let ay = clamp(i32(u32(src_y_int) * adim.y / max(u.height, 1u)), 0, i32(adim.y) - 1);

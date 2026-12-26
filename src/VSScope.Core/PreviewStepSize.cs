@@ -1,7 +1,7 @@
 namespace VSScope.Core;
 
 /// <summary>
-/// Manages independent Frame vs Seconds step values (aligned with FE PreviewStepSize).
+/// Manages independent frame-step and time-step values for timeline navigation.
 /// </summary>
 public sealed class PreviewStepSize
 {

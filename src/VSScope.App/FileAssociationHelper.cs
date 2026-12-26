@@ -57,7 +57,7 @@ internal static partial class FileAssociationHelper
         var exe = ResolveCurrentExecutablePath();
         if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
         {
-            return (false, L.T("未能定位 VSScope.exe（请从已发布的可执行文件运行）。", "Could not locate VSScope.exe (run from published executable)."));
+            return (false, L.T("未能定位 VSScope.exe，请直接运行独立版程序。", "Could not locate VSScope.exe. Please run the standalone executable directly."));
         }
 
         try

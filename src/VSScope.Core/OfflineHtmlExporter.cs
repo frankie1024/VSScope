@@ -34,17 +34,34 @@ public static class OfflineHtmlExporter
         string title,
         IReadOnlyList<ComparisonHtmlGroup> groups,
         bool embedImages,
+        bool isChinese = false,
         CancellationToken ct = default)
     {
         var dir = Path.GetDirectoryName(htmlPath);
         if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
 
-        var safeTitle = string.IsNullOrWhiteSpace(title) ? "VSScope Comparison" : title.Trim();
+        var safeTitle = string.IsNullOrWhiteSpace(title)
+            ? (isChinese ? "VSScope 对比报告" : "VSScope Comparison")
+            : title.Trim();
         var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         const string marker = "__VSSCOPE_DATA_JSON__";
         var idx = HtmlTemplate.IndexOf(marker, StringComparison.Ordinal);
-        var prefix = HtmlTemplate[..idx].Replace("__VSSCOPE_TITLE__", HtmlEscape(safeTitle), StringComparison.Ordinal);
-        var suffix = HtmlTemplate[(idx + marker.Length)..];
+        var prefix = HtmlTemplate[..idx]
+            .Replace("__VSSCOPE_LANG__", isChinese ? "zh-CN" : "en", StringComparison.Ordinal)
+            .Replace("__VSSCOPE_TITLE__", HtmlEscape(safeTitle), StringComparison.Ordinal)
+            .Replace("__LBL_SWITCH__", isChinese ? "切换" : "Switch", StringComparison.Ordinal)
+            .Replace("__LBL_WIPE__", isChinese ? "卷帘" : "Wipe", StringComparison.Ordinal)
+            .Replace("__LBL_DIFF__", isChinese ? "差异" : "Diff", StringComparison.Ordinal)
+            .Replace("__LBL_HEAT__", isChinese ? "热力图" : "Heatmap", StringComparison.Ordinal)
+            .Replace("__LBL_FIT__", isChinese ? "适应" : "Fit", StringComparison.Ordinal)
+            .Replace("__LBL_NEAREST__", isChinese ? "最近邻" : "Nearest", StringComparison.Ordinal)
+            .Replace("__LBL_FOOTER__", isChinese
+                ? "←/→ 切换帧 · 1-9 / 点击切换源 · 滚轮缩放 · 拖拽平移"
+                : "←/→ Frame · 1-9 / Click Switch Source · Wheel Zoom · Drag Pan", StringComparison.Ordinal);
+        var suffix = HtmlTemplate[(idx + marker.Length)..]
+            .Replace("__LBL_DIFF_ERR__", isChinese
+                ? "差异与热力图模式需要单文件内嵌 HTML 或通过本地 HTTP 服务打开。"
+                : "Diff/Heatmap requires single-file embedded HTML or a local HTTP server.", StringComparison.Ordinal);
 
         var tmpPath = $"{htmlPath}.{Guid.NewGuid():N}.tmp";
         try
@@ -188,7 +205,7 @@ public static class OfflineHtmlExporter
 
     private const string HtmlTemplate = """
 <!DOCTYPE html>
-<html lang="en">
+<html lang="__VSSCOPE_LANG__">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -223,17 +240,17 @@ public static class OfflineHtmlExporter
   <div class="topbar">
     <span class="title" id="title"></span>
     <div class="grp" id="modes">
-      <button data-m="flip" class="active">Flip</button>
-      <button data-m="wipe">Wipe</button>
-      <button data-m="diff">Diff</button>
-      <button data-m="heat">Heatmap</button>
+      <button data-m="flip" class="active">__LBL_SWITCH__</button>
+      <button data-m="wipe">__LBL_WIPE__</button>
+      <button data-m="diff">__LBL_DIFF__</button>
+      <button data-m="heat">__LBL_HEAT__</button>
     </div>
     <div class="grp" id="sources"></div>
     <span class="spacer"></span>
     <div class="grp">
-      <button id="fitBtn">Fit</button>
+      <button id="fitBtn">__LBL_FIT__</button>
       <button id="oneBtn">1:1</button>
-      <button id="pixBtn" class="active">Nearest</button>
+      <button id="pixBtn" class="active">__LBL_NEAREST__</button>
     </div>
   </div>
   <div class="stage pix" id="stage">
@@ -248,7 +265,7 @@ public static class OfflineHtmlExporter
   </div>
   <div class="footer">
     <div class="frames" id="frames"></div>
-    <span>←/→ Frame · 1-9 / Click Switch Source · Wheel Zoom · Drag Pan</span>
+    <span>__LBL_FOOTER__</span>
   </div>
 </div>
 <script>
@@ -313,7 +330,7 @@ function renderDiff() {
   } catch {
     ctx.fillStyle = "#111"; ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = "#f59e0b"; ctx.font = "16px sans-serif";
-    ctx.fillText("Diff/Heatmap requires single-file embedded HTML or local HTTP server.", 24, 48);
+    ctx.fillText("__LBL_DIFF_ERR__", 24, 48);
   }
 }
 function loadGroup(resetFit) {

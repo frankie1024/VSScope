@@ -4,7 +4,7 @@ use vsscope_gpu::VulkanVideoPipeline;
 use vsscope_proto::{DisplayFilter, DitherMode, PlaneViewMode, RenderViewParams, ToneMapMode};
 use vsscope_vs_sys::{VsRuntime, VsScriptSession};
 
-#[cfg(feature = "bench-m0")]
+#[cfg(feature = "bench-gpu")]
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     println!("=== VSScope GPU 2D VkImage Pipeline & Dual-GPU Verification ===");
     let runtime = VsRuntime::load(None)?;
@@ -29,7 +29,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(feature = "bench-m0")]
+#[cfg(feature = "bench-gpu")]
 fn run_gpu_benchmarks(
     runtime: &Arc<VsRuntime>,
     gpu: &mut VulkanVideoPipeline,

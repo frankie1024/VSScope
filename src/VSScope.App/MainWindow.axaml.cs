@@ -203,8 +203,8 @@ public sealed partial class MainWindow : AppWindow
             {
                 var title = (_evaluatingDoc ?? _activeDoc)?.DisplayTitle ?? "script.vpy";
                 StatusText.Text = L.T(
-                    $"正在求值 {title}（片源索引或重滤镜可能需要较长时间，可点击右上角「停止」中止）...",
-                    $"Evaluating {title} (source indexing or heavy filters may take a while — click Stop to abort)...");
+                    $"正在执行 {title}（片源索引或重滤镜可能需要较长时间，可点击右上角“停止”中止）...",
+                    $"Running {title} (source indexing or heavy filters may take a while — click Stop to abort)...");
             }
         };
 
@@ -267,7 +267,7 @@ public sealed partial class MainWindow : AppWindow
         WireEditorHover(ScriptEditor);
         WireEditorHover(SecondaryEditor);
 
-        _worker.StderrReceived += line => Dispatcher.UIThread.Post(() => AppendLog($"[worker] {line}"));
+        _worker.StderrReceived += line => Dispatcher.UIThread.Post(() => AppendLog($"{L.T("[引擎]", "[engine]")} {line}"));
 
         // TextBox consumes PointerPressed(ClickCount==2) internally for word selection (often suppressing DoubleTapped),
         // so listen to PointerPressed with handledEventsToo: true after TextBox updates SelectionStart.
@@ -296,7 +296,7 @@ public sealed partial class MainWindow : AppWindow
                     PlatformWindowHelper.RestoreAndBringToFront(this);
                 }
             });
-            Dispatcher.UIThread.Post(() => RunSafe(() => ApplyCliRequestAsync(req), L.T("桥接指令失败", "Bridge command failed")));
+            Dispatcher.UIThread.Post(() => RunSafe(() => ApplyCliRequestAsync(req), L.T("外部调用失败", "External command failed")));
         };
         Opened += (_, _) => RunSafe(async () =>
         {
@@ -694,10 +694,10 @@ public sealed partial class MainWindow : AppWindow
         ToolTip.SetTip(ToolsMenuButton, L.T("脚本工具、查找替换与压制预检", "Script tools, Find/Replace, and Preflight"));
         FindMenuItem.Header = L.T("查找...", "Find...");
         ReplaceMenuItem.Header = L.T("替换...", "Replace...");
-        GoToLineMenuItem.Header = L.T("跳转到行...", "Go To Line...");
+        GoToLineMenuItem.Header = L.T("跳转到行...", "Go to Line...");
         ToggleWordWrapMenuItem.Header = _wordWrap
-            ? L.T("✓ 自动换行 (Alt+Z)", "✓ Word Wrap (Alt+Z)")
-            : L.T("自动换行 (Alt+Z)", "Word Wrap (Alt+Z)");
+            ? L.T("✓ 自动换行", "✓ Word Wrap")
+            : L.T("自动换行", "Word Wrap");
         ReloadFromDiskMenuItem.Header = L.T("从磁盘重新加载", "Reload from Disk");
         PreflightMenuItem.Header = L.T("压制前预检与清理", "Encode Preflight Check");
         RestartWorkerToolsMenuItem.Header = L.T("重启预览引擎", "Restart Engine");
@@ -709,8 +709,8 @@ public sealed partial class MainWindow : AppWindow
         ToolTip.SetTip(SendToFeButton, L.T("清理预览代码并发送到 FlowEncode (F9)", "Clean preview helpers and send script to FlowEncode (F9)"));
         PreviewBtnLabel.Text = L.T("预览", "Preview");
         CancelEvalBtnLabel.Text = L.T("停止", "Stop");
-        ToolTip.SetTip(CancelEvalButton, L.T("中止当前脚本求值并重启预览引擎", "Abort script evaluation and restart preview engine"));
-        ToolTip.SetTip(EvalPreviewButton, L.T("运行脚本并打开/刷新预览 (F5)", "Evaluate and hot-reload preview (F5)"));
+        ToolTip.SetTip(CancelEvalButton, L.T("中止当前脚本执行并重启预览引擎", "Abort script execution and restart preview engine"));
+        ToolTip.SetTip(EvalPreviewButton, L.T("运行脚本并打开/刷新预览 (F5)", "Reload script and refresh preview (F5)"));
         ToolTip.SetTip(NewTabButton, L.T("新建标签页 (Ctrl+N)", "New Tab (Ctrl+N)"));
         ToolTip.SetTip(DiagnosticsBadgeButton, L.T("点击查看并跳转到第一条诊断", "Click to view and jump to first diagnostic"));
 
@@ -831,8 +831,9 @@ public sealed partial class MainWindow : AppWindow
                 if (targetDoc is null) return;
                 var res = SmartScriptEditor.ApplyCrop(targetDoc.Content, outputIdx, crop, isAbsolute, clipW, clipH);
                 ApplySmartEditResult(targetDoc, res, res.UpdatedInPlace
-                    ? L.T($"已就地更新 '{res.ResolvedVariableName}' 的裁切参数。", $"Updated crop on '{res.ResolvedVariableName}'.")
+                    ? L.T($"已智能合并至 '{res.ResolvedVariableName}' 的裁切参数。", $"Merged crop into '{res.ResolvedVariableName}'.")
                     : L.T($"已应用裁切 -> '{res.ResolvedVariableName}'。", $"Applied crop -> '{res.ResolvedVariableName}'."));
+                _previewWindow?.ClearCommittedCropOverlay();
                 if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
             }, L.T("应用裁切失败", "Apply crop failed"));
             win.SmartRepairRequested += (outputIdx, report) => RunSafe(async () =>
@@ -853,6 +854,7 @@ public sealed partial class MainWindow : AppWindow
                     subsamplingW: desc?.SubsamplingW ?? 1,
                     subsamplingH: desc?.SubsamplingH ?? 1);
                 ApplySmartEditResult(targetDoc, res, L.T($"已应用脏边修复 -> '{res.ResolvedVariableName}'。", $"Applied dirty-edge repair -> '{res.ResolvedVariableName}'."));
+                _previewWindow?.ClearCommittedCropOverlay();
                 if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
             }, L.T("应用脏边修复失败", "Apply repair failed"));
             win.SmartRepairWizardRequested += (outputIdx, opts) => RunSafe(async () =>
@@ -861,6 +863,7 @@ public sealed partial class MainWindow : AppWindow
                 if (targetDoc is null) return;
                 var res = RepairScriptBuilder.ApplyWizard(targetDoc.Content, outputIdx, opts);
                 ApplySmartEditResult(targetDoc, res, L.T($"已应用修复向导 -> '{res.ResolvedVariableName}'。", $"Applied Repair Wizard -> '{res.ResolvedVariableName}'."));
+                _previewWindow?.ClearCommittedCropOverlay();
                 if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
             }, L.T("应用修复向导失败", "Apply Repair Wizard failed"));
             win.InsertFrameNumberRequested += frameNum =>
@@ -884,8 +887,8 @@ public sealed partial class MainWindow : AppWindow
                 if (_quickCompareState is not null || _stickyPreviewTarget is not null)
                 {
                     StatusText.Text = L.T(
-                        "快速对比/节点对比模式下输出 [1] 为临时包装输出，无法直接写回脚本。",
-                        "Cannot write alignment to script during Quick Compare or Node Compare (output [1] is temporary).");
+                        "快速对比或节点对比模式下无法将对齐参数直接写回脚本。",
+                        "Cannot write alignment to script during Quick Compare or Node Compare.");
                     return;
                 }
                 var targetDoc = RequireBoundPreviewDocForMutation();
@@ -1013,7 +1016,7 @@ public sealed partial class MainWindow : AppWindow
     {
         if (_previewWindow is not null && e.GetCurrentPoint(PreviewStateText).Properties.IsLeftButtonPressed)
         {
-            RunSafe(OpenOrFocusPreviewWindowAsync, L.T("聚焦预览窗失败", "Failed to focus preview window"));
+            RunSafe(OpenOrFocusPreviewWindowAsync, L.T("聚焦预览窗口失败", "Failed to focus preview window"));
         }
     }
 
@@ -1319,6 +1322,11 @@ public sealed partial class MainWindow : AppWindow
             SignatureHelpBorder.IsVisible = false;
             return;
         }
+        // Never churn signature help visibility while user is dragging / holding a text selection.
+        if (editor.SelectionLength > 0)
+        {
+            return;
+        }
         var sig = CompletionHelper.QuerySignatureHelp(precomputedText ?? editor.Text ?? string.Empty, editor.CaretOffset, _pluginCatalog);
         if (sig is null)
         {
@@ -1347,9 +1355,9 @@ public sealed partial class MainWindow : AppWindow
             suffix += $"  →  {sig.ReturnType}";
         }
 
-        SignaturePrefixText.Text = prefix;
-        SignatureActiveParamText.Text = active;
-        SignatureSuffixText.Text = suffix;
+        SignaturePrefixRun.Text = prefix;
+        SignatureActiveParamRun.Text = active;
+        SignatureSuffixRun.Text = suffix;
         SignatureHelpBorder.IsVisible = true;
     }
 
@@ -1802,7 +1810,7 @@ public sealed partial class MainWindow : AppWindow
         {
             Header = SmartScriptEditor.IsBeforeAfterCompareEnabled(_activeDoc.Content)
                 ? L.T("关闭脚本内前后 A/B 对比", "Disable Script Before/After Compare")
-                : L.T($"写入脚本前后 A/B 对比 ({captured.Name})", $"Toggle Script Before/After Compare ({captured.Name})"),
+                : L.T($"开启脚本内前后 A/B 对比 ({captured.Name})", $"Enable Script Before/After Compare ({captured.Name})"),
             IsEnabled = !captured.IsBypassed && activeNodes.Count >= 2
         };
         scriptAbItem.Click += (_, _) => RunSafe(async () =>
@@ -1820,7 +1828,7 @@ public sealed partial class MainWindow : AppWindow
         {
             Header = captured.IsBypassed
                 ? L.T($"恢复启用节点 '{captured.Name}'", $"Re-enable Node '{captured.Name}'")
-                : L.T($"旁路禁用节点 '{captured.Name}'", $"Bypass / Disable Node '{captured.Name}'"),
+                : L.T($"旁路节点 '{captured.Name}'", $"Bypass Node '{captured.Name}'"),
             Icon = new FluentAvalonia.UI.Controls.SymbolIcon
             {
                 Symbol = captured.IsBypassed ? FluentAvalonia.UI.Controls.Symbol.Accept : FluentAvalonia.UI.Controls.Symbol.Cancel,
@@ -1834,14 +1842,14 @@ public sealed partial class MainWindow : AppWindow
             var res = SmartScriptEditor.ToggleBypassNode(_activeDoc.Content, captured);
             ApplySmartEditResult(res, wasBypassed
                 ? L.T($"已恢复启用节点 '{captured.Name}'。", $"Re-enabled node '{captured.Name}'.")
-                : L.T($"已临时旁路禁用节点 '{captured.Name}'。", $"Bypassed node '{captured.Name}'."));
+                : L.T($"已旁路节点 '{captured.Name}'。", $"Bypassed node '{captured.Name}'."));
             if (_previewWindow is not null) await EvaluateAndRenderAsync();
         }, L.T("切换节点旁路状态失败", "Failed to toggle node bypass"));
         flyout.Items.Add(bypassItem);
 
         var setOutputItem = new MenuItem
         {
-            Header = L.T($"设为主输出 set_output(0)", $"Set as Primary Output"),
+            Header = L.T("设为主输出 (set_output(0))", "Set as Primary Output (set_output(0))"),
             Icon = new FluentAvalonia.UI.Controls.SymbolIcon { Symbol = FluentAvalonia.UI.Controls.Symbol.Pin, FontSize = 13 },
             IsEnabled = !captured.IsBypassed && !captured.IsOutputTarget
         };
@@ -1928,8 +1936,8 @@ public sealed partial class MainWindow : AppWindow
         if (_isEvaluating && ReferenceEquals(_evaluatingDoc, doc))
         {
             AbortActiveEvaluation(L.T(
-                $"已关闭 {doc.DisplayTitle} 并中止其求值。",
-                $"Closed {doc.DisplayTitle} and aborted its evaluation."));
+                $"已关闭 {doc.DisplayTitle} 并中止其脚本执行。",
+                $"Closed {doc.DisplayTitle} and aborted script execution."));
         }
         if (ReferenceEquals(_stickyPreviewTarget?.Document, doc)) _stickyPreviewTarget = null;
         if (ReferenceEquals(_quickCompareState?.Doc, doc)) _quickCompareState = null;
@@ -2136,8 +2144,8 @@ public sealed partial class MainWindow : AppWindow
             else
             {
                 StatusText.Text = L.T(
-                    $"已为 {Path.GetFileName(path)} 生成最小脚本（按 F5 或点击“预览”运行）。",
-                    $"Generated minimal script for {Path.GetFileName(path)} (press F5 or click Preview to run).");
+                    $"已为 {Path.GetFileName(path)} 生成基础加载脚本（按 F5 或点击“预览”运行）。",
+                    $"Generated starter script for {Path.GetFileName(path)} (press F5 or click Preview to run).");
             }
             return;
         }
@@ -2439,13 +2447,13 @@ public sealed partial class MainWindow : AppWindow
         if (e.Key == Key.F5)
         {
             e.Handled = true;
-            RunSafe(() => EvaluateAndRenderAsync(), L.T("脚本求值失败", "Evaluation failed"));
+            RunSafe(() => EvaluateAndRenderAsync(), L.T("脚本执行失败", "Script execution failed"));
             return;
         }
         if (e.Key == Key.F6)
         {
             e.Handled = true;
-            RunSafe(OpenOrFocusPreviewWindowAsync, L.T("打开预览窗失败", "Failed to open preview window"));
+            RunSafe(OpenOrFocusPreviewWindowAsync, L.T("打开预览窗口失败", "Failed to open preview window"));
             return;
         }
         if (e.Key == Key.F9 && OperatingSystem.IsWindows())
@@ -2581,8 +2589,8 @@ public sealed partial class MainWindow : AppWindow
         ScriptEditor.WordWrap = _wordWrap;
         SecondaryEditor.WordWrap = _wordWrap;
         ToggleWordWrapMenuItem.Header = _wordWrap
-            ? L.T("✓ 自动换行 (Alt+Z)", "✓ Word Wrap (Alt+Z)")
-            : L.T("自动换行 (Alt+Z)", "Word Wrap (Alt+Z)");
+            ? L.T("✓ 自动换行", "✓ Word Wrap")
+            : L.T("自动换行", "Word Wrap");
     }
 
     private void ToggleWordWrap()
@@ -2671,7 +2679,7 @@ public sealed partial class MainWindow : AppWindow
         UpdatePreviewStateText();
     }
 
-    private void OnEvalClicked(object? sender, RoutedEventArgs e) => RunSafe(() => EvaluateAndRenderAsync(), L.T("脚本求值失败", "Evaluation failed"));
+    private void OnEvalClicked(object? sender, RoutedEventArgs e) => RunSafe(() => EvaluateAndRenderAsync(), L.T("脚本执行失败", "Script execution failed"));
     private void OnPreviewNodeAtCursorClicked(object? sender, RoutedEventArgs e) => RunSafe(PreviewNodeAtCursorAsync, L.T("预览节点失败", "Node preview failed"));
 
     private async Task PreviewNodeAtCursorAsync()
@@ -2680,7 +2688,7 @@ public sealed partial class MainWindow : AppWindow
         var node = ScriptPipeline.FindNodeAtOrBeforeLine(_activeDoc.Content, line);
         if (node is null)
         {
-            StatusText.Text = L.T($"第 {line} 行及之前未找到滤镜变量赋值。", $"No clip assignment found at or before line {line}.");
+            StatusText.Text = L.T($"第 {line} 行及之前未找到视频片段变量赋值。", $"No clip assignment found at or before line {line}.");
             return;
         }
         await EvaluateNodeAsync(node);
@@ -2756,7 +2764,7 @@ public sealed partial class MainWindow : AppWindow
                     if (cmp is not null)
                     {
                         _stickyPreviewTarget = sticky with { LineNumber = resolved.LineNumber };
-                        await EvaluateScriptContentAsync(cmp.Script, $"Compare: {cmp.BeforeVariable} → {cmp.AfterVariable}", enableCompareWipe: true, targetDoc: targetDoc);
+                        await EvaluateScriptContentAsync(cmp.Script, L.T($"对比: {cmp.BeforeVariable} → {cmp.AfterVariable}", $"Compare: {cmp.BeforeVariable} → {cmp.AfterVariable}"), enableCompareWipe: true, targetDoc: targetDoc);
                         return;
                     }
                 }
@@ -2764,7 +2772,7 @@ public sealed partial class MainWindow : AppWindow
                 {
                     _stickyPreviewTarget = sticky with { LineNumber = resolved.LineNumber };
                     var wrapped = ScriptPipeline.BuildNodePreviewScript(targetDoc.Content, resolved);
-                    await EvaluateScriptContentAsync(wrapped, $"Node: {resolved.Name} @ L{resolved.LineNumber}", targetDoc: targetDoc);
+                    await EvaluateScriptContentAsync(wrapped, L.T($"节点: {resolved.Name} @ 第 {resolved.LineNumber} 行", $"Node: {resolved.Name} @ L{resolved.LineNumber}"), targetDoc: targetDoc);
                     return;
                 }
             }
@@ -2778,7 +2786,7 @@ public sealed partial class MainWindow : AppWindow
         var occ = CountVariableOccurrencesBefore(_activeDoc.Content, node);
         _stickyPreviewTarget = new StickyPreviewTarget(_activeDoc, node.Name, node.LineNumber, occ, IsCompare: false);
         var wrapped = ScriptPipeline.BuildNodePreviewScript(_activeDoc.Content, node);
-        await EvaluateScriptContentAsync(wrapped, $"Node: {node.Name} @ L{node.LineNumber}");
+        await EvaluateScriptContentAsync(wrapped, L.T($"节点: {node.Name} @ 第 {node.LineNumber} 行", $"Node: {node.Name} @ L{node.LineNumber}"));
     }
 
     private async Task CompareNodeWithPreviousAsync(PipelineNode node)
@@ -2791,7 +2799,7 @@ public sealed partial class MainWindow : AppWindow
         }
         var occ = CountVariableOccurrencesBefore(_activeDoc.Content, node);
         _stickyPreviewTarget = new StickyPreviewTarget(_activeDoc, node.Name, node.LineNumber, occ, IsCompare: true);
-        await EvaluateScriptContentAsync(cmp.Script, $"Compare: {cmp.BeforeVariable} → {cmp.AfterVariable}", enableCompareWipe: true);
+        await EvaluateScriptContentAsync(cmp.Script, L.T($"对比: {cmp.BeforeVariable} → {cmp.AfterVariable}", $"Compare: {cmp.BeforeVariable} → {cmp.AfterVariable}"), enableCompareWipe: true);
     }
 
     private async Task CompareTwoNodesAsync(PipelineNode nodeA, PipelineNode nodeB)
@@ -2805,7 +2813,7 @@ public sealed partial class MainWindow : AppWindow
         var occA = CountVariableOccurrencesBefore(_activeDoc.Content, nodeA);
         var occB = CountVariableOccurrencesBefore(_activeDoc.Content, nodeB);
         _stickyPreviewTarget = new StickyPreviewTarget(_activeDoc, nodeB.Name, nodeB.LineNumber, occB, IsCompare: true, nodeA.Name, nodeA.LineNumber, occA);
-        await EvaluateScriptContentAsync(cmp.Script, $"Compare: {cmp.BeforeVariable} → {cmp.AfterVariable}", enableCompareWipe: true);
+        await EvaluateScriptContentAsync(cmp.Script, L.T($"对比: {cmp.BeforeVariable} → {cmp.AfterVariable}", $"Compare: {cmp.BeforeVariable} → {cmp.AfterVariable}"), enableCompareWipe: true);
     }
 
     private void JumpToEditorLine(int lineNumber, int column = 1)
@@ -2848,16 +2856,15 @@ public sealed partial class MainWindow : AppWindow
         var lib = UserLibraryStore.Load();
 
         var loadedNs = _pluginCatalog.Select(static p => p.Namespace).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var builtInMenu = new MenuItem { Header = L.T("内置滤镜片段", "Built-in Filter Snippets") };
         foreach (var group in UserLibraryStore.BuiltInSnippets.GroupBy(static s => s.Category ?? "General"))
         {
             var catHeader = group.Key switch
             {
                 "Source" => L.T("源滤镜 (Source)", "Source Loaders"),
                 "Geometry" => L.T("裁切 / 缩放 / 位深", "Crop / Resize / Bit-Depth"),
-                "Denoise & Deband" => L.T("降噪与去色带 (JET)", "Denoise & Deband"),
-                "AA / IVTC / Mask" => L.T("反锯齿 / 反交错 / 蒙版", "AA / Deinterlace / IVTC / Mask"),
-                "Color & Utility" => L.T("色彩标记与常用工具", "Color Props & Utilities"),
+                "Denoise & Deband" => L.T("降噪与去色带", "Denoise & Deband"),
+                "AA / IVTC / Mask" => L.T("抗锯齿 / 反交错 / IVTC / 遮罩", "AA / Deinterlace / IVTC / Mask"),
+                "Color & Utility" => L.T("色彩属性与常用工具", "Color Props & Utilities"),
                 _ => group.Key
             };
             var catMenu = new MenuItem { Header = catHeader };
@@ -2869,19 +2876,24 @@ public sealed partial class MainWindow : AppWindow
                     : captured.Name;
                 var missing = UserLibraryStore.GetMissingPlugins(captured, loadedNs);
                 var header = missing.Count > 0
-                    ? $"{displayName}  ⚠ ({L.T("缺", "missing")}: {string.Join(", ", missing)})"
+                    ? $"{displayName}  ⚠ ({L.T("缺少", "missing")}: {string.Join(", ", missing)})"
                     : displayName;
                 var item = new MenuItem { Header = header };
+                var guideTip = L.IsZh ? (captured.GuideZh ?? captured.GuideEn) : (captured.GuideEn ?? captured.GuideZh);
                 if (missing.Count > 0)
                 {
-                    ToolTip.SetTip(item, L.T($"当前 VapourSynth 环境未检测到插件：{string.Join(", ", missing)}", $"Missing VapourSynth plugin(s): {string.Join(", ", missing)}"));
+                    var warn = L.T($"当前 VapourSynth 环境未检测到插件：{string.Join(", ", missing)}", $"Missing VapourSynth plugin(s): {string.Join(", ", missing)}");
+                    ToolTip.SetTip(item, string.IsNullOrWhiteSpace(guideTip) ? warn : $"{guideTip}\n⚠ {warn}");
+                }
+                else if (!string.IsNullOrWhiteSpace(guideTip))
+                {
+                    ToolTip.SetTip(item, guideTip);
                 }
                 item.Click += (_, _) => ApplySnippetToActiveScript(captured);
                 catMenu.Items.Add(item);
             }
-            builtInMenu.Items.Add(catMenu);
+            flyout.Items.Add(catMenu);
         }
-        flyout.Items.Add(builtInMenu);
 
         if (lib.Snippets.Count > 0)
         {
@@ -2918,8 +2930,9 @@ public sealed partial class MainWindow : AppWindow
     private void ApplySnippetToActiveScript(UserSnippet snippet)
     {
         var caretLine = ActiveEditor.TextArea.Caret.Line;
-        var res = UserLibraryStore.ApplySnippet(_activeDoc.Content, snippet, insertAtLineNumber: caretLine);
-        ApplySmartEditResult(res, L.T($"已插入片段 '{snippet.Name}' -> '{res.ResolvedVariableName}'。", $"Inserted snippet '{snippet.Name}' -> '{res.ResolvedVariableName}'."));
+        var res = UserLibraryStore.ApplySnippet(_activeDoc.Content, snippet, insertAtLineNumber: caretLine, isChinese: L.IsZh, includeGuideComment: true);
+        var displayName = L.IsZh && !string.IsNullOrWhiteSpace(snippet.NameZh) ? snippet.NameZh : snippet.Name;
+        ApplySmartEditResult(res, L.T($"已插入片段 '{displayName}' → '{res.ResolvedVariableName}'。", $"Inserted snippet '{displayName}' → '{res.ResolvedVariableName}'."));
     }
 
     private async Task OpenUserLibraryDialogAsync()
@@ -2942,21 +2955,21 @@ public sealed partial class MainWindow : AppWindow
     {
         var text = _activeDoc.Content;
         ToggleSmartSamplingMenuItem.Header = SmartScriptEditor.IsSmartSamplingEnabled(text)
-            ? L.T("✓ 样片抽帧 (已开启)", "✓ Sample Preview (Active)")
-            : L.T("样片抽帧 (SelectRangeEvery)", "Sample Preview (SelectRangeEvery)");
+            ? L.T("✓ 分段抽样预览 (已开启)", "✓ Interval Sample Preview (Active)")
+            : L.T("分段抽样预览 (SelectRangeEvery)", "Interval Sample Preview (SelectRangeEvery)");
         ToggleAbCompareMenuItem.Header = SmartScriptEditor.IsBeforeAfterCompareEnabled(text)
             ? L.T("✓ 滤镜前后对比 (已开启)", "✓ Before / After Compare (Active)")
             : L.T("滤镜前后对比 (光标所在行)", "Before / After Compare (Cursor)");
         ToggleFrameInfoMenuItem.Header = SmartScriptEditor.IsFrameInfoEnabled(text)
-            ? L.T("✓ 叠加帧信息 FrameInfo (已开启)", "✓ FrameInfo Overlay (Active)")
-            : L.T("叠加帧信息 (FrameInfo)", "FrameInfo Overlay");
+            ? L.T("✓ 帧信息叠加 FrameInfo (已开启)", "✓ FrameInfo Overlay (Active)")
+            : L.T("帧信息叠加 (FrameInfo)", "FrameInfo Overlay");
         AnalyzeRepairsQuickMenuItem.Header = L.T("黑边与脏边快速分析", "Quick Edge & Border Scan");
-        AnalyzeRepairsDeepMenuItem.Header = L.T("全片深度诊断扫描 (36 帧)", "Deep Diagnostic Scan (36f)");
+        AnalyzeRepairsDeepMenuItem.Header = L.T("黑边与脏边深度扫描 (36 帧)", "Deep Edge & Border Scan (36f)");
         CheckBluraySeamsMenuItem.Header = L.T("蓝光 MPLS 接缝检查...", "Inspect Blu-ray MPLS Seams...");
         GotoDefinitionMenuItem.Header = L.T("跳转到定义", "Go to Definition");
         ToggleWordWrapMenuItem.Header = _wordWrap
-            ? L.T("✓ 自动换行 (Alt+Z)", "✓ Word Wrap (Alt+Z)")
-            : L.T("自动换行 (Alt+Z)", "Word Wrap (Alt+Z)");
+            ? L.T("✓ 自动换行", "✓ Word Wrap")
+            : L.T("自动换行", "Word Wrap");
         ReloadFromDiskMenuItem.IsEnabled = !string.IsNullOrWhiteSpace(_activeDoc.FilePath) && File.Exists(_activeDoc.FilePath);
     }
 
@@ -3005,10 +3018,10 @@ public sealed partial class MainWindow : AppWindow
         var res = SmartScriptEditor.ToggleSmartSampling(_activeDoc.Content);
         var enabled = SmartScriptEditor.IsSmartSamplingEnabled(res.UpdatedScript);
         ApplySmartEditResult(res, enabled
-            ? L.T("已开启智能抽帧采样 (SelectRangeEvery)。", "Enabled Smart Sampling (SelectRangeEvery).")
-            : L.T("已关闭智能抽帧采样。", "Disabled Smart Sampling."));
+            ? L.T("已开启分段抽样预览 (SelectRangeEvery)。", "Enabled Interval Sample Preview (SelectRangeEvery).")
+            : L.T("已关闭分段抽样预览。", "Disabled Interval Sample Preview."));
         if (_previewWindow is not null) await EvaluateAndRenderAsync();
-    }, L.T("切换智能采样失败", "Failed to toggle smart sampling"));
+    }, L.T("切换分段抽样失败", "Failed to toggle interval sampling"));
 
     private void OnToggleAbCompareClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
@@ -3025,8 +3038,8 @@ public sealed partial class MainWindow : AppWindow
         var res = SmartScriptEditor.ToggleFrameInfo(_activeDoc.Content);
         var enabled = SmartScriptEditor.IsFrameInfoEnabled(res.UpdatedScript);
         ApplySmartEditResult(res, enabled
-            ? L.T("已开启 FrameInfo 帧信息叠加。", "Enabled FrameInfo overlay.")
-            : L.T("已关闭 FrameInfo 帧信息叠加。", "Disabled FrameInfo overlay."));
+            ? L.T("已开启帧信息叠加 (FrameInfo)。", "Enabled FrameInfo overlay.")
+            : L.T("已关闭帧信息叠加 (FrameInfo)。", "Disabled FrameInfo overlay."));
         if (_previewWindow is not null) await EvaluateAndRenderAsync();
     }, L.T("切换 FrameInfo 失败", "Failed to toggle FrameInfo"));
 
@@ -3034,7 +3047,7 @@ public sealed partial class MainWindow : AppWindow
         RunSafe(() => RunEditorRepairScanAsync(deep: false), L.T("脏边分析失败", "Edge scan failed"));
 
     private void OnAnalyzeRepairsDeepClicked(object? sender, RoutedEventArgs e) =>
-        RunSafe(() => RunEditorRepairScanAsync(deep: true), L.T("深度扫描失败", "Deep scan failed"));
+        RunSafe(() => RunEditorRepairScanAsync(deep: true), L.T("脏边深度扫描失败", "Deep edge scan failed"));
 
     private async Task RunEditorRepairScanAsync(bool deep)
     {
@@ -3073,7 +3086,9 @@ public sealed partial class MainWindow : AppWindow
             $"[MPLS] {name}: {report.PlayItemCount} PlayItems, duration {TimeSpan.FromSeconds(report.TotalSeconds):hh\\:mm\\:ss\\.fff}, {report.Seams.Count} seam(s)."));
         foreach (var seam in report.Seams)
         {
-            AppendLog($"  - PlayItem #{seam.PlayItemIndex}: frame #{seam.FrameNumber} ({seam.ClipName} @ {TimeSpan.FromSeconds(seam.TimeSeconds):hh\\:mm\\:ss\\.fff})");
+            AppendLog(L.T(
+                $"  - PlayItem #{seam.PlayItemIndex}: 第 {seam.FrameNumber} 帧 ({seam.ClipName} @ {TimeSpan.FromSeconds(seam.TimeSeconds):hh\\:mm\\:ss\\.fff})",
+                $"  - PlayItem #{seam.PlayItemIndex}: frame #{seam.FrameNumber} ({seam.ClipName} @ {TimeSpan.FromSeconds(seam.TimeSeconds):hh\\:mm\\:ss\\.fff})"));
         }
         SetLogDrawerVisible(true);
 
@@ -3257,7 +3272,7 @@ public sealed partial class MainWindow : AppWindow
         editor.Select(picked.Index, picked.Length);
         var loc = editor.Document.GetLocation(picked.Index);
         editor.ScrollToLine(loc.Line);
-        FindStatusText.Text = $"Ln {loc.Line} ({matches.Count})";
+        FindStatusText.Text = L.T($"第 {loc.Line} 行 ({matches.Count})", $"Ln {loc.Line} ({matches.Count})");
         return true;
     }
 
@@ -3340,7 +3355,7 @@ public sealed partial class MainWindow : AppWindow
             }
         }
 
-        // Dropping 1 script (.vpy/.py) + 1 video/image onto PreviewWindow opens the script and starts Quick Compare (FE parity).
+        // Dropping 1 script (.vpy/.py) + 1 video/image onto PreviewWindow opens the script and starts Quick Compare.
         if (existing.Count == 2)
         {
             static bool IsScriptFile(string p) => Path.GetExtension(p).ToLowerInvariant() is ".vpy" or ".py";
@@ -3420,7 +3435,7 @@ public sealed partial class MainWindow : AppWindow
         _evalCancelledByUser = true;
         _pendingReloadAfterEval = false;
         _evalSlowHintTimer.Stop();
-        StatusText.Text = reasonStatus ?? L.T("正在中止脚本求值...", "Aborting script evaluation...");
+        StatusText.Text = reasonStatus ?? L.T("正在中止脚本执行...", "Aborting script execution...");
         _worker.ForceKill();
     }
 
@@ -3443,7 +3458,7 @@ public sealed partial class MainWindow : AppWindow
         EvalPreviewButton.IsEnabled = false;
         PreviewNodeCursorBtn.IsEnabled = false;
         SendToFeButton.IsEnabled = false;
-        StatusText.Text = L.T($"正在求值 {doc.DisplayTitle}...", $"Evaluating {doc.DisplayTitle}...");
+        StatusText.Text = L.T($"正在执行 {doc.DisplayTitle}...", $"Running {doc.DisplayTitle}...");
         _evalSlowHintTimer.Stop();
         _evalSlowHintTimer.Start();
         try
@@ -3458,7 +3473,7 @@ public sealed partial class MainWindow : AppWindow
             _outputs = eval.Outputs;
             if (eval.Outputs.Count == 0)
             {
-                StatusText.Text = L.T("脚本求值完成，但没有视频输出。", "Script evaluated with 0 video outputs.");
+                StatusText.Text = L.T("脚本执行完成，但未设置任何视频输出（缺少 set_output()）。", "Script produced no video output (missing set_output()).");
                 UpdatePreviewStateText();
                 return;
             }
@@ -3478,18 +3493,18 @@ public sealed partial class MainWindow : AppWindow
 
             var label = bannerLabel ?? $"[{eval.Outputs[0].Index}] {eval.Outputs[0].Name}";
             StatusText.Text = L.T(
-                $"已求值 {eval.Outputs.Count} 路输出 ({eval.EvalMs:F2} ms) · {label}",
-                $"Evaluated {eval.Outputs.Count} output(s) in {eval.EvalMs:F2} ms · {label}");
+                $"已加载 {eval.Outputs.Count} 路输出 ({eval.EvalMs:F2} ms) · {label}",
+                $"Loaded {eval.Outputs.Count} output(s) in {eval.EvalMs:F2} ms · {label}");
         }
         catch (Exception ex)
         {
             if (_evalCancelledByUser)
             {
-                StatusText.Text = L.T("已中止脚本求值，可重新按 F5 预览。", "Script evaluation aborted — press F5 to preview again.");
+                StatusText.Text = L.T("已中止脚本执行，可重新按 F5 预览。", "Script execution aborted — press F5 to preview again.");
             }
             else
             {
-                ReportError(L.T("脚本错误（已保留编辑器内容）", "Script error (editor preserved)"), ex.Message);
+                ReportError(L.T("脚本执行错误", "Script evaluation error"), ex.Message);
             }
         }
         finally
@@ -3535,7 +3550,7 @@ public sealed partial class MainWindow : AppWindow
         }
         catch (Exception ex)
         {
-            AppendLog($"[plugins] {ex.Message}");
+            AppendLog($"{L.T("[插件]", "[plugins]")} {ex.Message}");
         }
     }
 
@@ -3774,7 +3789,7 @@ public sealed partial class MainWindow : AppWindow
         var doc = editor.Document;
         if (doc is null || !string.Equals(doc.Text, _latestDiagnosticsSnapshot, StringComparison.Ordinal))
         {
-            StatusText.Text = L.T("脚本内容已变更，正在重新诊断后才可应用快速修复。", "Script changed since diagnostics ran; re-diagnosing before Quick-Fix.");
+            StatusText.Text = L.T("脚本内容已变更，正在重新诊断，完成后再应用快速修复。", "Script changed since diagnostics ran — re-running diagnostics before Quick-Fix.");
             ScheduleDiagnostics();
             return;
         }
@@ -3805,7 +3820,7 @@ public sealed partial class MainWindow : AppWindow
         foreach (var d in _latestDiagnostics)
         {
             var fixHint = !string.IsNullOrWhiteSpace(d.QuickFixLabel)
-                ? $"  [Quick-Fix: {d.QuickFixLabel} — right-click badge]"
+                ? L.T($"  [快速修复: {d.QuickFixLabel} — 右键点击诊断徽章]", $"  [Quick-Fix: {d.QuickFixLabel} — right-click badge]")
                 : string.Empty;
             AppendLog($"[{d.Severity.ToUpperInvariant()}] line {d.Line}, col {d.Column}: {d.Message}{fixHint}");
         }
@@ -3835,7 +3850,7 @@ public sealed partial class MainWindow : AppWindow
 
             if (report.HasAnyIssue)
             {
-                AppendLog($"[Preflight] {report.FormatSummary()}");
+                AppendLog($"{L.T("[预检]", "[Preflight]")} {report.FormatSummary(L.IsZh)}");
                 var dlg = new PreflightDialog(report);
                 await dlg.ShowDialog(this);
                 if (dlg.Choice == PreflightChoice.Cancel)
@@ -3864,13 +3879,12 @@ public sealed partial class MainWindow : AppWindow
             {
                 PlatformWindowHelper.TryRestoreAndFocusExternalProcess("FlowEncode");
                 StatusText.Text = string.IsNullOrWhiteSpace(reply)
-                    ? L.T($"已将脚本发送至 FlowEncode ({pipe})。", $"Sent script to FlowEncode ({pipe}).")
+                    ? L.T("已将脚本发送至 FlowEncode。", "Sent script to FlowEncode.")
                     : $"FlowEncode: {reply}";
                 return;
             }
 
-            // FlowEncode is not listening on VSBridge (either closed or running v3.6.0) — launch `FlowEncode.exe <script.vpy>`
-            // directly so FE's AppLaunchActivation loads the script and navigates straight to the Encoding page.
+            // If the FlowEncode IPC pipe is unavailable, fall back to launching FlowEncode with the script path directly.
             var feExe = FeBridgeClient.TryDetectFlowEncodeExecutable();
             if (!string.IsNullOrWhiteSpace(feExe))
             {
@@ -3881,7 +3895,7 @@ public sealed partial class MainWindow : AppWindow
                     SendToFeButton.IsVisible = true;
                     if (FeBridgeClient.TryLaunchWithScript(feExe, handoffPath, PlatformWindowHelper.AllowAnyForegroundActivation))
                     {
-                        // If an existing FE 3.6 instance was already minimized/backgrounded, also restore & focus it after handoff.
+                        // Restore and focus an existing minimized/backgrounded FlowEncode window after handoff.
                         _ = Task.Run(async () =>
                         {
                             await Task.Delay(350).ConfigureAwait(false);
@@ -3899,12 +3913,12 @@ public sealed partial class MainWindow : AppWindow
             {
                 await Clipboard.SetTextAsync(scriptToSend);
                 StatusText.Text = autoFixed
-                    ? L.T($"预检已自动修复并更新编辑器 — 已复制干净压制脚本到剪贴板。", "Preflight auto-fixed in editor — copied clean encode script to clipboard.")
+                    ? L.T("预检已自动修复并更新编辑器 — 已将清理后的压制脚本复制到剪贴板。", "Preflight auto-fixed in editor — copied clean encode script to clipboard.")
                     : L.T("预检通过 — 已复制压制脚本到剪贴板。", "Preflight OK — copied encode script to clipboard.");
             }
             else
             {
-                StatusText.Text = L.T($"预检：{report.FormatSummary()}", $"Preflight: {report.FormatSummary()}");
+                StatusText.Text = L.T($"预检：{report.FormatSummary(L.IsZh)}", $"Preflight: {report.FormatSummary(L.IsZh)}");
             }
         }
         finally
@@ -3984,7 +3998,7 @@ public sealed partial class MainWindow : AppWindow
         }
         catch (Exception ex)
         {
-            ReportError(L.T("桥接指令失败", "Bridge command failed"), ex.Message);
+            ReportError(L.T("外部调用失败", "External command failed"), ex.Message);
         }
     }
 

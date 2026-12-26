@@ -1,7 +1,7 @@
 mod analysis;
 mod autocrop;
-#[cfg(any(test, feature = "bench-m0"))]
-mod bench_m0;
+#[cfg(any(test, feature = "bench-gpu"))]
+mod bench_gpu;
 mod diagnostics;
 mod export;
 mod repair;
@@ -221,9 +221,9 @@ fn isolate_ipc_stdio() {
 }
 
 fn main() {
-    #[cfg(feature = "bench-m0")]
-    if std::env::args().any(|a| a == "--bench-m0" || a == "--bench-gpu") {
-        if let Err(e) = bench_m0::run() {
+    #[cfg(feature = "bench-gpu")]
+    if std::env::args().any(|a| a == "--bench-gpu") {
+        if let Err(e) = bench_gpu::run() {
             eprintln!("GPU verification failed: {e}");
             std::process::exit(1);
         }
@@ -467,6 +467,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 shm_name,
                 shm_capacity,
                 include_all_props,
+                include_histogram,
             } => {
                 let t_all = Instant::now();
                 let key = (generation, output_index, frame_number);
@@ -494,6 +495,11 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     frame.all_props()
                 } else {
                     Vec::new()
+                };
+                let histogram = if include_histogram {
+                    Some(Box::new(analysis::compute_frame_histogram(&frame, &color)))
+                } else {
+                    None
                 };
 
                 let Some(pipe) = gpu.as_mut() else {
@@ -539,6 +545,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                                 color_a: None,
                                 properties,
                                 properties_a: Vec::new(),
+                                histogram,
                             })?;
                         }
                         Err(e) => {
@@ -555,7 +562,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     pipe.reset_external_surface();
                 }
 
-                let want_alpha = view.plane_mode == PlaneViewMode::Alpha || view.alpha_mode != AlphaMode::None;
+                let want_alpha = view.plane_mode == PlaneViewMode::Alpha
+                    || view.plane_mode == PlaneViewMode::SplitPlanes
+                    || view.alpha_mode != AlphaMode::None;
                 let alpha_frame = if want_alpha {
                     fetch_cached_alpha_frame(&session, &mut alpha_cache, generation, output_index, frame_number)
                 } else {
@@ -625,6 +634,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                             color_a: None,
                             properties,
                             properties_a: Vec::new(),
+                            histogram,
                         })?;
                     }
                     Err(e) => {
@@ -660,6 +670,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let alpha = if view.alpha_mode != vsscope_proto::AlphaMode::None
                     || view.plane_mode == vsscope_proto::PlaneViewMode::Alpha
+                    || view.plane_mode == vsscope_proto::PlaneViewMode::SplitPlanes
                 {
                     fetch_cached_alpha_frame(&session, &mut alpha_cache, generation, output_index, frame_number)
                 } else {
@@ -710,6 +721,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 shm_name,
                 shm_capacity,
                 include_all_props,
+                include_histogram,
             } => {
                 let t_all = Instant::now();
                 let t_vs = Instant::now();
@@ -752,6 +764,11 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     Vec::new()
                 };
+                let histogram = if include_histogram {
+                    Some(Box::new(analysis::compute_frame_histogram(&frame_b_ref, &color_b)))
+                } else {
+                    None
+                };
 
                 let Some(pipe) = gpu.as_mut() else {
                     emit(&WorkerResponse::Error {
@@ -776,7 +793,8 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
 
                 let alpha_a = if !slot_a_pinned
                     && (view_a.alpha_mode != vsscope_proto::AlphaMode::None
-                        || view_a.plane_mode == vsscope_proto::PlaneViewMode::Alpha)
+                        || view_a.plane_mode == vsscope_proto::PlaneViewMode::Alpha
+                        || view_a.plane_mode == vsscope_proto::PlaneViewMode::SplitPlanes)
                 {
                     fetch_cached_alpha_frame(&session, &mut alpha_cache, generation, output_a, frame_a)
                 } else {
@@ -784,6 +802,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let alpha_b = if view_b.alpha_mode != vsscope_proto::AlphaMode::None
                     || view_b.plane_mode == vsscope_proto::PlaneViewMode::Alpha
+                    || view_b.plane_mode == vsscope_proto::PlaneViewMode::SplitPlanes
                 {
                     fetch_cached_alpha_frame(&session, &mut alpha_cache, generation, output_b, frame_b)
                 } else {
@@ -894,6 +913,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                             color_a: color_a.map(Box::new),
                             properties: properties_b,
                             properties_a,
+                            histogram,
                         })?;
                     }
                     Err(e) => emit(&WorkerResponse::Error {
@@ -1059,6 +1079,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     };
                     let alpha = if export_view.alpha_mode != AlphaMode::None
                         || export_view.plane_mode == PlaneViewMode::Alpha
+                        || export_view.plane_mode == PlaneViewMode::SplitPlanes
                     {
                         fetch_cached_alpha_frame(&session, &mut alpha_cache, generation, output_index, frame_number)
                     } else {
@@ -1459,7 +1480,7 @@ mod tests {
         for adapter in &adapters {
             let mut gpu =
                 VulkanVideoPipeline::new_for_adapter_index(adapter.index).expect("Vulkan GPU");
-            bench_m0::verify_golden_accuracy(&runtime, &mut gpu)
+            bench_gpu::verify_golden_accuracy(&runtime, &mut gpu)
                 .unwrap_or_else(|e| panic!("Golden accuracy failed on {}: {e}", gpu.gpu_name));
         }
 
@@ -1968,7 +1989,7 @@ b = core.std.BlankClip(width=160, height=120, format=vs.RGB24, length=1, color=[
 a.set_output(0)
 b.set_output(1)
 "#;
-        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "cmp_p2.vpy", None, false)
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "compare_align.vpy", None, false)
             .expect("eval");
         let fa = sess.get_frame(0, 0).expect("fa");
         let fb = sess.get_frame(1, 0).expect("fb");
@@ -2076,7 +2097,7 @@ b.set_output(1)
     }
 
     #[test]
-    fn phase3_diagnostics_wide_align_seeded_sampling_ssim_and_burn_in() {
+    fn diagnostics_wide_align_seeded_sampling_ssim_and_burn_in() {
         let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let runtime = VsRuntime::load(None).expect("load VS");
         let sess = VsScriptSession::new(Arc::clone(&runtime)).expect("session");
@@ -2101,13 +2122,13 @@ class Dummy:
         return self.text.strip()
 missing_clip.set_output(0)
 "#;
-        let diags = diagnostics::diagnose_script(bad_script, "p3.vpy", &plugins);
+        let diags = diagnostics::diagnose_script(bad_script, "diag_test.vpy", &plugins);
         assert!(
             diags.iter().any(|d| d.message.contains("Unknown argument 'lef'") && d.quick_fix_replacement.as_deref() == Some("left")),
             "expected multi-line unknown kwarg Quick-Fix, got: {diags:?}"
         );
         assert!(
-            diags.iter().any(|d| d.message.contains("Odd crop argument 'right=3'") && d.quick_fix_replacement.as_deref() == Some("4")),
+            diags.iter().any(|d| d.message.contains("Odd crop value 'right=3'") && d.quick_fix_replacement.as_deref() == Some("4")),
             "expected odd crop advisory, got: {diags:?}"
         );
         assert!(
@@ -2123,7 +2144,7 @@ missing_clip.set_output(0)
             "expected undefined set_output var warning, got: {diags:?}"
         );
 
-        // 2. Wide temporal align (+65 frames) + Seeded ITSS sampling with min_spacing & exclude_frames + SSIM worst scan
+        // 2. Wide temporal align (+65 frames) + seeded stratified sampling with min_spacing & exclude_frames + SSIM worst scan
         let script = r#"
 import vapoursynth as vs
 core = vs.core
@@ -2133,7 +2154,7 @@ shifted = core.std.BlankClip(seq, length=65) + seq
 seq.set_output(0)
 shifted.set_output(1)
 "#;
-        let sess2 = VsScriptSession::evaluate(Arc::clone(&runtime), script, "p3_align.vpy", None, false).expect("eval");
+        let sess2 = VsScriptSession::evaluate(Arc::clone(&runtime), script, "wide_align.vpy", None, false).expect("eval");
         let aligned = analysis::align_clips(&sess2, 0, 1, 50, 100, 4).expect("wide align");
         assert_eq!(aligned.frame_offset_b, 65, "expected +65 frame offset");
 
@@ -2166,7 +2187,7 @@ shifted.set_output(1)
         for px in rgba.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
-        let tmp = std::env::temp_dir().join("vsscope_p3_burn.png");
+        let tmp = std::env::temp_dir().join("vsscope_test_burn.png");
         let (pw, ph) = export::write_rgba8_png_cropped(&rgba, 160, 90, &tmp, None, Some("SRC | #42 | B")).expect("burn png");
         assert_eq!((pw, ph), (160, 90));
         let bytes = std::fs::read(&tmp).expect("read burn png");
@@ -2175,7 +2196,7 @@ shifted.set_output(1)
     }
 
     #[test]
-    fn redteam_regressions_props_autocrop_float_chroma_hdr_and_diagnostics() {
+    fn regressions_props_autocrop_float_chroma_hdr_and_diagnostics() {
         let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let runtime = VsRuntime::load(None).expect("load VS");
 
@@ -2250,5 +2271,67 @@ clip_d.set_output(0)
             diags.is_empty(),
             "tuple/list unpacking and multi-module import must produce 0 diagnostics, got: {diags:?}"
         );
+    }
+
+    #[test]
+    fn split_planes_and_histogram_work_for_yuv_and_rgb() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let runtime = VsRuntime::load(None).expect("load VS");
+        let mut pipe = VulkanVideoPipeline::new(None).expect("vulkan pipeline");
+
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+# Output 0: YUV420P8 with distinct Y=200, U=64, V=220 and full alpha=128
+yuv = core.std.BlankClip(width=64, height=64, format=vs.YUV420P8, length=1, color=[200, 64, 220])
+alpha = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=1, color=[128])
+yuv.set_output(0, alpha=alpha)
+
+# Output 1: YUV420P8 with under-legal (10) left half and over-legal (245) right half
+low = core.std.BlankClip(width=32, height=64, format=vs.YUV420P8, length=1, color=[10, 128, 128])
+high = core.std.BlankClip(width=32, height=64, format=vs.YUV420P8, length=1, color=[245, 128, 128])
+oob = core.std.StackHorizontal([low, high]).std.SetFrameProps(_Range=0)
+oob.set_output(1)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "split_hist.vpy", None, false)
+            .expect("eval split_hist");
+
+        // 1. Verify SplitPlanes renders 4 distinct quadrants (Y=200, U=64, V=220, Alpha=128)
+        let f0 = sess.get_frame(0, 0).expect("f0");
+        let a0 = sess.get_alpha_frame(0, 0).expect("a0").expect("alpha frame present");
+        let c0 = f0.color_props();
+        let split_view = vsscope_proto::RenderViewParams {
+            plane_mode: PlaneViewMode::SplitPlanes,
+            dither_mode: vsscope_proto::DitherMode::None,
+            ..Default::default()
+        };
+        let (w, h, rgba) = pipe
+            .render_frame_export_rgba(&f0, Some(&a0), &c0, &split_view)
+            .expect("render split planes");
+        assert_eq!((w, h), (64, 64));
+        let px = |x: u32, y: u32| rgba[((y * w + x) * 4) as usize];
+        // Q0 (top-left): Y ~= 200
+        assert!((px(16, 16) as i32 - 200).abs() <= 2, "Q0 Y got {}", px(16, 16));
+        // Q1 (top-right): U ~= 64
+        assert!((px(48, 16) as i32 - 64).abs() <= 2, "Q1 U got {}", px(48, 16));
+        // Q2 (bottom-left): V ~= 220
+        assert!((px(16, 48) as i32 - 220).abs() <= 2, "Q2 V got {}", px(16, 48));
+        // Q3 (bottom-right): Alpha ~= 128
+        assert!((px(48, 48) as i32 - 128).abs() <= 2, "Q3 Alpha got {}", px(48, 48));
+
+        // 2. Verify histogram detects 50% under-legal (<16) and 50% over-legal (>235)
+        let f1 = sess.get_frame(1, 0).expect("f1");
+        let c1 = f1.color_props();
+        let hist = analysis::compute_frame_histogram(&f1, &c1);
+        assert!(!hist.is_rgb);
+        assert!(!hist.is_gray);
+        assert!(!hist.is_full_range);
+        assert_eq!(hist.bins_p0.len(), 256);
+        assert_eq!(hist.bins_p1.len(), 256);
+        assert_eq!(hist.bins_p2.len(), 256);
+        assert_eq!(hist.bins_p0[10], 32 * 64);
+        assert_eq!(hist.bins_p0[245], 32 * 64);
+        assert!((hist.under_legal_pct - 50.0).abs() < 0.1, "under={}", hist.under_legal_pct);
+        assert!((hist.over_legal_pct - 50.0).abs() < 0.1, "over={}", hist.over_legal_pct);
     }
 }

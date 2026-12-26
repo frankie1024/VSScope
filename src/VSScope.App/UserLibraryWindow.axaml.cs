@@ -40,8 +40,8 @@ public sealed partial class UserLibraryWindow : Window
         LblSnipVar.Text = L.T("输出变量", "Output Var");
         LblSnipImport.Text = L.T("导入语句", "Import Line");
         SnippetNameBox.Watermark = L.T("例如：自定义去色带", "e.g. Custom Deband");
-        SnippetVarBox.Watermark = L.T("可选，例如 deband", "optional, e.g. deband");
-        SnippetImportBox.Watermark = L.T("可选，例如 import vsdeband as vsd", "optional, e.g. import vsdeband as vsd");
+        SnippetVarBox.Watermark = L.T("可选，例如 deband", "Optional, e.g. deband");
+        SnippetImportBox.Watermark = L.T("可选，例如 import vsdeband as vsd", "Optional, e.g. import vsdeband as vsd");
         SaveSnippetBtn.Content = L.T("保存片段", "Save Snippet");
         InsertSnippetBtn.Content = L.T("保存并插入", "Save & Insert");
 
@@ -49,11 +49,11 @@ public sealed partial class UserLibraryWindow : Window
         PinTemplateBtn.Content = L.T("置顶", "Pin");
         DeleteTemplateBtn.Content = L.T("删除", "Delete");
         LblTplName.Text = L.T("名称", "Name");
-        TemplateNameBox.Watermark = L.T("例如：动漫 1080p 模板", "e.g. Anime 1080p Base");
+        TemplateNameBox.Watermark = L.T("例如：动画 1080p 基准模板", "e.g. Anime 1080p Base Template");
         TemplateContentBox.Watermark = L.T("完整的 VapourSynth 脚本模板...", "Full VapourSynth script template...");
         FromCurrentBtn.Content = L.T("载入当前脚本", "From Current Script");
         SaveTemplateBtn.Content = L.T("保存模板", "Save Template");
-        OpenTemplateBtn.Content = L.T("新建标签打开", "Open as New Tab");
+        OpenTemplateBtn.Content = L.T("保存并在新标签打开", "Save & Open in New Tab");
         CloseBtn.Content = L.T("关闭", "Close");
         RefreshLists();
     }

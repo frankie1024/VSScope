@@ -49,9 +49,9 @@ public sealed partial class SettingsWindow : Window
 
         SecPreviewText.Text = L.T("预览与渲染", "Preview & Rendering");
         LblDisplayScaling.Text = L.T("显示缩放算法", "Display Scaling Kernel");
-        DisplayScalingAutoItem.Content = L.T("自动（放大最近邻 / 缩小双线性）", "Auto (Nearest ≥100%, Bilinear <100%)");
-        DisplayScalingNearestItem.Content = L.T("Nearest Neighbor（最近邻）", "Nearest Neighbor");
-        DisplayScalingBilinearItem.Content = L.T("Bilinear（双线性）", "Bilinear");
+        DisplayScalingAutoItem.Content = L.T("自动（≥100% 最近邻 / <100% 双线性）", "Auto (Nearest ≥100%, Bilinear <100%)");
+        DisplayScalingNearestItem.Content = L.T("最近邻 (Nearest Neighbor)", "Nearest Neighbor");
+        DisplayScalingBilinearItem.Content = L.T("双线性 (Bilinear)", "Bilinear");
         LblOutputSyncMode.Text = L.T("切换输出帧同步", "Output Switch Sync");
         OutputSyncFrameItem.Content = L.T("按帧号同步", "Sync by Frame #");
         OutputSyncTimeItem.Content = L.T("按时间戳同步", "Sync by Timestamp");
@@ -61,23 +61,29 @@ public sealed partial class SettingsWindow : Window
         SnapshotTemplateBox.Watermark = SnapshotPathHelper.DefaultTemplate;
         ToolTip.SetTip(SnapshotTemplateBox, L.T("可用变量：{scriptName} {output} {frame} {time} {ext}", "Tokens: {scriptName} {output} {frame} {time} {ext}"));
         LblChroma.Text = L.T("色度升采样算法", "Chroma Upsampling Kernel");
+        ChromaPointItem.Content = "Point";
+        ChromaBilinearItem.Content = "Bilinear";
+        ChromaBicubicItem.Content = "Bicubic (Mitchell)";
+        ChromaSpline36Item.Content = "Spline36";
         LblDither.Text = L.T("8-bit 输出抖动", "8-bit Output Dithering");
         DitherOrderedItem.Content = L.T("有序 4×4 抖动（推荐）", "Ordered 4×4 (Recommended)");
-        DitherNoneItem.Content = L.T("关闭（四舍五入）", "None (Round)");
+        DitherNoneItem.Content = L.T("无抖动（就近舍入）", "None (Round)");
         LblTargetNits.Text = L.T("默认 HDR 目标峰值 (nits)", "Default HDR Target Peak (nits)");
         LblCacheBudget.Text = L.T("帧缓存上限 (MB)", "Frame Cache Limit (MB)");
 
         SecFeText.Text = L.T("外部编码器联动", "External Encoder Integration");
         SecRuntimeText.Text = L.T("Python 与 VapourSynth 运行时", "Python & VapourSynth Runtime");
         LblVsLib.Text = L.T("VSScript 库路径", "VSScript Library");
+        var defaultVsLibName = OperatingSystem.IsWindows() ? "vsscript.dll" : "libvapoursynth-script.so";
+        var defaultPythonName = OperatingSystem.IsWindows() ? "python.exe" : "python3";
         VsLibPathBox.Watermark = !string.IsNullOrWhiteSpace(_activeVsLibPath)
             ? L.T($"自动检测：{_activeVsLibPath}", $"Auto: {_activeVsLibPath}")
-            : L.T("留空则自动搜索 vsscript.dll", "Leave empty to auto-detect vsscript.dll");
+            : L.T($"留空则自动搜索 {defaultVsLibName}", $"Leave empty to auto-detect {defaultVsLibName}");
         LblPythonExe.Text = L.T("Python 路径", "Python Path");
-        PythonExePathBox.Watermark = L.T("可选：便携版 python.exe 路径", "Optional: portable python.exe path");
+        PythonExePathBox.Watermark = L.T($"可选：自定义 {defaultPythonName} 路径", $"Optional: custom {defaultPythonName} path");
         BrowseVsLibBtn.Content = L.T("浏览...", "Browse...");
         BrowsePythonBtn.Content = L.T("浏览...", "Browse...");
-        GenerateStubBtn.Content = L.T("生成 vapoursynth.pyi 类型提示", "Generate vapoursynth.pyi Stub");
+        GenerateStubBtn.Content = L.T("生成 vapoursynth.pyi 类型存根", "Generate vapoursynth.pyi Stub");
         RuntimeHintText.Text = L.T("修改运行时路径并保存后将自动重启预览引擎。", "Changing runtime paths restarts the preview engine on Save.");
         SecFileAssocText.Text = L.T("系统文件关联（当前用户，免管理员权限）", "File Association (Current User, No Admin)");
         ShowSendToFeCheck.Content = L.T("启用 FlowEncode 联动（在工具栏显示 F9 压制按钮）", "Enable FlowEncode integration (show Encode F9 button)");
@@ -150,11 +156,11 @@ public sealed partial class SettingsWindow : Window
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = L.T("选择 vsscript.dll / libvapoursynth-script", "Select vsscript library"),
+                Title = L.T("选择 VSScript 动态库", "Select VSScript Library"),
                 AllowMultiple = false,
                 FileTypeFilter =
                 [
-                    new FilePickerFileType("VSScript Library") { Patterns = ["vsscript.dll", "*.dll", "*.so*"] },
+                    new FilePickerFileType(L.T("VSScript 动态库", "VSScript Library")) { Patterns = ["vsscript.dll", "*.dll", "*.so*"] },
                     FilePickerFileTypes.All
                 ]
             });
@@ -173,11 +179,11 @@ public sealed partial class SettingsWindow : Window
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = L.T("选择 python.exe", "Select python executable"),
+                Title = L.T("选择 Python 可执行文件", "Select Python Executable"),
                 AllowMultiple = false,
                 FileTypeFilter =
                 [
-                    new FilePickerFileType("Python Executable") { Patterns = ["python*.exe", "python*"] },
+                    new FilePickerFileType(L.T("Python 可执行文件", "Python Executable")) { Patterns = ["python*.exe", "python*"] },
                     FilePickerFileTypes.All
                 ]
             });
@@ -214,7 +220,7 @@ public sealed partial class SettingsWindow : Window
             ? L.T("已关联 .vpy — 在资源管理器双击 .vpy 文件可直接打开编辑与预览。", "Associated — double-clicking .vpy files in Explorer opens VSScope.")
             : L.T("未关联 — 启用后双击 .vpy 文件将直接用 VSScope 打开并显示专属图标。", "Not associated — enable to open .vpy files directly on double-click."));
         ToggleVpyAssocBtn.Content = associated
-            ? L.T("取消 .vpy 关联", "Unregister .vpy")
+            ? L.T("取消 .vpy 关联", "Remove .vpy Association")
             : L.T("关联 .vpy 文件", "Associate .vpy");
     }
 

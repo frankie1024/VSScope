@@ -99,11 +99,12 @@ public sealed class WorkbenchCoreTests
     public void VideoMetrics_FormatsTimecodeSarAndColorSummary()
     {
         Assert.Equal("00:00:01.001", VideoMetrics.FormatTimecode(24, 24000, 1001));
+        Assert.Equal("VFR", VideoMetrics.FormatFps(0, 0));
         Assert.Equal(1.185, VideoMetrics.ComputeSarRatio(32, 27), precision: 3);
 
         var hdr = new FrameColorProps(9, 0, 16, 9, 2, 0, 1, 1, "B", 1000f, 400f, 1000f, 0.005f, true);
         var summary = VideoMetrics.FormatColorSummary(hdr, 3840, 2160, isRgb: false);
-        Assert.Contains("BT.2020ncl", summary);
+        Assert.Contains("BT.2020 NCL", summary);
         Assert.Contains("PQ", summary);
         Assert.Contains("Top-Left", summary);
         Assert.Contains("DV RPU", summary);
@@ -445,18 +446,19 @@ public sealed class WorkbenchCoreTests
         var crop1 = SmartScriptEditor.ApplyCrop(baseScript, 0, new CropRect(0, 0, 140, 140));
         Assert.False(crop1.UpdatedInPlace);
         Assert.Equal("cropped", crop1.ResolvedVariableName);
-        Assert.Contains("cropped = core.std.CropRel(flt, left=0, right=0, top=140, bottom=140)", crop1.UpdatedScript);
+        Assert.Contains("cropped = core.std.Crop(flt, top=140, bottom=140)", crop1.UpdatedScript);
         Assert.Contains("set_output(cropped, \"Filtered\")", crop1.UpdatedScript);
 
-        var crop2 = SmartScriptEditor.ApplyCrop(crop1.UpdatedScript, 0, new CropRect(2, 2, 138, 138));
+        // Cumulative merge: applying an additional (2, 2, 4, 4) crop on the already-cropped output merges into one std.Crop
+        var crop2 = SmartScriptEditor.ApplyCrop(crop1.UpdatedScript, 0, new CropRect(2, 2, 4, 4));
         Assert.True(crop2.UpdatedInPlace);
-        Assert.Contains("cropped = core.std.CropRel(flt, left=2, right=2, top=138, bottom=138)", crop2.UpdatedScript);
+        Assert.Contains("cropped = core.std.Crop(flt, left=2, right=2, top=144, bottom=144)", crop2.UpdatedScript);
         Assert.DoesNotContain("top=140", crop2.UpdatedScript);
 
         var cropAbs = SmartScriptEditor.ApplyCrop(crop2.UpdatedScript, 0, new CropRect(4, 4, 140, 140), isAbsolute: true, clipWidth: 1920, clipHeight: 1080);
         Assert.True(cropAbs.UpdatedInPlace);
         Assert.Contains("cropped = core.std.CropAbs(flt, width=1912, height=800, left=4, top=140)", cropAbs.UpdatedScript);
-        Assert.DoesNotContain("CropRel", cropAbs.UpdatedScript);
+        Assert.DoesNotContain("std.Crop(", cropAbs.UpdatedScript);
 
         var aligned = SmartScriptEditor.ApplyAlignment(baseScript, 0, frameOffset: 2, shiftX: -0.5, shiftY: 0.25);
         Assert.Contains("aligned = flt[2:]", aligned.UpdatedScript);
@@ -655,15 +657,15 @@ public sealed class WorkbenchCoreTests
         Assert.True(RepairScriptBuilder.HasRepairableFindings(report));
 
         var withFb = RepairScriptBuilder.ApplyRepair(script, 0, report, useFillBorders: true);
-        Assert.Contains("core.std.CropRel(src, left=0, right=0, top=8, bottom=8)", withFb.UpdatedScript);
-        Assert.Contains("core.fb.FillBorders(repaired, left=2, right=0, top=1, bottom=0, mode=\"fixborders\")", withFb.UpdatedScript);
+        Assert.Contains("core.std.Crop(src, top=8, bottom=8)", withFb.UpdatedScript);
+        Assert.Contains("core.fb.FillBorders(repaired, left=2, right=0, top=1, bottom=0, mode=\"fillmargins\")", withFb.UpdatedScript);
         Assert.Contains("repaired.set_output()", withFb.UpdatedScript);
 
         var withoutFb420 = RepairScriptBuilder.ApplyRepair(script, 0, report, useFillBorders: false, subsamplingW: 1, subsamplingH: 1);
-        Assert.Contains("core.std.CropRel(src, left=2, right=0, top=10, bottom=8)", withoutFb420.UpdatedScript);
+        Assert.Contains("core.std.Crop(src, left=2, top=10, bottom=8)", withoutFb420.UpdatedScript);
 
         var withoutFb444 = RepairScriptBuilder.ApplyRepair(script, 0, report, useFillBorders: false, subsamplingW: 0, subsamplingH: 0);
-        Assert.Contains("core.std.CropRel(src, left=2, right=0, top=9, bottom=8)", withoutFb444.UpdatedScript);
+        Assert.Contains("core.std.Crop(src, left=2, top=9, bottom=8)", withoutFb444.UpdatedScript);
 
         FramePropertyEntry[] propsA = [new("_Matrix", "1"), new("_PictType", "I"), new("_Range", "0")];
         FramePropertyEntry[] propsB = [new("_Matrix", "1"), new("_PictType", "B"), new("_Transfer", "1")];
@@ -1000,7 +1002,7 @@ public sealed class WorkbenchCoreTests
     }
 
     [Fact]
-    public void Phase2_PreviewStepSize_And_QuickCompareWrapper()
+    public void PreviewStepSize_And_QuickCompareWrapper()
     {
         // 1. PreviewStepSize preserves independent Frame vs Seconds values & converts with FPS
         var step = new PreviewStepSize();
@@ -1045,7 +1047,7 @@ public sealed class WorkbenchCoreTests
     }
 
     [Fact]
-    public void Phase3_DpapiAuth_SlowPicsMeta_RepairWizard_StubGen_And_Mpls()
+    public void SlowPicsAuth_Meta_RepairWizard_StubGen_And_Mpls()
     {
         // 1. SlowPicsAuthStore DPAPI round-trip (no plaintext password on disk)
         var authPath = Path.Combine(Path.GetTempPath(), $"vsscope_auth_{Guid.NewGuid():N}.json");
@@ -1088,25 +1090,27 @@ public sealed class WorkbenchCoreTests
         Assert.Equal("anime", payload["tags[0]"]);
         Assert.Equal("1080p", payload["tags[1]"]);
 
-        // 3. Repair Wizard: edgefixer.Continuity + QTGMC + AA + Deband (multi-line imports must NOT duplicate!)
+        // 3. Repair Wizard: edgefixer.Continuity + QTempGaussMC + based_aa(EEDI3) + f3k_deband (multi-line imports must NOT duplicate!)
         const string baseScript = "import vapoursynth as vs\ncore = vs.core\nsrc = core.std.BlankClip()\nsrc.set_output(0)\n";
         var edgeReport = new DirtyEdgeReport(new CropRect(0, 0, 8, 8), 2, 2, 1, 1, 0.95, 24, "dirty");
         var wizOpts = new RepairWizardOptions(
             edgeReport,
             DirtyEdgeRepairMode.EdgeFixerContinuity,
             RepairAaPreset.Eedi3,
-            RepairDebandPreset.NeoF3kdb,
+            RepairDebandPreset.F3kDeband,
             RepairDeinterlacePreset.Qtgmc);
         var wiz = RepairScriptBuilder.ApplyWizard(baseScript, 0, wizOpts);
-        Assert.Contains("import havsfunc as haf", wiz.UpdatedScript);
-        Assert.Contains("from vsaa import Eedi3", wiz.UpdatedScript);
+        Assert.Contains("from vsdeinterlace import QTempGaussMC", wiz.UpdatedScript);
+        Assert.Contains("from vsaa import EEDI3, NNEDI3, based_aa", wiz.UpdatedScript);
+        Assert.Contains("from vsdeband import f3k_deband", wiz.UpdatedScript);
+        Assert.Contains("QTempGaussMC().deinterlace(src, tff=True)", wiz.UpdatedScript);
         Assert.Contains("core.edgefixer.Continuity(repaired, left=2, top=1, right=2, bottom=1)", wiz.UpdatedScript);
-        Assert.Contains("Eedi3().aa(repaired)", wiz.UpdatedScript);
-        Assert.Contains("core.neo_f3kdb.Deband(repaired", wiz.UpdatedScript);
-        // Re-applying wizard must NOT duplicate either import line
+        Assert.Contains("based_aa(repaired, rfactor=2.0, supersampler=NNEDI3(), antialiaser=EEDI3())", wiz.UpdatedScript);
+        Assert.Contains("f3k_deband(repaired, radius=16, thr=[144, 96, 96], grain=0)", wiz.UpdatedScript);
+        // Re-applying wizard must NOT duplicate import lines
         var wiz2 = RepairScriptBuilder.ApplyWizard(wiz.UpdatedScript, 0, wizOpts);
-        Assert.Equal(1, wiz2.UpdatedScript.Split("import havsfunc as haf").Length - 1);
-        Assert.Equal(1, wiz2.UpdatedScript.Split("from vsaa import Eedi3").Length - 1);
+        Assert.Equal(1, wiz2.UpdatedScript.Split("from vsdeinterlace import QTempGaussMC").Length - 1);
+        Assert.Equal(1, wiz2.UpdatedScript.Split("from vsaa import EEDI3, NNEDI3, based_aa").Length - 1);
 
         // 4. VapourSynthStubGenerator generates typed vapoursynth.pyi for both Core and bound VideoNode
         PluginDescriptor[] fakePlugins =
@@ -1124,12 +1128,21 @@ public sealed class WorkbenchCoreTests
         Assert.Contains("std: _BoundPlugin_std", stub);
         Assert.Contains("std: _Plugin_std", stub);
 
-        // 5. BuiltInSnippets dependency check + localization
-        var debandSnippet = UserLibraryStore.BuiltInSnippets.First(s => s.Id == "builtin-deband");
+        // 5. BuiltInSnippets dependency check + localization + parameter guide comments
+        var debandSnippet = UserLibraryStore.BuiltInSnippets.First(s => s.Id == "builtin-deband-placebo");
         Assert.False(string.IsNullOrWhiteSpace(debandSnippet.NameZh));
+        Assert.False(string.IsNullOrWhiteSpace(debandSnippet.GuideZh));
+        Assert.False(string.IsNullOrWhiteSpace(debandSnippet.GuideEn));
+        Assert.All(UserLibraryStore.BuiltInSnippets, s =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(s.GuideZh));
+            Assert.False(string.IsNullOrWhiteSpace(s.GuideEn));
+        });
+        var withComment = UserLibraryStore.ApplySnippet(baseScript, debandSnippet, isChinese: true);
+        Assert.Contains("# libplacebo 去色带：", withComment.UpdatedScript);
         var missing = UserLibraryStore.GetMissingPlugins(debandSnippet, new HashSet<string>(["std", "resize"]));
-        Assert.Equal(["neo_f3kdb"], missing);
-        Assert.Empty(UserLibraryStore.GetMissingPlugins(debandSnippet, new HashSet<string>(["std", "neo_f3kdb"])));
+        Assert.Equal(["placebo"], missing);
+        Assert.Empty(UserLibraryStore.GetMissingPlugins(debandSnippet, new HashSet<string>(["std", "placebo"])));
 
         // 6. Blu-ray MPLS binary playlist parser
         var bdRoot = Path.Combine(Path.GetTempPath(), $"vsscope_bdmv_{Guid.NewGuid():N}");
@@ -1174,7 +1187,7 @@ public sealed class WorkbenchCoreTests
     }
 
     [Fact]
-    public void HolisticRedTeam_Regressions_CoreAndEditors()
+    public void CoreAndEditors_EdgeCaseRegressions()
     {
         // 1. ScriptCleanupHelper: FrameInfo functional unwrap, multi-line vsview import, comment in if is_preview,
         //    existing method set_output(0), and parenthesization of binary expressions.
@@ -1250,12 +1263,13 @@ public sealed class WorkbenchCoreTests
         Assert.Contains("clip = core.std.CropRel(clip, left=2, right=2)", cropAfterResize.UpdatedScript);
         Assert.Contains("cropped = core.std.CropAbs(clip, width=1272, height=720, left=4, top=0)", cropAfterResize.UpdatedScript);
 
-        // 4. RepairScriptBuilder respects existing `import havsfunc as hf` alias
-        const string hfScript = "import vapoursynth as vs\nimport havsfunc as hf\ncore = vs.core\nsrc = core.std.BlankClip()\nsrc.set_output(0)\n";
-        var qtgmcRes = RepairScriptBuilder.ApplyWizard(
-            hfScript, 0, new RepairWizardOptions(null, DirtyEdgeRepairMode.CropOnly, Deinterlace: RepairDeinterlacePreset.Qtgmc));
-        Assert.Contains("hf.QTGMC(", qtgmcRes.UpdatedScript);
-        Assert.DoesNotContain("haf.QTGMC(", qtgmcRes.UpdatedScript);
+        // 4. RepairScriptBuilder respects existing `import awsmfunc as af` alias for AwsmfuncBbmod
+        const string afScript = "import vapoursynth as vs\nimport awsmfunc as af\ncore = vs.core\nsrc = core.std.BlankClip()\nsrc.set_output(0)\n";
+        var bbRep = new DirtyEdgeReport(new CropRect(0, 0, 0, 0), 0, 0, 2, 2, 0.95, 12, "dirty");
+        var bbRes = RepairScriptBuilder.ApplyWizard(
+            afScript, 0, new RepairWizardOptions(bbRep, DirtyEdgeRepairMode.AwsmfuncBbmod));
+        Assert.Contains("af.bbmod(", bbRes.UpdatedScript);
+        Assert.DoesNotContain("awf.bbmod(", bbRes.UpdatedScript);
 
         // 5. Bypass/unbypass managed FrameInfo guard + BuildNodeCompareScript line shift after A/B compare
         const string baseTwo = "import vapoursynth as vs\ncore = vs.core\nsrc = core.std.BlankClip()\nflt = src.std.BoxBlur()\nflt.set_output(0)\n";
@@ -1576,5 +1590,142 @@ public sealed class WorkbenchCoreTests
         {
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void FramePropsSemanticGrouping_And_SceneRangeQpfileImportExport_WorkAsExpected()
+    {
+        // 1. Semantic formatting & categorized grouping (vsview-frameprops-extended parity)
+        FramePropertyEntry[] props =
+        [
+            new("_Matrix", "1"),
+            new("_Transfer", "16"),
+            new("_Primaries", "9"),
+            new("_Range", "0"),
+            new("_ColorRange", "0"),
+            new("_ChromaLocation", "2"),
+            new("_FieldBased", "0"),
+            new("_PictType", "I"),
+            new("_Combed", "1"),
+            new("ContentLightLevelMax", "1000"),
+            new("PlaneStatsAverage", "0.42"),
+            new("CustomTag", "abc")
+        ];
+
+        var grouped = FramePropsHelper.BuildGroupedItems(props, null, onlyDiffs: false, searchQuery: null, isChinese: false);
+        Assert.Contains(grouped, i => i.IsHeader && i.Category == FramePropCategory.ColorHdr);
+        Assert.Contains(grouped, i => i.IsHeader && i.Category == FramePropCategory.FrameTiming);
+        Assert.Contains(grouped, i => i.IsHeader && i.Category == FramePropCategory.InterlacingScene);
+        Assert.Contains(grouped, i => i.IsHeader && i.Category == FramePropCategory.QualityMetrics);
+        Assert.Contains(grouped, i => i.IsHeader && i.Category == FramePropCategory.Other);
+        Assert.Contains(grouped, i => !i.IsHeader && i.Text.Contains("BT.709"));
+        Assert.Contains(grouped, i => !i.IsHeader && i.Text.Contains("PQ / ST 2084"));
+        Assert.Contains(grouped, i => !i.IsHeader && i.Text.StartsWith("_Range =", StringComparison.Ordinal) && i.Text.Contains("Limited / TV"));
+        Assert.Contains(grouped, i => !i.IsHeader && i.Text.StartsWith("_ColorRange =", StringComparison.Ordinal) && i.Text.Contains("Full / PC, legacy"));
+        Assert.Contains(grouped, i => !i.IsHeader && i.Text.Contains("1000 nits"));
+        Assert.Contains(grouped, i => !i.IsHeader && i.IsAlert && i.Text.Contains("(Combed)"));
+
+        var groupedZh = FramePropsHelper.BuildGroupedItems(props, null, onlyDiffs: false, searchQuery: null, isChinese: true);
+        Assert.Contains(groupedZh, i => i.IsHeader && i.Text.Contains("交错与场景切换"));
+        Assert.Contains(groupedZh, i => !i.IsHeader && i.IsAlert && i.Text.Contains("存在拉丝"));
+        Assert.Contains(groupedZh, i => !i.IsHeader && i.Text.Contains("有限范围 / TV"));
+
+        // Searching by semantic label finds the underlying property
+        var searchPq = FramePropsHelper.BuildGroupedItems(props, null, onlyDiffs: false, searchQuery: "2084");
+        Assert.Contains(searchPq, i => !i.IsHeader && i.Text.StartsWith("_Transfer", StringComparison.Ordinal));
+
+        // 2. Named SceneRanges + qpfile export + universal import parser
+        SceneRange[] namedRanges =
+        [
+            SceneRangeHelper.Normalize(0, 2159, "OP"),
+            SceneRangeHelper.Normalize(2160, 5000, "Part A"),
+            SceneRangeHelper.Normalize(5001, 5200)
+        ];
+        Assert.StartsWith("OP  0..2159", namedRanges[0].Label);
+        Assert.StartsWith("5001..5200", namedRanges[2].Label);
+
+        var qp = SceneRangeHelper.BuildQpfile(namedRanges);
+        Assert.Equal($"0 I -1{Environment.NewLine}2160 I -1{Environment.NewLine}5001 I -1", qp);
+
+        // Parse qpfile back into ranges using maxFrame
+        var fromQp = SceneRangeHelper.ParseSceneText(qp, maxFrame: 5200);
+        Assert.Equal(3, fromQp.Count);
+        Assert.Equal((0u, 2159u), (fromQp[0].StartFrame, fromQp[0].EndFrame));
+        Assert.Equal((2160u, 5000u), (fromQp[1].StartFrame, fromQp[1].EndFrame));
+        Assert.Equal((5001u, 5200u), (fromQp[2].StartFrame, fromQp[2].EndFrame));
+
+        // Round-trip named scene list
+        var namedList = SceneRangeHelper.BuildNamedSceneList(namedRanges);
+        var fromNamed = SceneRangeHelper.ParseSceneText(namedList);
+        Assert.Equal(3, fromNamed.Count);
+        Assert.Equal("OP", fromNamed[0].Name);
+        Assert.Equal("Part A", fromNamed[1].Name);
+        Assert.Null(fromNamed[2].Name);
+
+        // Parse replace_ranges Python snippet
+        var fromPy = SceneRangeHelper.ParseSceneText("clip = replace_ranges(clip, flt, [(100, 200), (500, 650)])");
+        Assert.Equal(2, fromPy.Count);
+        Assert.Equal((100u, 200u), (fromPy[0].StartFrame, fromPy[0].EndFrame));
+        Assert.Equal((500u, 650u), (fromPy[1].StartFrame, fromPy[1].EndFrame));
+
+        // Parse x264/x265 zones
+        var fromZones = SceneRangeHelper.ParseSceneText("100,200,b=0.8/500,600,q=16");
+        Assert.Equal(2, fromZones.Count);
+        Assert.Equal("b=0.8", fromZones[0].Name);
+
+        // Parse Av1an zones (exclusive end frame)
+        var fromAv1an = SceneRangeHelper.ParseSceneText("100 201 svt-av1 --crf 18\n500 601 svt-av1 --crf 14");
+        Assert.Equal(2, fromAv1an.Count);
+        Assert.Equal((100u, 200u), (fromAv1an[0].StartFrame, fromAv1an[0].EndFrame));
+        Assert.Equal((500u, 600u), (fromAv1an[1].StartFrame, fromAv1an[1].EndFrame));
+    }
+
+    [Fact]
+    public void SmartScriptEditor_CumulativeCropMergesUpstreamAcrossSameResFilters()
+    {
+        // Real-world script with upstream std.Crop(20) followed by FillBorders + awf.zresize edgefix + depth
+        const string script = """
+            import awsmfunc as awf
+            from vstools import DitherType, core, depth
+            import vapoursynth as vs
+            core = vs.core
+
+            file = r"F:\yp\forgotten\00800 PID 4113.avc"
+            src = core.lsmas.LWLibavSource(file)
+            resized = core.std.Crop(src, top=20, bottom=20)
+            filtered = resized.fb.FillBorders(top=1, bottom=1, mode="fillmargins")
+            resized = awf.zresize(filtered, top=1, bottom=1)
+            src10 = depth(resized, 10, dither_type=DitherType.ERROR_DIFFUSION)
+            src10.set_output()
+            """;
+
+        // Applying an additional (0, 0, 22, 22) crop merges directly into `resized = core.std.Crop(src, top=42, bottom=42)`
+        var merged = SmartScriptEditor.ApplyCrop(script, 0, new CropRect(0, 0, 22, 22));
+        Assert.True(merged.UpdatedInPlace);
+        Assert.Equal("resized", merged.ResolvedVariableName);
+        Assert.Contains("resized = core.std.Crop(src, top=42, bottom=42)", merged.UpdatedScript);
+        Assert.DoesNotContain("CropRel", merged.UpdatedScript);
+        Assert.Contains("src10.set_output()", merged.UpdatedScript);
+        // Must remain exactly ONE crop call in the entire script
+        Assert.Single(merged.UpdatedScript.Split('\n'), l => l.Contains("std.Crop"));
+
+        // Legacy CropRel is also cleanly accumulated and normalized to core.std.Crop
+        const string legacyScript = """
+            import vapoursynth as vs
+            core = vs.core
+            src = core.lsmas.LWLibavSource(r"a.avc")
+            cropped = core.std.CropRel(src, left=0, right=0, top=138, bottom=138)
+            cropped.set_output()
+            """;
+        var mergedLegacy = SmartScriptEditor.ApplyCrop(legacyScript, 0, new CropRect(0, 0, 2, 2));
+        Assert.True(mergedLegacy.UpdatedInPlace);
+        Assert.Contains("cropped = core.std.Crop(src, top=140, bottom=140)", mergedLegacy.UpdatedScript);
+        Assert.DoesNotContain("CropRel", mergedLegacy.UpdatedScript);
+
+        // RepairScriptBuilder also merges detected border delta into existing upstream std.Crop without duplicate Crop
+        var rep = new DirtyEdgeReport(new CropRect(0, 0, 4, 4), 0, 0, 1, 1, 0.95, 12, "Crop+Dirty");
+        var repaired = RepairScriptBuilder.ApplyRepair(script, 0, rep, DirtyEdgeRepairMode.FillBorders);
+        Assert.Contains("resized = core.std.Crop(src, top=24, bottom=24)", repaired.UpdatedScript);
+        Assert.Single(repaired.UpdatedScript.Split('\n'), l => l.Contains("std.Crop"));
     }
 }

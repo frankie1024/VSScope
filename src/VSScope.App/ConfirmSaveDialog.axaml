@@ -21,9 +21,9 @@
       <TextBlock x:Name="HeadingText" FontSize="14.5" FontWeight="SemiBold" />
       <TextBlock x:Name="MessageText" Grid.Row="1" FontSize="12.5" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
       <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-        <Button x:Name="CancelBtn" Width="84" IsCancel="True" Click="OnCancelClicked" />
-        <Button x:Name="DiscardBtn" Width="96" Click="OnDiscardClicked" />
-        <Button x:Name="SaveBtn" Classes="accent" Width="92" IsDefault="True" Click="OnSaveClicked" />
+        <Button x:Name="CancelBtn" MinWidth="84" IsCancel="True" Click="OnCancelClicked" />
+        <Button x:Name="DiscardBtn" MinWidth="96" Click="OnDiscardClicked" />
+        <Button x:Name="SaveBtn" Classes="accent" MinWidth="92" IsDefault="True" Click="OnSaveClicked" />
       </StackPanel>
     </Grid>
   </Border>

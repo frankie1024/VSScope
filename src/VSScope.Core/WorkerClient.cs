@@ -156,6 +156,7 @@ public sealed class WorkerClient : IAsyncDisposable
         SharedFrameBuffer? shm = null,
         bool includeAllProps = false,
         bool resetExternalSurface = false,
+        bool includeHistogram = false,
         CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);
@@ -171,7 +172,8 @@ public sealed class WorkerClient : IAsyncDisposable
                 resetExternalSurface,
                 shmSnap?.Name,
                 shmSnap?.Capacity,
-                includeAllProps),
+                includeAllProps,
+                includeHistogram),
             WorkerJsonContext.Default.WorkerRenderFrameRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
@@ -209,6 +211,7 @@ public sealed class WorkerClient : IAsyncDisposable
         SharedFrameBuffer? shm = null,
         bool includeAllProps = false,
         bool resetExternalSurface = false,
+        bool includeHistogram = false,
         CancellationToken ct = default)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);
@@ -229,7 +232,8 @@ public sealed class WorkerClient : IAsyncDisposable
                 resetExternalSurface,
                 shmSnap?.Name,
                 shmSnap?.Capacity,
-                includeAllProps),
+                includeAllProps,
+                includeHistogram),
             WorkerJsonContext.Default.WorkerRenderCompareRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
@@ -253,6 +257,9 @@ public sealed class WorkerClient : IAsyncDisposable
         int? shmWritten = root.TryGetProperty("shm_bytes_written", out var sw) && sw.ValueKind == JsonValueKind.Number
             ? sw.GetInt32()
             : null;
+        FrameHistogramData? histogram = root.TryGetProperty("histogram", out var hg) && hg.ValueKind == JsonValueKind.Object
+            ? hg.Deserialize(WorkerJsonContext.Default.FrameHistogramData)
+            : null;
 
         return new FrameRenderResult(
             root.GetProperty("output_index").GetInt32(),
@@ -268,7 +275,8 @@ public sealed class WorkerClient : IAsyncDisposable
             color,
             props,
             propsA,
-            colorA);
+            colorA,
+            histogram);
     }
 
     public async Task<PixelSample> SamplePixelAsync(

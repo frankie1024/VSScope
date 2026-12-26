@@ -29,7 +29,7 @@
       <SolidColorBrush x:Key="HudGlassBrush" Color="#D8121418" />
       <SolidColorBrush x:Key="HudBorderBrush" Color="#26FFFFFF" />
 
-      <!-- FlowEncode authentic warm-paper editor surface (gradient + glow rendered by DitheredEditorBackdrop) -->
+      <!-- Warm-paper editor surface (gradient + glow rendered by DitheredEditorBackdrop) -->
       <SolidColorBrush x:Key="EditorSurfaceBrush" Color="#FFF9F6F2" />
       <SolidColorBrush x:Key="EditorForegroundBrush" Color="#FF221912" />
       <SolidColorBrush x:Key="EditorLineNumberBrush" Color="#FF8E7768" />
@@ -59,7 +59,7 @@
       <SolidColorBrush x:Key="HudGlassBrush" Color="#D8121418" />
       <SolidColorBrush x:Key="HudBorderBrush" Color="#24FFFFFF" />
 
-      <!-- FlowEncode authentic deep-slate editor surface (gradient + glow rendered by DitheredEditorBackdrop) -->
+      <!-- Deep-slate editor surface (gradient + glow rendered by DitheredEditorBackdrop) -->
       <SolidColorBrush x:Key="EditorSurfaceBrush" Color="#FF161C20" />
       <SolidColorBrush x:Key="EditorForegroundBrush" Color="#FFE6E8EA" />
       <SolidColorBrush x:Key="EditorLineNumberBrush" Color="#FF6E818D" />

@@ -156,9 +156,7 @@ public static partial class FeBridgeClient
     }
 
     /// <summary>
-    /// Launches `FlowEncode.exe &lt;script.vpy&gt;` directly so both FlowEncode 3.6.0 and 3.7+/3.8+
-    /// receive the script via `AppLaunchActivation`, wait for `MainWindow` initialization, and navigate
-    /// straight to the Encoding page (or forward to an existing FE 3.6 instance via single-instance IPC).
+    /// Launches an external FlowEncode executable directly with the prepared `.vpy` script path.
     /// </summary>
     public static bool TryLaunchWithScript(
         string flowEncodeExecutable,

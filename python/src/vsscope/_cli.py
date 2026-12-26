@@ -10,21 +10,21 @@ from pathlib import Path
 
 from . import __version__
 
-_HELP_TEXT = f"""VSScope {__version__} — VapourSynth Editor & WYSIWYG Previewer
+_HELP_TEXT = f"""VSScope {__version__} — VapourSynth Script Editor & Frame-Accurate Previewer
 
 Usage:
-  vsscope                             Launch VSScope
-  vsscope [open|preview] <file> [-f N] Open script / video / image (optional seek)
+  vsscope                                Launch VSScope
+  vsscope [open|preview] <file> [-f N]   Open script / video / image (optional seek)
   vsscope [compare] <a> <b> [...] [-f N] Compare 2+ videos or images in Wipe mode
-  vsscope goto <N>                    Seek running preview window to frame N
-  vsscope focus                       Bring running window to front
+  vsscope goto <N>                       Seek running preview window to frame N
+  vsscope focus                          Bring running window to front
 
 Options:
-  -f, --frame <N>                     Seek to frame N
-  -t, --theme <dark|light|system>     Override UI theme
-  --fe-pipe <name>                    Attach FlowEncode bridge (F9)
-  -h, --help                          Show help
-  -v, --version                       Show version
+  -f, --frame <N>                        Seek to frame N
+  -t, --theme <dark|light|system>        Override UI theme
+  --fe-pipe <name>                       Attach external FlowEncode bridge (F9)
+  -h, --help                             Show help
+  -v, --version                          Show version
 """
 
 

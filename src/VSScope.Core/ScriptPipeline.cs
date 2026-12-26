@@ -281,8 +281,8 @@ public static partial class ScriptPipeline
         else if (loadedPlugins is { Count: > 0 })
         {
             if (loadedPlugins.Contains("lsmas")) loaderCall = "core.lsmas.LWLibavSource(file)";
-            else if (loadedPlugins.Contains("ffms2")) loaderCall = "core.ffms2.Source(file)";
             else if (loadedPlugins.Contains("bs")) loaderCall = "core.bs.VideoSource(file)";
+            else if (loadedPlugins.Contains("ffms2")) loaderCall = "core.ffms2.Source(file)";
             else loaderCall = "core.lsmas.LWLibavSource(file)";
         }
         else
@@ -320,7 +320,10 @@ public static partial class ScriptPipeline
 
         var sb = new StringBuilder();
         sb.AppendLine("import vapoursynth as vs");
-        sb.AppendLine("from vsview import set_output");
+        sb.AppendLine("try:");
+        sb.AppendLine("    from vsview import set_output");
+        sb.AppendLine("except ImportError:");
+        sb.AppendLine("    def set_output(clip, name=None, index=0, **kw): clip.set_output(index)");
         sb.AppendLine();
         sb.AppendLine("core = vs.core");
         sb.AppendLine();
@@ -335,15 +338,15 @@ public static partial class ScriptPipeline
         sb.AppendLine("    errs = []");
         sb.AppendLine("    for name, fn in ((");
         sb.AppendLine("        (\"lsmas\", lambda: core.lsmas.LWLibavSource(p)),");
-        sb.AppendLine("        (\"ffms2\", lambda: core.ffms2.Source(p)),");
         sb.AppendLine("        (\"bs\", lambda: core.bs.VideoSource(p)),");
+        sb.AppendLine("        (\"ffms2\", lambda: core.ffms2.Source(p)),");
         sb.AppendLine("    )):");
         sb.AppendLine("        if hasattr(core, name):");
         sb.AppendLine("            try:");
         sb.AppendLine("                return fn()");
         sb.AppendLine("            except Exception as e:");
         sb.AppendLine("                errs.append(f\"{name}: {e}\")");
-        sb.AppendLine("    raise RuntimeError(\"; \".join(errs) if errs else \"No source plugin found (install lsmas, ffms2, or bestsource).\")");
+        sb.AppendLine("    raise RuntimeError(\"; \".join(errs) if errs else \"No source plugin found (install lsmas, bestsource, or ffms2).\")");
         sb.AppendLine();
 
         for (var i = 0; i < paths.Count; i++)

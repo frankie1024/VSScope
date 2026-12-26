@@ -27,23 +27,26 @@ public sealed partial class SmartSampleWindow : Window
     {
         InitializeComponent();
         PlatformWindowHelper.ConfigureWindowSurface(this);
-        Title = L.T("批量抽帧 — VSScope", "Frame Sampling — VSScope");
-        HeadingText.Text = L.T("按亮度分桶与间距约束抽取代表帧到对比篮", "Sample Representative Frames into Basket");
+        Title = L.T("智能抽帧 — VSScope", "Smart Frame Sampling — VSScope");
+        HeadingText.Text = L.T("按亮度分布自动抽取代表帧到对比篮", "Sample Representative Frames into Basket");
         LblStart.Text = L.T("起始帧", "Start");
         LblEnd.Text = L.T("结束帧", "End");
-        LblNormal.Text = L.T("正常场景", "Normal");
+        LblNormal.Text = L.T("常规亮度", "Normal");
         LblDark.Text = L.T("暗场", "Dark");
         LblLight.Text = L.T("亮场", "Light");
-        LblMinSpacing.Text = L.T("最小间隔 (帧)", "Min Spacing");
+        LblMinSpacing.Text = L.T("最小间隔 (帧)", "Min Spacing (frames)");
         UseSeedCheck.Content = L.T("种子", "Seed");
         ToolTip.SetTip(RandomizeSeedBtn, L.T("随机生成新种子", "Generate random seed"));
         LblPictTypes.Text = L.T("允许的帧类型（全部不选表示不限制）", "Allowed Picture Types (leave all unchecked for any)");
+        PictICheck.Content = L.T("I 帧", "I-Frame");
+        PictPCheck.Content = L.T("P 帧", "P-Frame");
+        PictBCheck.Content = L.T("B 帧", "B-Frame");
         RequireSamePictCheck.Content = L.T("要求所有输出帧类型 (_PictType) 一致", "Require matching _PictType across outputs");
-        SkipCombedCheck.Content = L.T("跳过梳状交错帧 (_Combed=1)", "Skip combed frames (_Combed=1)");
+        SkipCombedCheck.Content = L.T("跳过拉丝/交错帧 (_Combed=1)", "Skip combed frames (_Combed=1)");
         ExcludeBasketCheck.Content = existingBasketCount > 0
             ? L.T($"排除对比篮中已有的 {existingBasketCount} 帧", $"Exclude {existingBasketCount} frame(s) already in Basket")
             : L.T("排除对比篮中已有帧", "Exclude frames already in Basket");
-        TimeSyncCheck.Content = L.T("按时间戳同步不同帧率输出 (Time-Sync)", "Time-sync outputs with different FPS");
+        TimeSyncCheck.Content = L.T("跨帧率按时间戳同步对应帧 (TimeSync)", "Sync cross-FPS outputs by timestamp (TimeSync)");
         CancelBtn.Content = L.T("取消", "Cancel");
         ConfirmBtn.Content = L.T("开始抽帧", "Sample");
 
@@ -77,7 +80,7 @@ public sealed partial class SmartSampleWindow : Window
         var light = (uint)Math.Max(0, (long)(LightCountBox.Value ?? 0));
         if (normal + dark + light == 0)
         {
-            ValidationText.Text = L.T("请至少设置一个抽帧数量（正常/暗场/亮场）。", "Set at least one sample count (Normal, Dark, or Light).");
+            ValidationText.Text = L.T("请至少设置一个抽帧数量（常规/暗场/亮场）。", "Set at least one sample count (Normal, Dark, or Light).");
             ValidationText.IsVisible = true;
             return;
         }

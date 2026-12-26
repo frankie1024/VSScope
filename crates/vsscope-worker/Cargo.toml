@@ -6,7 +6,7 @@ license.workspace = true
 
 [features]
 default = []
-bench-m0 = []
+bench-gpu = []
 
 [dependencies]
 png = "0.17"

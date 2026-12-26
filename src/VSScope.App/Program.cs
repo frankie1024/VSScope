@@ -23,23 +23,23 @@ internal static partial class Program
     }
 
     private static string BuildHelpText() => $"""
-        VSScope {VersionString} — VapourSynth Editor & WYSIWYG Previewer
+        VSScope {VersionString} — VapourSynth Script Editor & Frame-Accurate Previewer
 
         Usage:
-          vsscope                          Launch VSScope
-          vsscope <file> [-f N]            Open script / video / image (optional seek)
-          vsscope <a...> <b...> [-f N]     Compare 2+ videos or images (Wipe)
-          vsscope preview <file> [-f N]    Open & immediately preview script / media
-          vsscope compare <a> <b> [-f N]   Compare 2+ videos or images (Wipe)
-          vsscope goto <N>                 Seek running preview window to frame N
-          vsscope focus                    Bring running window to front
+          vsscope                              Launch VSScope
+          vsscope <file> [-f N]                Open script / video / image (optional seek)
+          vsscope <a> <b> [...] [-f N]         Compare 2+ videos or images (Wipe)
+          vsscope preview <file> [-f N]        Open & immediately preview script / media
+          vsscope compare <a> <b> [...] [-f N] Compare 2+ videos or images (Wipe)
+          vsscope goto <N>                     Seek running preview window to frame N
+          vsscope focus                        Bring running window to front
 
         Options:
-          -f, --frame <N>                  Seek to frame N
-          -t, --theme <dark|light|system>  Override UI theme
-          --fe-pipe <name>                 Attach FlowEncode bridge (F9)
-          -h, --help                       Show help
-          -v, --version                    Show version
+          -f, --frame <N>                      Seek to frame N
+          -t, --theme <dark|light|system>      Override UI theme
+          --fe-pipe <name>                     Attach external FlowEncode bridge (F9)
+          -h, --help                           Show help
+          -v, --version                        Show version
         """;
 
     [STAThread]

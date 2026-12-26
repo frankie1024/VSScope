@@ -22,11 +22,11 @@ public sealed partial class PreflightDialog : Window
     {
         InitializeComponent();
         PlatformWindowHelper.ConfigureWindowSurface(this);
-        Title = L.T("压制前预检 (F9)", "Encode Preflight Check (F9)");
+        Title = L.T("压制前预检 (F9) — VSScope", "Encode Preflight Check (F9) — VSScope");
         HeaderText.Text = L.T("检测到影响压制的预览辅助代码或警告", "Preview helpers or warnings detected before encode");
         SubtitleText.Text = L.T(
-            "建议选择“自动修复并继续”，将在编辑器中安全清理预览辅助代码（支持 Ctrl+Z 撤销）后再发送/复制。",
-            "Choose 'Auto-Fix & Continue' to safely clean preview helpers in the editor (undoable via Ctrl+Z) before sending/copying.");
+            "建议选择“自动修复并继续”，将在编辑器中安全清理预览辅助代码（支持 Ctrl+Z 撤销）后再发送到编码器或复制脚本。",
+            "Choose 'Auto-Fix & Continue' to safely clean preview helpers in the editor (undoable via Ctrl+Z) before sending to encoder or copying script.");
 
         void AddIssue(string text, bool isWarningOnly = false)
         {
@@ -41,13 +41,13 @@ public sealed partial class PreflightDialog : Window
         }
 
         if (report.HasActiveSampling)
-            AddIssue(L.T("样片抽帧 (SelectRangeEvery) 处于开启状态 — 压制只会输出抽样帧。", "Sample Preview (SelectRangeEvery) is active — encode would only output sampled frames."));
+            AddIssue(L.T("分段抽样预览 (SelectRangeEvery) 处于开启状态 — 压制只会输出抽样片段。", "Interval Sample Preview (SelectRangeEvery) is active — encode would only output sampled segments."));
         if (report.HasActiveAbCompare)
-            AddIssue(L.T("滤镜前后 A/B 对比处于开启状态 — 存在临时对比输出。", "Before/After A/B compare is active — temporary compare outputs will be removed."));
+            AddIssue(L.T("滤镜前后 A/B 对比处于开启状态 — 脚本包含临时对比输出。", "Before/After A/B compare is active — script contains temporary compare outputs."));
         if (report.HasActiveManagedFrameInfo)
-            AddIssue(L.T("叠加帧信息 (FrameInfo) 处于开启状态 — 画面会烧录调试文字。", "FrameInfo overlay is active — debug text would be burned into video."));
+            AddIssue(L.T("帧信息叠加 (FrameInfo) 处于开启状态 — 画面会硬叠加调试文字。", "FrameInfo overlay is active — debug text would be burned into video."));
         if (report.HasUnguardedVsviewImport)
-            AddIssue(L.T("包含未受保护的 vsview / vspreview 导入或 set_output 包装（vspipe 环境中可能报错）。", "Contains unguarded vsview/vspreview import or helper calls (may fail in vspipe)."));
+            AddIssue(L.T("包含未做异常捕获保护的 vsview / vspreview 导入或辅助调用（在 vspipe 环境下可能报错）。", "Contains unguarded vsview/vspreview imports or helper calls (may fail under vspipe)."));
         if (report.HasMultipleOutputs)
             AddIssue(L.T($"脚本包含 {report.OutputCount} 路视频输出（压制通常仅需主输出 index=0）。", $"Script defines {report.OutputCount} video outputs (encoding normally uses output 0 only)."), isWarningOnly: true);
         if (report.HasManualDebugOverlay)

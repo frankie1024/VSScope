@@ -10,7 +10,8 @@ public sealed record PersistedBasketItem(
 
 public sealed record PersistedSceneRange(
     [property: JsonPropertyName("start")] uint StartFrame,
-    [property: JsonPropertyName("end")] uint EndFrame);
+    [property: JsonPropertyName("end")] uint EndFrame,
+    [property: JsonPropertyName("name")] string? Name = null);
 
 public sealed record PersistedChapter(
     [property: JsonPropertyName("frame")] uint FrameNumber,

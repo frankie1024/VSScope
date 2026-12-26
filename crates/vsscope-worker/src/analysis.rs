@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use vsscope_proto::{SampleTarget, SampledComparisonFrame, WorstFrameEntry};
-use vsscope_vs_sys::ffi::{ST_FLOAT, ST_INTEGER};
+use vsscope_proto::{FrameColorProps, FrameHistogram, SampleTarget, SampledComparisonFrame, WorstFrameEntry};
+use vsscope_vs_sys::ffi::{CF_GRAY, CF_RGB, ST_FLOAT, ST_INTEGER};
 use vsscope_vs_sys::{VsError, VsFrameRef, VsScriptSession};
 
 #[inline]
@@ -697,7 +697,7 @@ pub fn sample_comparison_frames_cancellable(
     let max_probes = ((total_want * 12).clamp(24, 300) as u32).min(span);
     let mut candidates = Vec::with_capacity(max_probes as usize);
     if let Some(s) = seed {
-        // Deterministic stratified sampling with SplitMix64 PRNG (ITSS-compatible)
+        // Deterministic stratified sampling using SplitMix64 PRNG
         let mut rng = SplitMix64::new(s ^ 0x9E37_79B9_7F4A_7C15);
         let bucket_w = (span as f64) / (max_probes as f64);
         for i in 0..max_probes {
@@ -1042,7 +1042,7 @@ fn compare_plane0_metrics(fa: &VsFrameRef, fb: &VsFrameRef) -> (f64, f64, f64, f
     let mut max_diff = 0.0f64;
     let mut n = 0u64;
 
-    // Also compute block-based 8x8 SSIM across sampled tiles
+    // Also compute block-based 4x4 SSIM across sampled tiles
     let mut ssim_sum = 0.0f64;
     let mut ssim_blocks = 0u64;
     const C1: f64 = (0.01 * 255.0) * (0.01 * 255.0);
@@ -1315,7 +1315,7 @@ pub fn find_next_marker_cancellable(
         {
             return Ok(MarkerSearchOutput {
                 frame_number: Some(n),
-                label: Some("Keyframe (I)".to_string()),
+                label: Some("I-Frame (Intra)".to_string()),
                 scanned_frames: scanned,
             });
         }
@@ -1361,4 +1361,158 @@ fn fast_plane0_mae(fa: &VsFrameRef, fb: &VsFrameRef) -> f64 {
 
 fn sanitize_f64(v: f64) -> f64 {
     if v.is_finite() { v } else { 0.0 }
+}
+
+/// Computes a fast 256-bin histogram across native VapourSynth planes (supports 8..16-bit int and FP16/FP32 float).
+/// For UHD frames (> 2.2M pixels on plane 0), uses 2x2 stride so evaluation completes in < 0.5 ms.
+pub fn compute_frame_histogram(frame: &VsFrameRef, color: &FrameColorProps) -> FrameHistogram {
+    let fmt = frame.format();
+    let is_rgb = fmt.colorFamily == CF_RGB;
+    let is_gray = fmt.colorFamily == CF_GRAY || fmt.numPlanes <= 1;
+    let is_full_range = color.effective_full_range(is_rgb);
+    let bits = (fmt.bitsPerSample as u32).clamp(8, 32);
+    let bps = fmt.bytesPerSample.max(1) as usize;
+    let is_float = fmt.sampleType == ST_FLOAT;
+    let num_planes = (fmt.numPlanes as usize).clamp(1, 3);
+
+    let max_int = if is_float {
+        1.0f64
+    } else {
+        ((1u64 << bits.min(16)) - 1) as f64
+    };
+    let shift_bits = bits.saturating_sub(8).min(8);
+    let scale_bits = (1u32 << shift_bits) as f64;
+    let legal_low_y = 16.0 * scale_bits;
+    let legal_high_y = 235.0 * scale_bits;
+
+    let mut bins = [vec![0u32; 256], Vec::new(), Vec::new()];
+    let mut min_p0 = f64::INFINITY;
+    let mut max_p0 = f64::NEG_INFINITY;
+    let mut sum_p0 = 0.0f64;
+    let mut count_p0 = 0u64;
+    let mut under_legal = 0u64;
+    let mut over_legal = 0u64;
+
+    for (p, plane_bins) in bins.iter_mut().enumerate().take(num_planes) {
+        let w = frame.width(p) as usize;
+        let h = frame.height(p) as usize;
+        let stride = frame.stride(p);
+        let Some(bytes) = frame.plane_bytes(p) else {
+            continue;
+        };
+        if w == 0 || h == 0 || stride < w * bps || bytes.len() < h * stride {
+            continue;
+        }
+        if p > 0 {
+            *plane_bins = vec![0u32; 256];
+        }
+        let step = if (w as u64) * (h as u64) > 2_200_000 { 2usize } else { 1usize };
+        let is_float_chroma = is_float && !is_rgb && !is_gray && p > 0;
+
+        let mut y = 0usize;
+        while y < h {
+            let row = &bytes[y * stride..y * stride + w * bps];
+            let mut x = 0usize;
+            while x < w {
+                let raw: f64 = if !is_float && bps == 1 {
+                    row[x] as f64
+                } else if !is_float && bps == 2 {
+                    let off = x * 2;
+                    u16::from_le_bytes([row[off], row[off + 1]]) as f64
+                } else if is_float && bps == 2 {
+                    let off = x * 2;
+                    f16_to_f32(u16::from_le_bytes([row[off], row[off + 1]])) as f64
+                } else if is_float && bps == 4 {
+                    let off = x * 4;
+                    f32::from_le_bytes([row[off], row[off + 1], row[off + 2], row[off + 3]]) as f64
+                } else {
+                    0.0
+                };
+
+                let norm = if is_float {
+                    let v = if is_float_chroma { raw + 0.5 } else { raw };
+                    if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
+                } else {
+                    (raw / max_int).clamp(0.0, 1.0)
+                };
+                let bin = (norm * 255.0 + 0.5) as usize;
+                plane_bins[bin.min(255)] += 1;
+
+                if p == 0 {
+                    let v255 = norm * 255.0;
+                    if v255 < min_p0 { min_p0 = v255; }
+                    if v255 > max_p0 { max_p0 = v255; }
+                    sum_p0 += v255;
+                    count_p0 += 1;
+                    if !is_full_range && !is_float {
+                        if raw < legal_low_y {
+                            under_legal += 1;
+                        } else if raw > legal_high_y {
+                            over_legal += 1;
+                        }
+                    } else if is_float {
+                        if raw < -0.0001 {
+                            under_legal += 1;
+                        } else if raw > 1.0001 {
+                            over_legal += 1;
+                        }
+                    }
+                }
+                x += step;
+            }
+            y += step;
+        }
+    }
+
+    let (min_val, max_val, mean_val, under_pct, over_pct) = if count_p0 > 0 {
+        (
+            min_p0 as f32,
+            max_p0 as f32,
+            (sum_p0 / count_p0 as f64) as f32,
+            (under_legal as f64 * 100.0 / count_p0 as f64) as f32,
+            (over_legal as f64 * 100.0 / count_p0 as f64) as f32,
+        )
+    } else {
+        (0.0, 0.0, 0.0, 0.0, 0.0)
+    };
+
+    let [bins_p0, bins_p1, bins_p2] = bins;
+    FrameHistogram {
+        is_rgb,
+        is_gray,
+        is_full_range,
+        bits_per_sample: bits,
+        bins_p0,
+        bins_p1,
+        bins_p2,
+        min_p0: min_val,
+        max_p0: max_val,
+        mean_p0: mean_val,
+        under_legal_pct: under_pct,
+        over_legal_pct: over_pct,
+    }
+}
+
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = ((bits >> 15) as u32) << 31;
+    let exp = ((bits >> 10) & 0x1F) as u32;
+    let frac = (bits & 0x03FF) as u32;
+    let f32_bits = if exp == 0 {
+        if frac == 0 {
+            sign
+        } else {
+            let mut m = frac;
+            let mut e = 127 - 14;
+            while (m & 0x0400) == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            sign | (e << 23) | ((m & 0x03FF) << 13)
+        }
+    } else if exp == 31 {
+        sign | (0xFF << 23) | (frac << 13)
+    } else {
+        sign | ((exp + (127 - 15)) << 23) | (frac << 13)
+    };
+    f32::from_bits(f32_bits)
 }

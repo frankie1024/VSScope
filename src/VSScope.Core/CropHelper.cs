@@ -18,7 +18,20 @@ public sealed record CropValidationResult(
     uint ModY,
     uint ResultWidth,
     uint ResultHeight,
-    string? Warning);
+    string? Warning)
+{
+    public string? FormatWarning(bool isChinese)
+    {
+        if (!IsValid) return isChinese ? "裁切范围超出画面尺寸。" : "Crop exceeds frame bounds.";
+        if (!ParityAligned)
+        {
+            return isChinese
+                ? $"当前色度采样要求水平 mod{ModX}、垂直 mod{ModY} 对齐。"
+                : $"Requires mod{ModX} horizontal / mod{ModY} vertical for current chroma subsampling.";
+        }
+        return null;
+    }
+}
 
 public static class CropHelper
 {
@@ -82,12 +95,18 @@ public static class CropHelper
 
     public static string BuildStdCropSnippet(string clipVar, CropRect crop)
     {
+        if (crop.IsEmpty) return string.Empty;
+        return BuildStdCropStatement(clipVar, clipVar, crop);
+    }
+
+    public static string BuildStdCropStatement(string lhs, string inputClip, CropRect crop)
+    {
         var args = new List<string>(4);
         if (crop.Left > 0) args.Add($"left={crop.Left}");
         if (crop.Right > 0) args.Add($"right={crop.Right}");
         if (crop.Top > 0) args.Add($"top={crop.Top}");
         if (crop.Bottom > 0) args.Add($"bottom={crop.Bottom}");
-        if (args.Count == 0) return string.Empty;
-        return $"{clipVar} = core.std.Crop({clipVar}, {string.Join(", ", args)})";
+        if (args.Count == 0) return $"{lhs} = core.std.Crop({inputClip})";
+        return $"{lhs} = core.std.Crop({inputClip}, {string.Join(", ", args)})";
     }
 }

@@ -75,7 +75,7 @@
       <Border x:Name="TitleBarCaptionSpacer" Grid.Column="3" Width="0" IsHitTestVisible="False" />
     </Grid>
 
-    <!-- Row 1: Single Cohesive FlowEncode-Style Fluent 2 Workspace Card -->
+    <!-- Row 1: Single Cohesive Fluent 2 Workspace Card -->
     <Border Grid.Row="1"
             Margin="8,0,8,8"
             DragDrop.AllowDrop="True"
@@ -85,7 +85,7 @@
             CornerRadius="{StaticResource AppCardCornerRadius}"
             ClipToBounds="True">
       <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto">
-        <!-- Card Row 0: FlowEncode Borderless Command Bar -->
+        <!-- Card Row 0: Borderless Command Bar -->
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="10,5,10,5">
           <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
             <SplitButton x:Name="OpenSplitButton" Classes="subtle" Click="OnOpenClicked">
@@ -157,7 +157,7 @@
                     <MenuItem.Icon><ui:SymbolIcon Symbol="Find" FontSize="14" /></MenuItem.Icon>
                   </MenuItem>
                   <MenuItem x:Name="ReplaceMenuItem" Header="Replace..." InputGesture="Ctrl+H" Click="OnShowReplaceClicked" />
-                  <MenuItem x:Name="GoToLineMenuItem" Header="Go To Line..." InputGesture="Ctrl+G" Click="OnShowGoToLineClicked" />
+                  <MenuItem x:Name="GoToLineMenuItem" Header="Go to Line..." InputGesture="Ctrl+G" Click="OnShowGoToLineClicked" />
                   <MenuItem x:Name="GotoDefinitionMenuItem" Header="Go to Definition" InputGesture="F12" Click="OnGotoDefinitionClicked" />
                   <Separator />
                   <MenuItem x:Name="ToggleSmartSamplingMenuItem" Header="Sample Preview (SelectRangeEvery)" Click="OnToggleSmartSamplingClicked" />
@@ -180,7 +180,7 @@
             </DropDownButton>
           </StackPanel>
 
-          <!-- Right: Primary Borderless Accent Actions (Encode hidden unless FE connected/enabled) -->
+          <!-- Right: Primary Borderless Accent Actions (Encode hidden unless external encoder connected/enabled) -->
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
             <Button x:Name="SendToFeButton" Classes="accentSubtle" Click="OnSendToFeClicked" IsVisible="False">
               <StackPanel Orientation="Horizontal" Spacing="6">
@@ -287,36 +287,10 @@
           </StackPanel>
         </Border>
 
-        <!-- Card Row 4: Full-Width FlowEncode Warm-Gradient Editor Surface -->
-        <Grid Grid.Row="4" RowDefinitions="Auto,*">
-          <Border x:Name="SignatureHelpBorder"
-                  Grid.Row="0"
-                  Padding="14,4"
-                  Background="{DynamicResource CardAltBrush}"
-                  BorderBrush="{DynamicResource CardBorderBrush}"
-                  BorderThickness="0,0,0,1"
-                  IsVisible="False">
-            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock x:Name="SignaturePrefixText"
-                           FontFamily="{StaticResource AppMonoFont}"
-                           FontSize="11.5"
-                           Foreground="{DynamicResource SubtleTextBrush}" />
-                <TextBlock x:Name="SignatureActiveParamText"
-                           FontFamily="{StaticResource AppMonoFont}"
-                           FontSize="11.5"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource AppAccentBrush}" />
-                <TextBlock x:Name="SignatureSuffixText"
-                           FontFamily="{StaticResource AppMonoFont}"
-                           FontSize="11.5"
-                           Foreground="{DynamicResource SubtleTextBrush}" />
-              </StackPanel>
-            </ScrollViewer>
-          </Border>
-
-          <!-- FlowEncode 2-Layer Atmospheric Gradient Backdrop (Serpentine Floyd-Steinberg dithered — zero 8-bit banding) -->
-          <Grid Grid.Row="1">
+        <!-- Card Row 4: Full-Width Warm-Gradient Editor Surface -->
+        <Grid Grid.Row="4" RowDefinitions="*,Auto">
+          <!-- 2-Layer Atmospheric Gradient Backdrop (Serpentine Floyd-Steinberg dithered — zero 8-bit banding) -->
+          <Grid Grid.Row="0">
             <controls:DitheredEditorBackdrop />
             <Border BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0" IsHitTestVisible="False" />
 
@@ -376,6 +350,24 @@
               </Grid>
             </Grid>
           </Grid>
+
+          <!-- Signature Help Docked Below Editor (never shifts line Y coordinates on click or drag-select) -->
+          <Border x:Name="SignatureHelpBorder"
+                  Grid.Row="1"
+                  Padding="14,4"
+                  Background="{DynamicResource CardAltBrush}"
+                  BorderBrush="{DynamicResource CardBorderBrush}"
+                  BorderThickness="0,1,0,0"
+                  IsHitTestVisible="False"
+                  IsVisible="False">
+            <TextBlock x:Name="SignatureHelpText"
+                       FontFamily="{StaticResource AppMonoFont}"
+                       FontSize="11.5"
+                       TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center">
+              <Run x:Name="SignaturePrefixRun" Foreground="{DynamicResource SubtleTextBrush}" /><Run x:Name="SignatureActiveParamRun" FontWeight="SemiBold" Foreground="{DynamicResource AppAccentBrush}" /><Run x:Name="SignatureSuffixRun" Foreground="{DynamicResource SubtleTextBrush}" />
+            </TextBlock>
+          </Border>
         </Grid>
 
         <!-- Card Row 5: Zero-Footprint Collapsible Log & Diagnostics Drawer -->

@@ -10,12 +10,10 @@ using FluentAvalonia.Styling;
 namespace VSScope.App.Controls;
 
 /// <summary>
-/// Renders FlowEncode's exact 2-layer atmospheric editor backdrop:
-///   radial-gradient(circle at top right, var(--accent-soft), transparent 34%),
-///   linear-gradient(180deg, var(--surface) 0%, var(--background) 100%)
-/// using independent per-channel R/G/B perturbed-threshold serpentine Floyd-Steinberg
-/// error diffusion at exact physical display pixels (1:1 DPI, no bilinear blur) so
-/// 8-bit banding is completely eliminated even under extreme contrast inspection.
+/// Renders the 2-layer atmospheric editor backdrop (radial top-right accent glow over
+/// vertical surface gradient) using independent per-channel R/G/B perturbed-threshold
+/// serpentine Floyd-Steinberg error diffusion at exact physical display pixels (1:1 DPI)
+/// so 8-bit banding is eliminated even under high-contrast inspection.
 /// </summary>
 public sealed class DitheredEditorBackdrop : Control
 {
@@ -162,7 +160,7 @@ public sealed class DitheredEditorBackdrop : Control
 
         var isDark = Equals(theme, ThemeVariant.Dark);
 
-        // Exact FlowEncode editor.css palette
+        // Editor surface palette
         float topR, topG, topB;
         float botR, botG, botB;
         float glowR, glowG, glowB, glowAlpha;
@@ -192,9 +190,7 @@ public sealed class DitheredEditorBackdrop : Control
             PixelFormat.Bgra8888,
             AlphaFormat.Opaque);
 
-        // CSS `radial-gradient(circle at top right, var(--accent-soft), transparent 34%)`:
-        // Default CSS radial size is `farthest-corner` = hypot(width, height).
-        // Use 38% radius with smoothstep falloff so the warm glow matches FE visually with zero edge ring.
+        // Top-right radial glow using farthest-corner distance with smoothstep falloff to avoid edge banding.
         var diag = MathF.Sqrt((float)width * width + (float)height * height);
         var radius = MathF.Max(1.0f, diag * 0.38f);
         var radius2 = radius * radius;

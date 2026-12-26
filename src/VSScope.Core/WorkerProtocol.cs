@@ -144,6 +144,20 @@ public sealed record FramePropertyEntry(
     [property: JsonPropertyName("key")] string Key,
     [property: JsonPropertyName("value")] string Value);
 
+public sealed record FrameHistogramData(
+    [property: JsonPropertyName("is_rgb")] bool IsRgb,
+    [property: JsonPropertyName("is_gray")] bool IsGray,
+    [property: JsonPropertyName("is_full_range")] bool IsFullRange,
+    [property: JsonPropertyName("bits_per_sample")] uint BitsPerSample,
+    [property: JsonPropertyName("bins_p0")] uint[] BinsP0,
+    [property: JsonPropertyName("bins_p1")] uint[]? BinsP1,
+    [property: JsonPropertyName("bins_p2")] uint[]? BinsP2,
+    [property: JsonPropertyName("min_p0")] float MinP0,
+    [property: JsonPropertyName("max_p0")] float MaxP0,
+    [property: JsonPropertyName("mean_p0")] float MeanP0,
+    [property: JsonPropertyName("under_legal_pct")] float UnderLegalPct,
+    [property: JsonPropertyName("over_legal_pct")] float OverLegalPct);
+
 public sealed record PlaneSample(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("raw")] double Raw,
@@ -221,7 +235,8 @@ public sealed record FrameRenderResult(
     FrameColorProps Color,
     IReadOnlyList<FramePropertyEntry> Properties,
     IReadOnlyList<FramePropertyEntry>? PropertiesA = null,
-    FrameColorProps? ColorA = null);
+    FrameColorProps? ColorA = null,
+    FrameHistogramData? Histogram = null);
 
 internal sealed record WorkerInitRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
@@ -246,7 +261,8 @@ internal sealed record WorkerRenderFrameRequest(
     [property: JsonPropertyName("reset_external_surface")] bool ResetExternalSurface,
     [property: JsonPropertyName("shm_name")] string? ShmName,
     [property: JsonPropertyName("shm_capacity")] int? ShmCapacity,
-    [property: JsonPropertyName("include_all_props")] bool IncludeAllProps);
+    [property: JsonPropertyName("include_all_props")] bool IncludeAllProps,
+    [property: JsonPropertyName("include_histogram")] bool IncludeHistogram = false);
 
 internal sealed record WorkerPinSnapshotRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
@@ -270,7 +286,8 @@ internal sealed record WorkerRenderCompareRequest(
     [property: JsonPropertyName("reset_external_surface")] bool ResetExternalSurface,
     [property: JsonPropertyName("shm_name")] string? ShmName,
     [property: JsonPropertyName("shm_capacity")] int? ShmCapacity,
-    [property: JsonPropertyName("include_all_props")] bool IncludeAllProps = false);
+    [property: JsonPropertyName("include_all_props")] bool IncludeAllProps = false,
+    [property: JsonPropertyName("include_histogram")] bool IncludeHistogram = false);
 
 internal sealed record WorkerSamplePixelRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
@@ -411,6 +428,7 @@ internal sealed record WorkerDiagnoseScriptRequest(
 [JsonSerializable(typeof(SharedSurfaceInfo))]
 [JsonSerializable(typeof(FrameColorProps))]
 [JsonSerializable(typeof(FramePropertyEntry[]))]
+[JsonSerializable(typeof(FrameHistogramData))]
 [JsonSerializable(typeof(PixelSample))]
 [JsonSerializable(typeof(PluginDescriptor[]))]
 [JsonSerializable(typeof(WorstFrameEntry[]))]

@@ -78,7 +78,7 @@ struct RenderUniforms {
     filter_gain: f32,
     primaries: i32,
     field_based: i32,
-    _pad2: u32,
+    has_alpha_tex: u32,
 }
 
 #[repr(C)]
@@ -1332,7 +1332,7 @@ impl VulkanVideoPipeline {
         let mut alpha_bps = 1usize;
         let mut alpha_spec: Option<((u32, u32), vk::Format)> = None;
         if let Some(af) = alpha_frame
-            && active_alpha_mode != 0
+            && (active_alpha_mode != 0 || view.plane_mode == PlaneViewMode::SplitPlanes)
         {
             let afmt = af.format();
             alpha_bps = afmt.bytesPerSample.max(1) as usize;
@@ -1429,6 +1429,7 @@ impl VulkanVideoPipeline {
                 PlaneViewMode::Plane1 => 2,
                 PlaneViewMode::Plane2 => 3,
                 PlaneViewMode::Alpha => 4,
+                PlaneViewMode::SplitPlanes => 5,
             },
             display_filter: match view.display_filter {
                 DisplayFilter::None => 0,
@@ -1462,7 +1463,7 @@ impl VulkanVideoPipeline {
             filter_gain: view.filter_gain.clamp(1.0, 8.0),
             primaries: color.effective_primaries(width, height),
             field_based: color.field_based.unwrap_or(0),
-            _pad2: 0,
+            has_alpha_tex: u32::from(has_alpha_upload),
         };
         let u_bytes = bytemuck::bytes_of(&uniforms);
         unsafe {

@@ -4,7 +4,8 @@ public enum DirtyEdgeRepairMode
 {
     EdgeFixerContinuity,
     FillBorders,
-    CropOnly
+    CropOnly,
+    AwsmfuncBbmod
 }
 
 public enum RepairAaPreset
@@ -17,7 +18,7 @@ public enum RepairAaPreset
 public enum RepairDebandPreset
 {
     None,
-    NeoF3kdb,
+    F3kDeband,
     Placebo
 }
 
@@ -42,6 +43,53 @@ public static class RepairScriptBuilder
 {
     public static bool HasRepairableFindings(DirtyEdgeReport report) =>
         !report.Crop.IsEmpty || report.DirtyLeft > 0 || report.DirtyRight > 0 || report.DirtyTop > 0 || report.DirtyBottom > 0;
+
+    public static string FormatReportSummary(DirtyEdgeReport r, bool isChinese)
+    {
+        if (r.SampledFrames == 0 && r.Crop.IsEmpty)
+        {
+            return isChinese ? "画面尺寸过小或为空，无法分析" : "Clip too small or empty to analyze";
+        }
+        var parts = new List<string>(5);
+        if (!r.Crop.IsEmpty)
+        {
+            parts.Add(isChinese
+                ? $"黑边 L={r.Crop.Left} R={r.Crop.Right} T={r.Crop.Top} B={r.Crop.Bottom}"
+                : $"Crop L={r.Crop.Left} R={r.Crop.Right} T={r.Crop.Top} B={r.Crop.Bottom}");
+        }
+        if (r.VariableCrop)
+        {
+            parts.Add(isChinese
+                ? $"可变黑边（Δ≥{r.VariableCropDelta}px）"
+                : $"Variable borders (Δ≥{r.VariableCropDelta}px)");
+        }
+        if (r.DirtyLeft > 0 || r.DirtyRight > 0 || r.DirtyTop > 0 || r.DirtyBottom > 0)
+        {
+            var hasChroma = r.Summary?.Contains("U/V", StringComparison.OrdinalIgnoreCase) == true;
+            var tag = hasChroma ? (isChinese ? "（含 U/V）" : " (incl. U/V)") : string.Empty;
+            parts.Add(isChinese
+                ? $"脏边{tag} L={r.DirtyLeft} R={r.DirtyRight} T={r.DirtyTop} B={r.DirtyBottom}"
+                : $"Dirty edges{tag} L={r.DirtyLeft} R={r.DirtyRight} T={r.DirtyTop} B={r.DirtyBottom}");
+        }
+        if (r.InterlaceDetected)
+        {
+            var rec = string.Equals(r.InterlaceRecommendation, "vivtc", StringComparison.OrdinalIgnoreCase)
+                ? (isChinese ? "推荐 IVTC" : "Recommended: IVTC")
+                : (isChinese ? "推荐反交错" : "Recommended: Deinterlace");
+            parts.Add(isChinese ? $"检测到交错/拉丝（{rec}）" : $"Combing/Interlaced ({rec})");
+        }
+        if (r.AliasingDetected)
+        {
+            parts.Add(isChinese ? "检测到斜线锯齿（推荐抗锯齿）" : "Aliasing detected (Recommended: AA)");
+        }
+        if (parts.Count == 0)
+        {
+            return isChinese
+                ? "未检测到黑边、脏边、交错或明显锯齿"
+                : "No black bars, dirty edges, combing, or aliasing detected";
+        }
+        return string.Join(" · ", parts);
+    }
 
     public static string BuildRepairSnippet(DirtyEdgeReport report, bool useFillBorders = true, uint subsamplingW = 1, uint subsamplingH = 1) =>
         BuildRepairSnippet(
@@ -69,26 +117,30 @@ public static class RepairScriptBuilder
             var totalB = AlignUp(report.Crop.Bottom + report.DirtyBottom, modY);
             if (totalL > 0 || totalR > 0 || totalT > 0 || totalB > 0)
             {
-                lines.Add($"{{target}} = core.std.CropRel({cur}, left={totalL}, right={totalR}, top={totalT}, bottom={totalB})");
+                lines.Add(CropHelper.BuildStdCropStatement("{target}", cur, new CropRect(totalL, totalR, totalT, totalB)));
             }
             return string.Join('\n', lines);
         }
 
         if (!report.Crop.IsEmpty)
         {
-            lines.Add($"{{target}} = core.std.CropRel({cur}, left={report.Crop.Left}, right={report.Crop.Right}, top={report.Crop.Top}, bottom={report.Crop.Bottom})");
+            lines.Add(CropHelper.BuildStdCropStatement("{target}", cur, report.Crop));
             cur = "{target}";
         }
 
         if (report.DirtyLeft > 0 || report.DirtyRight > 0 || report.DirtyTop > 0 || report.DirtyBottom > 0)
         {
-            if (mode == DirtyEdgeRepairMode.EdgeFixerContinuity)
+            if (mode == DirtyEdgeRepairMode.AwsmfuncBbmod)
+            {
+                lines.Add($"{{target}} = {{alias}}.bbmod({cur}, top={report.DirtyTop}, bottom={report.DirtyBottom}, left={report.DirtyLeft}, right={report.DirtyRight}, thresh=128, blur=20)");
+            }
+            else if (mode == DirtyEdgeRepairMode.EdgeFixerContinuity)
             {
                 lines.Add($"{{target}} = core.edgefixer.Continuity({cur}, left={report.DirtyLeft}, top={report.DirtyTop}, right={report.DirtyRight}, bottom={report.DirtyBottom})");
             }
             else
             {
-                lines.Add($"{{target}} = core.fb.FillBorders({cur}, left={report.DirtyLeft}, right={report.DirtyRight}, top={report.DirtyTop}, bottom={report.DirtyBottom}, mode=\"fixborders\")");
+                lines.Add($"{{target}} = core.fb.FillBorders({cur}, left={report.DirtyLeft}, right={report.DirtyRight}, top={report.DirtyTop}, bottom={report.DirtyBottom}, mode=\"fillmargins\")");
             }
         }
 
@@ -105,17 +157,18 @@ public static class RepairScriptBuilder
         switch (opts.Deinterlace)
         {
             case RepairDeinterlacePreset.VivtcIvtc:
-                lines.Add($"{{target}} = core.vivtc.VFM({cur}, order=1)");
-                lines.Add("{target} = core.vivtc.VDecimate({target})");
+                imports.Add("from vsdeinterlace import vdecimate, vfm");
+                lines.Add($"{{target}} = vdecimate(vfm({cur}, tff=True))");
                 cur = "{target}";
                 break;
             case RepairDeinterlacePreset.Bwdif:
-                lines.Add($"{{target}} = core.bwdif.Bwdif({cur}, field=1)");
+                imports.Add("from vsaa import BWDIF");
+                lines.Add($"{{target}} = BWDIF(tff=True, double_rate=False).deinterlace({cur})");
                 cur = "{target}";
                 break;
             case RepairDeinterlacePreset.Qtgmc:
-                imports.Add("import havsfunc as haf");
-                lines.Add($"{{target}} = {{alias}}.QTGMC({cur}, Preset=\"Slow\", TFF=True, FPSDivisor=2)");
+                imports.Add("from vsdeinterlace import QTempGaussMC");
+                lines.Add($"{{target}} = QTempGaussMC().deinterlace({cur}, tff=True)");
                 cur = "{target}";
                 break;
         }
@@ -123,6 +176,11 @@ public static class RepairScriptBuilder
         // 2. Crop + Dirty edge repair
         if (opts.EdgeReport is { } rep && HasRepairableFindings(rep))
         {
+            if (opts.EdgeMode == DirtyEdgeRepairMode.AwsmfuncBbmod
+                && (rep.DirtyLeft > 0 || rep.DirtyRight > 0 || rep.DirtyTop > 0 || rep.DirtyBottom > 0))
+            {
+                imports.Add("import awsmfunc as awf");
+            }
             var edgeBlock = BuildRepairSnippet(rep, opts.EdgeMode, opts.SubsamplingW, opts.SubsamplingH);
             if (!string.IsNullOrWhiteSpace(edgeBlock))
             {
@@ -134,29 +192,34 @@ public static class RepairScriptBuilder
             }
         }
 
-        // 3. Anti-Aliasing
+        // 3. Anti-Aliasing (modern vs-jetpack based_aa with explicit NNEDI3 supersampler to avoid ONNX downloads)
         switch (opts.Aa)
         {
             case RepairAaPreset.Eedi3:
-                imports.Add("from vsaa import Eedi3");
-                lines.Add($"{{target}} = Eedi3().aa({cur})");
+                imports.Add("from vsaa import EEDI3, NNEDI3, based_aa");
+                lines.Add($"{{target}} = based_aa({cur}, rfactor=2.0, supersampler=NNEDI3(), antialiaser=EEDI3())");
                 cur = "{target}";
                 break;
             case RepairAaPreset.Nnedi3:
-                imports.Add("from vsaa import Nnedi3");
-                lines.Add($"{{target}} = Nnedi3().aa({cur})");
+                imports.Add("from vsaa import NNEDI3, based_aa");
+                lines.Add($"{{target}} = based_aa({cur}, rfactor=2.0, supersampler=NNEDI3(), antialiaser=NNEDI3())");
                 cur = "{target}";
                 break;
         }
 
-        // 4. Deband
+        // 4. Deband (detail-mask protected placebo_deband or vsdeband.f3k_deband)
         switch (opts.Deband)
         {
-            case RepairDebandPreset.NeoF3kdb:
-                lines.Add($"{{target}} = core.neo_f3kdb.Deband({cur}, range=15, y=48, cb=32, cr=32, grainy=24, grainc=0, keep_tv_range=True)");
+            case RepairDebandPreset.F3kDeband:
+                imports.Add("from vsdeband import f3k_deband");
+                lines.Add($"{{target}} = f3k_deband({cur}, radius=16, thr=[144, 96, 96], grain=0)");
                 break;
             case RepairDebandPreset.Placebo:
-                lines.Add($"{{target}} = core.placebo.Deband({cur}, iterations=2, threshold=4.0, radius=16.0, grain=6.0)");
+                imports.Add("from vsdeband import placebo_deband");
+                imports.Add("from vsmasktools import detail_mask_neo");
+                lines.Add($"_dmask = detail_mask_neo({cur}, sigma=5.0, detail_brz=0.005, lines_brz=0.08)");
+                lines.Add($"_debanded = placebo_deband({cur}, radius=16, thr=2.5, iterations=2, grain=4)");
+                lines.Add($"{{target}} = core.std.MaskedMerge(_debanded, {cur}, _dmask)");
                 break;
         }
 
@@ -171,20 +234,66 @@ public static class RepairScriptBuilder
 
     public static SmartScriptEditResult ApplyWizard(string script, int outputIndex, RepairWizardOptions opts)
     {
-        var (snippet, imports) = BuildWizardSnippet(opts);
+        var workingScript = script;
+        var workingOpts = opts;
+        SmartScriptEditResult? mergedCropResult = null;
+
+        // If the active pipeline already has a mergeable upstream std.Crop and no deinterlace is being prepended,
+        // accumulate the detected crop delta directly into that single existing std.Crop(...) call.
+        if (opts.Deinterlace == RepairDeinterlacePreset.None
+            && opts.EdgeReport is { } rep
+            && SmartScriptEditor.HasMergeableUpstreamCrop(workingScript, outputIndex))
+        {
+            CropRect cropDelta;
+            if (opts.EdgeMode == DirtyEdgeRepairMode.CropOnly)
+            {
+                var modX = 1u << (int)Math.Min(opts.SubsamplingW, 3);
+                var modY = 1u << (int)Math.Min(opts.SubsamplingH, 3);
+                static uint AlignUp(uint v, uint m) => v == 0 || m <= 1 ? v : ((v + m - 1) / m) * m;
+                cropDelta = new CropRect(
+                    AlignUp(rep.Crop.Left + rep.DirtyLeft, modX),
+                    AlignUp(rep.Crop.Right + rep.DirtyRight, modX),
+                    AlignUp(rep.Crop.Top + rep.DirtyTop, modY),
+                    AlignUp(rep.Crop.Bottom + rep.DirtyBottom, modY));
+            }
+            else
+            {
+                cropDelta = rep.Crop;
+            }
+
+            if (!cropDelta.IsEmpty)
+            {
+                mergedCropResult = SmartScriptEditor.ApplyCrop(
+                    workingScript,
+                    outputIndex,
+                    cropDelta,
+                    isAbsolute: false,
+                    accumulateExisting: true);
+                workingScript = mergedCropResult.UpdatedScript;
+                workingOpts = opts.EdgeMode == DirtyEdgeRepairMode.CropOnly
+                    ? opts with { EdgeReport = null }
+                    : opts with { EdgeReport = rep with { Crop = new CropRect(0, 0, 0, 0) } };
+            }
+        }
+
+        var (snippet, imports) = BuildWizardSnippet(workingOpts);
         if (string.IsNullOrWhiteSpace(snippet))
         {
-            var noop = SmartScriptEditor.ResolveOutputTarget(script, outputIndex);
-            return new SmartScriptEditResult(script, Math.Max(1, noop.SetOutputLineIndex), noop.VariableName, false, false);
+            if (mergedCropResult is not null) return mergedCropResult;
+            var noop = SmartScriptEditor.ResolveOutputTarget(workingScript, outputIndex);
+            return new SmartScriptEditResult(workingScript, Math.Max(1, noop.SetOutputLineIndex), noop.VariableName, false, false);
         }
 
         var importLine = imports.Count > 0 ? string.Join('\n', imports) : null;
-        return SmartScriptEditor.ApplyFilterTemplate(
-            script,
+        var applied = SmartScriptEditor.ApplyFilterTemplate(
+            workingScript,
             outputIndex,
             snippet,
             importLine: importLine,
             derivedVar: "repaired");
+        return mergedCropResult is not null
+            ? applied with { AddedImport = applied.AddedImport || mergedCropResult.AddedImport }
+            : applied;
     }
 
     /// <summary>
@@ -202,7 +311,10 @@ public static class RepairScriptBuilder
         static string Esc(string p) => p.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("import vapoursynth as vs");
-        sb.AppendLine("from vsview import set_output");
+        sb.AppendLine("try:");
+        sb.AppendLine("    from vsview import set_output");
+        sb.AppendLine("except ImportError:");
+        sb.AppendLine("    def set_output(clip, name=None, index=0, **kw): clip.set_output(index)");
         sb.AppendLine();
         sb.AppendLine("core = vs.core");
         sb.AppendLine($"# Blu-ray Playlist: {Path.GetFileName(mplsPath)}");

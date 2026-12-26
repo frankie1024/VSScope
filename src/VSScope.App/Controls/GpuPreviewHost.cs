@@ -52,7 +52,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     public bool NeedsExternalSurfaceReset => _supportsZeroCopy && Volatile.Read(ref _importedSurfaceId) == 0;
     public string ActiveTransportLabel => _usingGpuSurface
         ? L.T("零拷贝 GPU", "Zero-Copy GPU")
-        : L.T("共享内存回退", "SHM Fallback");
+        : L.T("共享内存传输", "Shared Memory");
     public bool FitToViewport => _fitToViewport;
     public double ZoomFactor => _zoomFactor;
     public double EffectiveZoomFactor
@@ -250,7 +250,7 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     {
         if (_interop is null || _surface is null || _interop.IsLost)
         {
-            throw new InvalidOperationException("Avalonia GPU interop is unavailable or device lost.");
+            throw new InvalidOperationException(L.T("GPU 渲染互操作不可用或显卡设备已重置。", "GPU rendering interop is unavailable or the graphics device was lost."));
         }
 
         _frameWidth = (int)info.Width;

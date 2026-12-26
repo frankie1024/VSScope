@@ -30,7 +30,22 @@ public sealed record SlowPicsUploadRequest(
     string? TmdbId = null,
     IReadOnlyList<string>? Tags = null);
 
-public sealed record SlowPicsUploadProgress(string Stage, int Completed, int Total, string? CollectionUrl = null);
+public enum SlowPicsUploadStage
+{
+    Preparing,
+    SigningIn,
+    Hashing,
+    Creating,
+    Uploading,
+    Completed
+}
+
+public sealed record SlowPicsUploadProgress(
+    string Stage,
+    int Completed,
+    int Total,
+    string? CollectionUrl = null,
+    SlowPicsUploadStage StageKind = SlowPicsUploadStage.Preparing);
 
 public sealed record SlowPicsUploadResult(
     string CollectionUrl,
@@ -105,7 +120,7 @@ public sealed partial class SlowPicsUploader
         var appVer = typeof(SlowPicsUploader).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"VSScope/{appVer}");
 
-        progress?.Report(new SlowPicsUploadProgress("Preparing session...", 0, totalImages));
+        progress?.Report(new SlowPicsUploadProgress("Preparing session...", 0, totalImages, StageKind: SlowPicsUploadStage.Preparing));
         using (var initResp = await client.GetAsync("/comparison", ct).ConfigureAwait(false))
         {
             initResp.EnsureSuccessStatusCode();
@@ -119,7 +134,7 @@ public sealed partial class SlowPicsUploader
         var signedIn = false;
         if (!string.IsNullOrWhiteSpace(request.Username) && !string.IsNullOrEmpty(request.Password))
         {
-            progress?.Report(new SlowPicsUploadProgress("Signing in...", 0, totalImages));
+            progress?.Report(new SlowPicsUploadProgress("Signing in...", 0, totalImages, StageKind: SlowPicsUploadStage.SigningIn));
             signedIn = await SignInAsync(client, cookies, request.Username.Trim(), request.Password, ct).ConfigureAwait(false);
             if (!signedIn)
             {
@@ -132,10 +147,10 @@ public sealed partial class SlowPicsUploader
             }
         }
 
-        progress?.Report(new SlowPicsUploadProgress("Hashing PNGs...", 0, totalImages));
+        progress?.Report(new SlowPicsUploadProgress("Hashing PNGs...", 0, totalImages, StageKind: SlowPicsUploadStage.Hashing));
         var hashes = await ComputeHashesAsync(request, ct).ConfigureAwait(false);
 
-        progress?.Report(new SlowPicsUploadProgress("Creating comparison...", 0, totalImages));
+        progress?.Report(new SlowPicsUploadProgress("Creating comparison...", 0, totalImages, StageKind: SlowPicsUploadStage.Creating));
         var isComparison = request.Sources.Count > 1;
         var createFields = BuildCreatePayload(request, browserId, hashes);
         using var createForm = new FormUrlEncodedContent(createFields);
@@ -183,7 +198,7 @@ public sealed partial class SlowPicsUploader
         }
 
         var done = skipped;
-        progress?.Report(new SlowPicsUploadProgress("Uploading images...", done, totalImages, url));
+        progress?.Report(new SlowPicsUploadProgress("Uploading images...", done, totalImages, url, SlowPicsUploadStage.Uploading));
 
         if (pending.Count > 0)
         {
@@ -196,7 +211,7 @@ public sealed partial class SlowPicsUploader
                 {
                     await UploadImageAsync(client, created.CollectionUuid, item.Uuid, item.FilePath, browserId, linkedCts.Token).ConfigureAwait(false);
                     var now = Interlocked.Increment(ref done);
-                    progress?.Report(new SlowPicsUploadProgress("Uploading images...", now, totalImages, url));
+                    progress?.Report(new SlowPicsUploadProgress("Uploading images...", now, totalImages, url, SlowPicsUploadStage.Uploading));
                 }
                 catch
                 {
@@ -211,7 +226,7 @@ public sealed partial class SlowPicsUploader
             await Task.WhenAll(tasks).ConfigureAwait(false);
         }
 
-        progress?.Report(new SlowPicsUploadProgress("Completed", totalImages, totalImages, url));
+        progress?.Report(new SlowPicsUploadProgress("Completed", totalImages, totalImages, url, SlowPicsUploadStage.Completed));
         return new SlowPicsUploadResult(url, created.Key, pending.Count, skipped, signedIn);
     }
 

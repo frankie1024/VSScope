@@ -192,7 +192,7 @@ public sealed partial class WorkerIpcTests
         Assert.Equal(15u, patch.Height);
         Assert.Equal(15 * 15 * 4, patch.Rgba.Length);
 
-        // 4. Phase 2: SizeAlign (center_1to1) + Boost diff (-1) + Dual A|B ComparePatches + Composite PNG IPC
+        // 4. SizeAlign (center_1to1) + Boost diff (-1) + Dual A|B ComparePatches + Composite PNG IPC
         var centered = await client.RenderCompareAsync(
             slotAPinned: false,
             outputA: 0, frameA: 0, viewA: view,
@@ -296,9 +296,9 @@ public sealed partial class WorkerIpcTests
 
         var diagKw = await client.DiagnoseScriptAsync("import vapoursynth as vs\ncore = vs.core\nc = core.std.BlankClip()\nc = core.std.CropRel(c, lef=2, right=3)\nc.set_output(0)\n", "kw.vpy");
         Assert.Contains(diagKw.Diagnostics, d => d.Message.Contains("Unknown argument 'lef'") && d.QuickFixReplacement == "left");
-        Assert.Contains(diagKw.Diagnostics, d => d.Message.Contains("Odd crop argument 'right=3'") && d.QuickFixReplacement == "4");
+        Assert.Contains(diagKw.Diagnostics, d => d.Message.Contains("Odd crop value 'right=3'") && d.QuickFixReplacement == "4");
 
-        // Phase 3: SSIM worst scan + seeded sampling with exclude & burn-in GPU export
+        // SSIM worst scan + seeded sampling with exclude & burn-in GPU export
         var worstSsim = await client.ScanWorstFramesAsync(0, 1, offsetB: 0, sampleCount: 10, topK: 3, skipIntroPct: 10f, skipOutroPct: 10f, metric: "ssim");
         Assert.True(worstSsim.AvgSsim <= 1.0 && worstSsim.AvgSsim > 0.0);
         Assert.Equal(5u, worstSsim.Worst[0].FrameA);
