@@ -34,6 +34,7 @@
                      FontFamily="{StaticResource AppMonoFont}"
                      FontSize="11"
                      Foreground="{DynamicResource SubtleTextBrush}"
+                     TextTrimming="CharacterEllipsis"
                      VerticalAlignment="Center" />
         </Grid>
       </Border>
@@ -124,9 +125,9 @@
               BorderBrush="{DynamicResource CardBorderBrush}"
               BorderThickness="0,1,0,0"
               Padding="12,8">
-        <Grid ColumnDefinitions="*,Auto">
-          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
-          <Button x:Name="CloseBtn" Grid.Column="1" Width="80" Click="OnCloseClicked" />
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+          <TextBlock x:Name="StatusText" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          <Button x:Name="CloseBtn" Grid.Column="1" MinWidth="80" Click="OnCloseClicked" />
         </Grid>
       </Border>
     </Grid>

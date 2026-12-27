@@ -3,9 +3,11 @@
         xmlns:ui="using:FluentAvalonia.UI.Controls"
         x:Class="VSScope.App.SmartSampleWindow"
         Icon="avares://VSScope/Assets/AppIcon.png"
-        Width="510"
+        Width="520"
         Height="530"
-        CanResize="False"
+        MinWidth="460"
+        MinHeight="440"
+        CanResize="True"
         WindowStartupLocation="CenterOwner"
         TransparencyLevelHint="Mica,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
@@ -19,9 +21,9 @@
     <Grid RowDefinitions="*,Auto" RowSpacing="12">
       <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="10">
-          <TextBlock x:Name="HeadingText" FontWeight="SemiBold" FontSize="13.5" />
+          <TextBlock x:Name="HeadingText" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap" />
 
-          <Grid ColumnDefinitions="*,110,12,*,110">
+          <Grid ColumnDefinitions="Auto,*,12,Auto,*" ColumnSpacing="8">
             <TextBlock x:Name="LblStart" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
             <NumericUpDown x:Name="StartFrameBox" Grid.Column="1" Minimum="0" Increment="10" FormatString="0" ShowButtonSpinner="False" />
             <TextBlock x:Name="LblEnd" Grid.Column="3" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
@@ -49,7 +51,7 @@
             <NumericUpDown x:Name="MinSpacingBox" Grid.Column="1" Minimum="0" Maximum="5000" Value="24" Increment="12" FormatString="0" ShowButtonSpinner="False" />
           </Grid>
           <Grid ColumnDefinitions="Auto,120,Auto,*" ColumnSpacing="8">
-            <CheckBox x:Name="UseSeedCheck" IsChecked="True" VerticalAlignment="Center" />
+            <CheckBox x:Name="UseSeedCheck" Classes="compact" IsChecked="True" VerticalAlignment="Center" />
             <NumericUpDown x:Name="SeedBox" Grid.Column="1" Minimum="0" Maximum="99999999" Value="42" Increment="1" FormatString="0" ShowButtonSpinner="False" />
             <Button x:Name="RandomizeSeedBtn" Grid.Column="2" Classes="iconBtn" Width="30" Height="30" Click="OnRandomizeSeedClicked">
               <ui:SymbolIcon Symbol="Refresh" FontSize="13" />
@@ -57,11 +59,11 @@
           </Grid>
 
           <StackPanel Spacing="4">
-            <TextBlock x:Name="LblPictTypes" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-            <StackPanel Orientation="Horizontal" Spacing="14">
-              <CheckBox x:Name="PictICheck" Content="I-Frame" />
-              <CheckBox x:Name="PictPCheck" Content="P-Frame" />
-              <CheckBox x:Name="PictBCheck" Content="B-Frame" />
+            <TextBlock x:Name="LblPictTypes" FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+            <StackPanel Orientation="Horizontal" Spacing="16">
+              <CheckBox x:Name="PictICheck" Classes="compact" Content="I-Frame" />
+              <CheckBox x:Name="PictPCheck" Classes="compact" Content="P-Frame" />
+              <CheckBox x:Name="PictBCheck" Classes="compact" Content="B-Frame" />
             </StackPanel>
           </StackPanel>
 
@@ -74,8 +76,8 @@
       </ScrollViewer>
 
       <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-        <Button x:Name="CancelBtn" Grid.Column="1" Width="80" IsCancel="True" Click="OnCancelClicked" />
-        <Button x:Name="ConfirmBtn" Grid.Column="2" Classes="accent" Width="96" IsDefault="True" Click="OnConfirmClicked" />
+        <Button x:Name="CancelBtn" Grid.Column="1" MinWidth="80" IsCancel="True" Click="OnCancelClicked" />
+        <Button x:Name="ConfirmBtn" Grid.Column="2" Classes="accent" MinWidth="96" IsDefault="True" Click="OnConfirmClicked" />
       </Grid>
     </Grid>
   </Border>

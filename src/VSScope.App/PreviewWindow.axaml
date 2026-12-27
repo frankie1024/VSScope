@@ -7,8 +7,8 @@
         Icon="avares://VSScope/Assets/AppIcon.png"
         Width="1360"
         Height="860"
-        MinWidth="920"
-        MinHeight="560"
+        MinWidth="800"
+        MinHeight="520"
         WindowStartupLocation="CenterScreen"
         InputMethod.IsInputMethodEnabled="False"
         DragDrop.AllowDrop="True"
@@ -49,6 +49,8 @@
                      FontFamily="{StaticResource AppMonoFont}"
                      FontSize="11.5"
                      LineHeight="17"
+                     TextWrapping="Wrap"
+                     MaxWidth="420"
                      Foreground="White" />
         </Border>
 
@@ -67,6 +69,8 @@
                        FontFamily="{StaticResource AppMonoFont}"
                        FontSize="11.5"
                        LineHeight="16"
+                       TextWrapping="Wrap"
+                       MaxWidth="280"
                        Foreground="White" />
           </Border>
 
@@ -83,6 +87,8 @@
                        FontFamily="{StaticResource AppMonoFont}"
                        FontSize="11.5"
                        LineHeight="16"
+                       TextWrapping="Wrap"
+                       MaxWidth="280"
                        Foreground="White" />
           </Border>
 
@@ -142,9 +148,10 @@
         </ThemeVariantScope>
 
         <!-- Top Stacked Banners: Diagnostic Non-Direct Warning + HDR Suggestion -->
-        <StackPanel HorizontalAlignment="Center"
+        <StackPanel x:Name="TopBannersPanel"
+                    HorizontalAlignment="Center"
                     VerticalAlignment="Top"
-                    Margin="0,10,0,0"
+                    Margin="12,10,12,0"
                     Spacing="6">
           <Border x:Name="DiagnosticBadgeBorder"
                   HorizontalAlignment="Center"
@@ -158,6 +165,8 @@
               <TextBlock x:Name="DiagnosticBadgeText"
                          FontFamily="{StaticResource AppMonoFont}"
                          FontSize="11.5"
+                         TextWrapping="Wrap"
+                         MaxWidth="520"
                          Foreground="#FFFFD54F"
                          VerticalAlignment="Center" />
               <Button x:Name="ResetWysiwygBannerBtn" Classes="subtle" MinHeight="22" Content="Reset View" Padding="6,2" FontSize="11" Foreground="White" Click="OnResetWysiwygClicked" />
@@ -175,6 +184,8 @@
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
               <TextBlock x:Name="HdrSuggestText"
                          FontSize="11.5"
+                         TextWrapping="Wrap"
+                         MaxWidth="360"
                          Foreground="#FFE6EBF0"
                          VerticalAlignment="Center" />
               <Button x:Name="HdrEnableBt2390Btn" Classes="accentSubtle" MinHeight="22" Content="Enable BT.2390" Padding="8,2" FontSize="11" Click="OnEnableHdrBt2390Clicked" />
@@ -198,6 +209,8 @@
           <TextBlock x:Name="PipetteHudText"
                      FontFamily="{StaticResource AppMonoFont}"
                      FontSize="11.5"
+                     TextWrapping="Wrap"
+                     MaxWidth="420"
                      Foreground="White" />
         </Border>
 
@@ -325,9 +338,9 @@
                   Padding="8,6">
             <Border Classes="segTrack">
               <UniformGrid Columns="3">
-                <ToggleButton x:Name="TabBasketButton" Classes="segItem" Content="Basket" IsChecked="True" HorizontalAlignment="Stretch" Click="OnInspectorTabClicked" />
-                <ToggleButton x:Name="TabScenesButton" Classes="segItem" Content="Scenes" HorizontalAlignment="Stretch" Click="OnInspectorTabClicked" />
-                <ToggleButton x:Name="TabPropsButton" Classes="segItem" Content="Props" HorizontalAlignment="Stretch" Click="OnInspectorTabClicked" />
+                <ToggleButton x:Name="TabBasketButton" Classes="segItem" Padding="4,2" Content="Basket" IsChecked="True" HorizontalAlignment="Stretch" Click="OnInspectorTabClicked" />
+                <ToggleButton x:Name="TabScenesButton" Classes="segItem" Padding="4,2" Content="Scenes" HorizontalAlignment="Stretch" Click="OnInspectorTabClicked" />
+                <ToggleButton x:Name="TabPropsButton" Classes="segItem" Padding="4,2" Content="Props" HorizontalAlignment="Stretch" Click="OnInspectorTabClicked" />
               </UniformGrid>
             </Border>
           </Border>
@@ -487,20 +500,20 @@
             </ScrollViewer>
             <StackPanel Grid.Row="4" Spacing="4">
               <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
-                <Button x:Name="SceneImportBtn" Classes="subtle" Content="Import..." HorizontalAlignment="Stretch" Padding="4,4" Click="OnImportScenesClicked" />
-                <Button x:Name="ScenePasteImportBtn" Grid.Column="1" Classes="subtle" Content="Paste Import" HorizontalAlignment="Stretch" Padding="4,4" Click="OnPasteImportScenesClicked" />
+                <Button x:Name="SceneImportBtn" Classes="subtle" Content="Import..." HorizontalAlignment="Stretch" Padding="4,4" FontSize="11.5" Click="OnImportScenesClicked" />
+                <Button x:Name="ScenePasteImportBtn" Grid.Column="1" Classes="subtle" Content="Paste Import" HorizontalAlignment="Stretch" Padding="4,4" FontSize="11.5" Click="OnPasteImportScenesClicked" />
               </Grid>
               <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
-                <Button x:Name="InsertRangesBtn" Content="Insert ranges" HorizontalAlignment="Stretch" Padding="4,4" Click="OnInsertReplaceRangesClicked" />
-                <Button x:Name="CopyRangesBtn" Grid.Column="1" Content="Copy ranges" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyReplaceRangesClicked" />
+                <Button x:Name="InsertRangesBtn" Content="Insert ranges" HorizontalAlignment="Stretch" Padding="4,4" FontSize="11.5" Click="OnInsertReplaceRangesClicked" />
+                <Button x:Name="CopyRangesBtn" Grid.Column="1" Content="Copy ranges" HorizontalAlignment="Stretch" Padding="4,4" FontSize="11.5" Click="OnCopyReplaceRangesClicked" />
               </Grid>
               <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
-                <Button x:Name="CopyQpfileBtn" Content="Copy qpfile" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyQpfileClicked" />
-                <Button x:Name="ExportQpfileBtn" Grid.Column="1" Classes="subtle" Content="Save qpfile..." HorizontalAlignment="Stretch" Padding="4,4" Click="OnExportQpfileClicked" />
+                <Button x:Name="CopyQpfileBtn" Content="Copy qpfile" HorizontalAlignment="Stretch" Padding="4,4" FontSize="11.5" Click="OnCopyQpfileClicked" />
+                <Button x:Name="ExportQpfileBtn" Grid.Column="1" Classes="subtle" Content="Save qpfile..." HorizontalAlignment="Stretch" Padding="4,4" FontSize="11.5" Click="OnExportQpfileClicked" />
               </Grid>
               <Grid ColumnDefinitions="*,*" ColumnSpacing="4">
-                <Button x:Name="CopyZonesBtn" Content="Copy Zones" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyZonesClicked" />
-                <Button x:Name="CopyAv1anZonesBtn" Grid.Column="1" Content="Av1an Zones" HorizontalAlignment="Stretch" Padding="4,4" Click="OnCopyAv1anZonesClicked" />
+                <Button x:Name="CopyZonesBtn" Content="Copy Zones" HorizontalAlignment="Stretch" Padding="4,4" FontSize="11.5" Click="OnCopyZonesClicked" />
+                <Button x:Name="CopyAv1anZonesBtn" Grid.Column="1" Content="Av1an Zones" HorizontalAlignment="Stretch" Padding="4,4" FontSize="11.5" Click="OnCopyAv1anZonesClicked" />
               </Grid>
             </StackPanel>
           </Grid>
@@ -517,7 +530,7 @@
             Padding="10,5"
             IsVisible="False">
       <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-        <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="CropBarScroll" Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" PointerWheelChanged="OnHorizontalBarPointerWheelChanged">
           <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
           <ComboBox x:Name="CropModeComboBox" Classes="compact" Width="88" SelectedIndex="0" SelectionChanged="OnCropModeChanged">
             <ComboBoxItem x:Name="CropRelItem" Content="Relative" Tag="rel" />
@@ -591,11 +604,11 @@
             Padding="10,5"
             IsVisible="False">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-        <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="CompareBarScroll" Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" PointerWheelChanged="OnHorizontalBarPointerWheelChanged">
           <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
           <TextBlock Text="A" FontWeight="SemiBold" Foreground="{DynamicResource CompareSlotABrush}" VerticalAlignment="Center" />
           <ComboBox x:Name="CompareOutputAComboBox" Classes="compact" Width="164" HorizontalContentAlignment="Left" SelectionChanged="OnCompareOptionChanged" />
-          <ComboBox x:Name="CompareSlotAHdrComboBox" Classes="compact" Width="96" SelectedIndex="0" SelectionChanged="OnCompareOptionChanged">
+          <ComboBox x:Name="CompareSlotAHdrComboBox" Classes="compact" Width="116" SelectedIndex="0" SelectionChanged="OnCompareOptionChanged">
             <ComboBoxItem x:Name="CompareSlotAHdrInheritItem" Content="A: Same" Tag="inherit" />
             <ComboBoxItem x:Name="CompareSlotAHdrRawItem" Content="A: Direct" Tag="passthrough" />
             <ComboBoxItem Content="A: BT.2390" Tag="bt2390" />
@@ -618,14 +631,14 @@
                 <StackPanel Width="290" Spacing="10" Margin="4">
                   <TextBlock x:Name="LblAlignHeader" Text="Temporal &amp; Spatial Alignment (Slot B)" FontWeight="SemiBold" FontSize="12.5" />
 
-                  <Grid ColumnDefinitions="64,Auto,*,Auto" ColumnSpacing="4">
+                  <Grid ColumnDefinitions="72,Auto,*,Auto" ColumnSpacing="4">
                     <TextBlock x:Name="CompareDeltaBLabel" Text="Offset ΔB" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
                     <Button x:Name="DeltaBMinusBtn" Grid.Column="1" Classes="subtle" Content="-1" Padding="7,2" Click="OnDeltaBMinusClicked" />
                     <NumericUpDown x:Name="CompareOffsetBBox" Grid.Column="2" Classes="compact" Minimum="-10000" Maximum="10000" Value="0" Increment="1" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCompareOffsetChanged" />
                     <Button x:Name="DeltaBPlusBtn" Grid.Column="3" Classes="subtle" Content="+1" Padding="7,2" Click="OnDeltaBPlusClicked" />
                   </Grid>
 
-                  <Grid ColumnDefinitions="64,Auto,*,Auto,*" ColumnSpacing="4">
+                  <Grid ColumnDefinitions="72,Auto,*,Auto,*" ColumnSpacing="4">
                     <TextBlock x:Name="LblSubpixel" Text="Subpixel" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="1" Text="X" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
                     <NumericUpDown x:Name="CompareShiftXBox" Grid.Column="2" Classes="compact" Minimum="-16" Maximum="16" Value="0" Increment="0.25" FormatString="0.##" ShowButtonSpinner="False" ValueChanged="OnCompareShiftBoxChanged" />
@@ -633,7 +646,7 @@
                     <NumericUpDown x:Name="CompareShiftYBox" Grid.Column="4" Classes="compact" Minimum="-16" Maximum="16" Value="0" Increment="0.25" FormatString="0.##" ShowButtonSpinner="False" ValueChanged="OnCompareShiftBoxChanged" />
                   </Grid>
 
-                  <Grid x:Name="CompareSizeAlignRow" ColumnDefinitions="64,*" ColumnSpacing="4" IsVisible="False">
+                  <Grid x:Name="CompareSizeAlignRow" ColumnDefinitions="72,*" ColumnSpacing="4" IsVisible="False">
                     <TextBlock x:Name="LblSizeAlign" Text="Size Fit" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
                     <ComboBox x:Name="CompareSizeAlignComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnCompareOptionChanged">
                       <ComboBoxItem x:Name="CompareAlignUniformItem" Content="Fit Aspect" Tag="uniform_fit" />
@@ -663,12 +676,12 @@
           </StackPanel>
 
           <StackPanel x:Name="DiffControlsPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsVisible="False">
-            <ComboBox x:Name="DiffStyleComboBox" Classes="compact" Width="96" SelectedIndex="0" SelectionChanged="OnCompareOptionChanged">
+            <ComboBox x:Name="DiffStyleComboBox" Classes="compact" Width="100" SelectedIndex="0" SelectionChanged="OnCompareOptionChanged">
               <ComboBoxItem x:Name="DiffAbsItem" Content="Absolute" Tag="absolute" />
               <ComboBoxItem x:Name="DiffSignedItem" Content="Signed" Tag="signed" />
               <ComboBoxItem x:Name="DiffHeatItem" Content="Heatmap" Tag="heatmap" />
             </ComboBox>
-            <ComboBox x:Name="DiffGainComboBox" Classes="compact" Width="96" SelectedIndex="2" SelectionChanged="OnCompareOptionChanged">
+            <ComboBox x:Name="DiffGainComboBox" Classes="compact" Width="114" SelectedIndex="2" SelectionChanged="OnCompareOptionChanged">
               <ComboBoxItem Content="1×" Tag="1" />
               <ComboBoxItem Content="2×" Tag="2" />
               <ComboBoxItem Content="4×" Tag="4" />
@@ -679,7 +692,7 @@
           </StackPanel>
 
           <StackPanel x:Name="BlinkControlsPanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" IsVisible="False">
-            <Button x:Name="BlinkToggleSlotButton" Classes="subtle" Width="74" Content="Show: A" Click="OnBlinkManualFlipClicked" />
+            <Button x:Name="BlinkToggleSlotButton" Classes="subtle" MinWidth="76" Content="Show: A" Click="OnBlinkManualFlipClicked" />
             <ToggleButton x:Name="BlinkAutoToggle" Classes="subtle" Content="Auto Blink" Click="OnBlinkAutoToggled" />
             <ComboBox x:Name="BlinkIntervalComboBox" Classes="compact" Width="86" SelectedIndex="1" SelectionChanged="OnBlinkIntervalChanged">
               <ComboBoxItem Content="300 ms" Tag="300" />
@@ -717,7 +730,7 @@
                      FontSize="11.5"
                      Foreground="{DynamicResource SubtleTextBrush}"
                      Text="00:00:00.000"
-                     Width="86"
+                     MinWidth="92"
                      VerticalAlignment="Center" />
 
           <!-- Full-Width Timeline Track (Scene spans + Gold chapter ticks + Slider) -->
@@ -726,7 +739,7 @@
             <Slider x:Name="FrameSlider" Minimum="0" Maximum="0" Value="0" ValueChanged="OnFrameSliderChanged" VerticalAlignment="Center" />
           </Grid>
 
-          <!-- Integrated Frame Number Jump + Total Frames (Fixed widths prevent slider jitter) -->
+          <!-- Integrated Frame Number Jump + Total Frames (MinWidth prevents slider jitter & high-DPI clipping) -->
           <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
             <NumericUpDown x:Name="FrameNumberBox"
                            Classes="compact"
@@ -742,7 +755,8 @@
                        FontSize="11.5"
                        Foreground="{DynamicResource SubtleTextBrush}"
                        Text="/ 0"
-                       Width="104"
+                       MinWidth="104"
+                       MaxWidth="148"
                        TextTrimming="CharacterEllipsis"
                        VerticalAlignment="Center" />
           </StackPanel>
@@ -752,15 +766,16 @@
           </Button>
         </Grid>
 
-        <!-- Sub-Row 1: Balanced 3-Zone Uniform 32px Command Deck (Responsive across 920px-3840px & all DPI) -->
+        <!-- Sub-Row 1: Adaptive Uniform 32px Command Deck (Single-Row 3-Zone on wide windows, Balanced 2-Row on narrow/high-DPI windows — zero overlap) -->
         <Border x:Name="PrimaryDeckBorder"
                 Grid.Row="1"
                 BorderBrush="{DynamicResource CardBorderBrush}"
                 BorderThickness="0,1,0,0"
-                Padding="10,6">
-          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                Padding="10,6"
+                ClipToBounds="True">
+          <Grid x:Name="PrimaryDeckGrid" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
             <!-- Left Zone: Transport + Speed + Step + Compact Chapters Menu -->
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <StackPanel x:Name="DeckLeftZone" Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
               <Border Classes="segTrack">
                 <StackPanel Orientation="Horizontal" Spacing="1">
                   <Button x:Name="FirstFrameBtn" Classes="deckTool" Width="28" Click="OnFirstFrameClicked">
@@ -785,7 +800,7 @@
                               Classes="deckSurface"
                               Content="1×"
                               Padding="8,0"
-                              Width="58"
+                              MinWidth="54"
                               FontFamily="{StaticResource AppMonoFont}"
                               FontSize="12">
                 <DropDownButton.Flyout>
@@ -800,13 +815,13 @@
                 </DropDownButton.Flyout>
               </DropDownButton>
 
-              <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                <NumericUpDown x:Name="StepSizeBox" Classes="compact" Height="32" Width="52" Minimum="1" Maximum="10000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" FontFamily="{StaticResource AppMonoFont}" ValueChanged="OnStepSizeChanged" />
-                <Button x:Name="StepUnitToggleBtn" Classes="deckSurface" Content="f" Padding="0" Width="30" FontFamily="{StaticResource AppMonoFont}" FontSize="12" Click="OnStepUnitToggled" />
+              <StackPanel x:Name="DeckStepGroup" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                <NumericUpDown x:Name="StepSizeBox" Classes="compact" Height="32" Width="50" Minimum="1" Maximum="10000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" FontFamily="{StaticResource AppMonoFont}" ValueChanged="OnStepSizeChanged" />
+                <Button x:Name="StepUnitToggleBtn" Classes="deckSurface" Content="f" Padding="0" Width="28" FontFamily="{StaticResource AppMonoFont}" FontSize="12" Click="OnStepUnitToggled" />
               </StackPanel>
 
-              <!-- Compact Fixed-Width Chapters Flyout (zero layout shift on chapter switch) -->
-              <DropDownButton x:Name="ChaptersDropDownBtn" Classes="deckSurface" Width="78" Padding="8,0">
+              <!-- Compact Chapters Flyout (MinWidth/MaxWidth prevents truncation across ZH/EN & DPI) -->
+              <DropDownButton x:Name="ChaptersDropDownBtn" Classes="deckSurface" MinWidth="68" MaxWidth="112" Padding="8,0">
                 <TextBlock x:Name="ChaptersDropDownLabel" Text="Chapters" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 <DropDownButton.Flyout>
                   <Flyout Placement="TopEdgeAlignedLeft">
@@ -845,8 +860,8 @@
               </DropDownButton>
             </StackPanel>
 
-            <!-- Center Zone: Fixed-Width Output Switcher + Fixed-Cell Segmented Compare + Pin Snapshot -->
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <!-- Center Zone: Output Switcher + Segmented Compare + Pin Snapshot -->
+            <StackPanel x:Name="DeckCenterZone" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
               <ComboBox x:Name="OutputSelectorComboBox" Classes="compact" Height="32" Width="156" HorizontalContentAlignment="Left" SelectionChanged="OnOutputSelectionChanged" />
 
               <Border Classes="segTrack">
@@ -865,8 +880,8 @@
             </StackPanel>
 
             <!-- Right Zone: Grouped 32px Precision Tools + View + Zoom + Export + Window Actions -->
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-              <Border Classes="segTrack">
+            <Grid x:Name="DeckRightZone" Grid.Row="0" Grid.Column="2" ColumnDefinitions="Auto,Auto,Auto" VerticalAlignment="Center">
+              <Border x:Name="DeckToolsTrack" Grid.Column="0" Classes="segTrack" Margin="0,0,6,0">
                 <StackPanel Orientation="Horizontal" Spacing="2">
                   <ToggleButton x:Name="LoupeToggleButton" Classes="deckTool" Click="OnLoupeToggled">
                     <ui:SymbolIcon Symbol="Zoom" FontSize="15" />
@@ -886,17 +901,18 @@
                 </StackPanel>
               </Border>
 
-              <DropDownButton x:Name="ViewMenuDropDown" Classes="deckSurface" Width="74" Padding="9,0">
+              <StackPanel x:Name="DeckUtilityGroup" Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <DropDownButton x:Name="ViewMenuDropDown" Classes="deckSurface" MinWidth="68" Padding="9,0">
                 <StackPanel Orientation="Horizontal" Spacing="4">
                   <Ellipse x:Name="ViewActiveDot" Width="6" Height="6" Fill="{DynamicResource AppWarningBrush}" IsVisible="False" VerticalAlignment="Center" />
                   <TextBlock x:Name="ViewMenuLabel" Text="View" FontSize="12" VerticalAlignment="Center" />
                 </StackPanel>
                 <DropDownButton.Flyout>
                   <Flyout Placement="TopEdgeAlignedRight">
-                    <StackPanel Width="290" Spacing="8" Margin="4">
+                    <StackPanel Width="296" Spacing="8" Margin="4">
                       <TextBlock x:Name="LblViewHeader" Text="View &amp; Diagnostics" FontWeight="SemiBold" FontSize="13" />
 
-                      <Grid x:Name="HdrModeRow" ColumnDefinitions="92,*" IsVisible="False">
+                      <Grid x:Name="HdrModeRow" ColumnDefinitions="96,*" ColumnSpacing="6" IsVisible="False">
                         <TextBlock x:Name="LblHdrMode" Text="HDR Mode" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <ComboBox x:Name="ToneMapComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnViewOptionChanged">
                           <ComboBoxItem x:Name="HdrRawItem" Content="Passthrough" Tag="passthrough" />
@@ -908,13 +924,13 @@
                         </ComboBox>
                       </Grid>
 
-                      <Grid x:Name="NitsPanel" ColumnDefinitions="92,*,56" IsVisible="False">
+                      <Grid x:Name="NitsPanel" ColumnDefinitions="96,*,Auto" ColumnSpacing="6" IsVisible="False">
                         <TextBlock x:Name="LblTargetPeak" Text="Target Peak" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <Slider x:Name="TargetNitsSlider" Grid.Column="1" Minimum="50" Maximum="1000" Value="203" ValueChanged="OnTargetNitsChanged" />
-                        <TextBlock x:Name="TargetNitsText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Text="203 nits" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        <TextBlock x:Name="TargetNitsText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" MinWidth="64" Text="203 nits" HorizontalAlignment="Right" VerticalAlignment="Center" />
                       </Grid>
 
-                      <Grid ColumnDefinitions="92,*">
+                      <Grid ColumnDefinitions="96,*" ColumnSpacing="6">
                         <TextBlock x:Name="LblPlane" Text="Plane" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <ComboBox x:Name="PlaneComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnViewOptionChanged">
                           <ComboBoxItem x:Name="PlaneColorItem" Content="Color" Tag="color" />
@@ -926,7 +942,7 @@
                         </ComboBox>
                       </Grid>
 
-                      <Grid ColumnDefinitions="92,*">
+                      <Grid ColumnDefinitions="96,*" ColumnSpacing="6">
                         <TextBlock x:Name="LblFilter" Text="Filter" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <ComboBox x:Name="FilterComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnViewOptionChanged">
                           <ComboBoxItem x:Name="FilterOffItem" Content="Off" Tag="none" />
@@ -937,13 +953,13 @@
                         </ComboBox>
                       </Grid>
 
-                      <Grid x:Name="FilterGainPanel" ColumnDefinitions="92,*,46" IsVisible="False">
+                      <Grid x:Name="FilterGainPanel" ColumnDefinitions="96,*,Auto" ColumnSpacing="6" IsVisible="False">
                         <TextBlock x:Name="LblFilterGain" Text="Filter Gain" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <Slider x:Name="FilterGainSlider" Grid.Column="1" Minimum="1" Maximum="8" Value="1" TickFrequency="0.5" IsSnapToTickEnabled="True" ValueChanged="OnFilterGainChanged" />
-                        <TextBlock x:Name="FilterGainText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Text="1.0×" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        <TextBlock x:Name="FilterGainText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" MinWidth="42" Text="1.0×" HorizontalAlignment="Right" VerticalAlignment="Center" />
                       </Grid>
 
-                      <Grid ColumnDefinitions="92,*">
+                      <Grid ColumnDefinitions="96,*" ColumnSpacing="6">
                         <TextBlock x:Name="LblGridOverlay" Text="Grid Overlay" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <ComboBox x:Name="GridOverlayComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnGridOverlayChanged">
                           <ComboBoxItem x:Name="GridOffItem" Content="Off" Tag="0" />
@@ -954,7 +970,7 @@
                         </ComboBox>
                       </Grid>
 
-                      <Grid x:Name="ChromaRow" ColumnDefinitions="92,*">
+                      <Grid x:Name="ChromaRow" ColumnDefinitions="96,*" ColumnSpacing="6">
                         <TextBlock x:Name="LblChroma" Text="Chroma" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
                         <ComboBox x:Name="ChromaKernelComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="2" SelectionChanged="OnViewOptionChanged">
                           <ComboBoxItem x:Name="PreviewChromaPointItem" Content="Point" Tag="point" />
@@ -973,8 +989,8 @@
                 </DropDownButton.Flyout>
               </DropDownButton>
 
-              <DropDownButton x:Name="ZoomDropDownButton" Classes="deckSurface" Width="98" Padding="9,0" FontFamily="{StaticResource AppMonoFont}" FontSize="12">
-                <TextBlock x:Name="ZoomDropDownLabel" Text="Fit" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <DropDownButton x:Name="ZoomDropDownButton" Classes="deckSurface" MinWidth="104" Padding="9,0" FontFamily="{StaticResource AppMonoFont}" FontSize="12">
+                <TextBlock x:Name="ZoomDropDownLabel" Text="Fit" VerticalAlignment="Center" />
                 <DropDownButton.Flyout>
                   <Flyout Placement="TopEdgeAlignedRight" Opening="OnZoomFlyoutOpening">
                     <StackPanel Width="184" Spacing="4" Margin="2">
@@ -1016,7 +1032,7 @@
                 </SplitButton.Flyout>
               </SplitButton>
 
-              <Border Classes="segTrack">
+              <Border x:Name="DeckWindowTrack" Classes="segTrack">
                 <StackPanel Orientation="Horizontal" Spacing="2">
                   <Button x:Name="ReloadScriptBtn" Classes="deckTool" Click="OnReloadRequestedClicked">
                     <ui:SymbolIcon Symbol="Refresh" FontSize="15" />
@@ -1029,7 +1045,8 @@
                   </Button>
                 </StackPanel>
               </Border>
-            </StackPanel>
+              </StackPanel>
+            </Grid>
           </Grid>
         </Border>
 
@@ -1039,23 +1056,34 @@
                 Background="{DynamicResource CardAltBrush}"
                 BorderBrush="{DynamicResource CardBorderBrush}"
                 BorderThickness="0,1,0,0"
-                Padding="12,3">
-          <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="10">
+                Padding="12,3"
+                ClipToBounds="True">
+          <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="10">
             <TextBlock x:Name="ResolutionText" Grid.Column="0" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" Text="—" VerticalAlignment="Center" />
             <TextBlock x:Name="FormatText" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" Text="—" VerticalAlignment="Center" />
             <TextBlock x:Name="FpsText" Grid.Column="2" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" Text="—" VerticalAlignment="Center" />
-            <TextBlock x:Name="ColorMetricsText" Grid.Column="3" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" Text="—" VerticalAlignment="Center" />
 
-            <TextBlock x:Name="StatusText"
-                       Grid.Column="4"
-                       FontSize="11"
-                       Foreground="{DynamicResource SubtleTextBrush}"
-                       TextTrimming="CharacterEllipsis"
-                       Text="Ready"
-                       VerticalAlignment="Center" />
+            <Grid Grid.Column="3" ColumnDefinitions="Auto,*" ColumnSpacing="10" ClipToBounds="True" VerticalAlignment="Center">
+              <TextBlock x:Name="ColorMetricsText"
+                         Grid.Column="0"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="11"
+                         Foreground="{DynamicResource SubtleTextBrush}"
+                         TextTrimming="CharacterEllipsis"
+                         MaxWidth="320"
+                         Text="—"
+                         VerticalAlignment="Center" />
+              <TextBlock x:Name="StatusText"
+                         Grid.Column="1"
+                         FontSize="11"
+                         Foreground="{DynamicResource SubtleTextBrush}"
+                         TextTrimming="CharacterEllipsis"
+                         Text="Ready"
+                         VerticalAlignment="Center" />
+            </Grid>
 
             <Button x:Name="CancelOpButton"
-                    Grid.Column="5"
+                    Grid.Column="4"
                     Classes="subtle"
                     MinHeight="20"
                     Content="Cancel"
@@ -1065,7 +1093,7 @@
                     IsVisible="False"
                     Click="OnCancelOpClicked" />
 
-            <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+            <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
               <Button x:Name="FocusEditorBtn" Classes="subtle" MinHeight="22" Padding="6,1" FontSize="11" Click="OnFocusEditorClicked" />
               <Button x:Name="ShortcutsBtn" Classes="subtle" MinHeight="22" Padding="6,1" FontSize="11" Click="OnShowShortcutsClicked" />
               <Button x:Name="SettingsBtn" Classes="subtle" MinHeight="22" Padding="6,1" FontSize="11" Click="OnSettingsClicked" />

@@ -4,6 +4,7 @@
         Title="Encode Preflight Check"
         Width="520"
         MinWidth="440"
+        MaxHeight="600"
         SizeToContent="Height"
         CanResize="True"
         WindowStartupLocation="CenterOwner"
@@ -18,7 +19,9 @@
             BorderThickness="1"
             CornerRadius="6"
             Padding="12,10">
-      <StackPanel x:Name="IssuesPanel" Spacing="6" />
+      <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto">
+        <StackPanel x:Name="IssuesPanel" Spacing="6" />
+      </ScrollViewer>
     </Border>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,4,0,0">
       <Button x:Name="CancelBtn" Classes="subtle" Content="Cancel" MinWidth="84" IsCancel="True" Click="OnCancelClicked" />

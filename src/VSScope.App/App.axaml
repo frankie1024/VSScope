@@ -262,5 +262,11 @@
       <Setter Property="VerticalContentAlignment" Value="Center" />
       <Setter Property="TextBlock.TextTrimming" Value="CharacterEllipsis" />
     </Style>
+
+    <!-- Compact inline CheckBox (overrides FluentAvalonia's 120px WinUI default MinWidth) -->
+    <Style Selector="CheckBox.compact">
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="Padding" Value="6,0,0,0" />
+    </Style>
   </Application.Styles>
 </Application>

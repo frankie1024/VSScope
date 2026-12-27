@@ -110,6 +110,9 @@ public sealed partial class PreviewWindow : Window
     private Task? _interopInitTask;
     private bool _hasScheduledRender;
     private int _lastDeckBreakpoint = -1;
+    private int _forcedDeckMinMode;
+    private double _forcedDeckTriggerWidth;
+    private bool _deckOverflowCheckPending;
     private RenderViewParams? _lastRenderedView;
     private CompareRenderSpec? _lastRenderedCompare;
     private FrameColorProps? _lastRenderedColorProps;
@@ -199,14 +202,27 @@ public sealed partial class PreviewWindow : Window
         _workerSupportsZeroCopy = workerSupportsZeroCopy;
 
         InitializeComponent();
-        PlatformWindowHelper.ConfigureWindowSurface(this);
+        PlatformWindowHelper.ConfigureWindowSurface(this, clampToScreenOnOpen: false);
         RestorePreviewGeometry(initialSettings);
         _suppressUiEvents = false;
         ApplySettings(initialSettings);
         ApplyLocalization();
         StatusText.Text = L.T("就绪", "Ready");
         L.LanguageChanged += OnLanguageChanged;
-        SizeChanged += (_, _) => UpdateResponsiveDeckLayout();
+        SizeChanged += (_, _) =>
+        {
+            UpdateResponsiveDeckLayout();
+            UpdateInspectorColumnBounds();
+            UpdateResponsiveViewportHuds();
+        };
+        ScalingChanged += (_, _) =>
+        {
+            _forcedDeckMinMode = 0;
+            _forcedDeckTriggerWidth = 0;
+            UpdateResponsiveDeckLayout(force: true);
+            UpdateZoomButtonText();
+        };
+        ViewportCardBorder.SizeChanged += (_, _) => UpdateResponsiveViewportHuds();
 
         _renderScheduler = new LatestWinsScheduler<FrameRenderRequest>(
             ExecuteRenderRequestAsync,
@@ -276,6 +292,17 @@ public sealed partial class PreviewWindow : Window
             if (ev.Property == WindowStateProperty && WindowState != WindowState.Minimized)
             {
                 _isFullscreen = WindowState == WindowState.FullScreen;
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_isClosing) return;
+                    if (WindowState == WindowState.Normal && _hasOpened)
+                    {
+                        PlatformWindowHelper.ClampWindowToWorkingArea(this, chromeHeightAllowance: 40.0, clampPosition: true);
+                    }
+                    UpdateResponsiveDeckLayout(force: true);
+                    UpdateInspectorColumnBounds();
+                    UpdateResponsiveViewportHuds();
+                }, DispatcherPriority.Loaded);
             }
         };
         PositionChanged += (_, _) => CaptureNormalGeometry();
@@ -287,7 +314,8 @@ public sealed partial class PreviewWindow : Window
             ApplyFullscreenPresentation(true, recordRestoreState: false);
             UpdateWindowImeState();
             CaptureNormalGeometry();
-            UpdateResponsiveDeckLayout();
+            UpdateResponsiveDeckLayout(force: true);
+            UpdateResponsiveViewportHuds();
             PreviewHost.Focus();
             var hadZeroCopy = PreviewHost.SupportsZeroCopy;
             await EnsureGpuInteropReadyAsync();
@@ -347,9 +375,9 @@ public sealed partial class PreviewWindow : Window
 
     private void RestorePreviewGeometry(AppSettings s)
     {
-        if (s.PreviewWidth is >= 920 and <= 3840) Width = s.PreviewWidth.Value;
-        if (s.PreviewHeight is >= 580 and <= 2160) Height = s.PreviewHeight.Value;
-        if (s.PreviewX is { } px && s.PreviewY is { } py && px > -1920 && px < 7680 && py > -1080 && py < 4320)
+        if (s.PreviewWidth is >= 800 and <= 7680) Width = s.PreviewWidth.Value;
+        if (s.PreviewHeight is >= 520 and <= 4320) Height = s.PreviewHeight.Value;
+        if (s.PreviewX is { } px && s.PreviewY is { } py && px > -3840 && px < 15360 && py > -2160 && py < 8640)
         {
             var pt = new PixelPoint(px, py);
             var screens = Screens?.All;
@@ -364,6 +392,7 @@ public sealed partial class PreviewWindow : Window
                 Position = pt;
             }
         }
+        PlatformWindowHelper.ClampWindowToWorkingArea(this, chromeHeightAllowance: 40.0, clampPosition: WindowStartupLocation == WindowStartupLocation.Manual);
     }
 
     private CancellationTokenSource BeginOperation()
@@ -410,6 +439,9 @@ public sealed partial class PreviewWindow : Window
         UpdatePureRestoreLabel();
         if (_showHistogram) UpdateHistogramHud(_lastHistogram);
         UpdateSplitPlanesOverlayVisual(PreviewHost.CurrentDisplayRect);
+        _forcedDeckMinMode = 0;
+        _forcedDeckTriggerWidth = 0;
+        UpdateResponsiveDeckLayout(force: true);
     });
 
     private void UpdatePreviewWindowTitle()
@@ -1692,6 +1724,15 @@ public sealed partial class PreviewWindow : Window
             RootGrid.Margin = new Thickness(0);
             RootGrid.RowSpacing = 0;
             WindowState = _restoreWindowState == WindowState.FullScreen ? WindowState.Maximized : _restoreWindowState;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_isClosing) return;
+                if (WindowState == WindowState.Normal)
+                {
+                    PlatformWindowHelper.ClampWindowToWorkingArea(this, chromeHeightAllowance: 40.0, clampPosition: true);
+                }
+                UpdateResponsiveDeckLayout(force: true);
+            }, DispatcherPriority.Loaded);
         }
         UpdateWindowImeState();
     }
@@ -1716,24 +1757,97 @@ public sealed partial class PreviewWindow : Window
         PureModeRestoreBtn.Content = L.T($"#{_currentFrame} · H 展开控制台", $"#{_currentFrame} · H Show Controls");
     }
 
-    private void UpdateResponsiveDeckLayout()
+    private void UpdateResponsiveDeckLayout(bool force = false)
     {
-        var w = Bounds.Width > 0 ? Bounds.Width : Width;
-        var breakpoint = w < 1080 ? 2 : (w < 1320 ? 1 : 0);
-        if (breakpoint == _lastDeckBreakpoint) return;
-        _lastDeckBreakpoint = breakpoint;
+        var w = Bounds.Width > 0 ? Bounds.Width : (double.IsFinite(Width) ? Width : 1360.0);
+        if (_forcedDeckMinMode > 0 && w > _forcedDeckTriggerWidth + 32.0)
+        {
+            _forcedDeckMinMode = 0;
+            _forcedDeckTriggerWidth = 0;
+        }
 
-        var narrow = breakpoint >= 1;
-        var ultraNarrow = breakpoint == 2;
+        // Telemetry strip adaptation: keep right-side utility buttons always visible at any window width
+        ColorMetricsText.IsVisible = w >= 980;
+        ColorMetricsText.MaxWidth = w < 1180 ? 180 : 320;
 
-        FirstFrameBtn.IsVisible = !narrow;
-        LastFrameBtn.IsVisible = !narrow;
-        OutputSelectorComboBox.Width = ultraNarrow ? 112 : (narrow ? 132 : 156);
-        ChaptersDropDownBtn.Width = ultraNarrow ? 60 : (narrow ? 68 : 78);
-        ViewMenuDropDown.Width = ultraNarrow ? 60 : (narrow ? 66 : 74);
-        ZoomDropDownButton.Width = ultraNarrow ? 78 : (narrow ? 88 : 98);
+        // Mode 0: Spacious single-row (>= 1500 DIPs)
+        // Mode 1: Compact single-row (1260..1499 DIPs — covers default 1360px and 1080p@150% = 1280 DIPs)
+        // Mode 2: Balanced two-row (< 1260 DIPs — covers narrow windowed, half-screen snap, high OS text scale)
+        // Mode 3: Ultra-narrow two-row (< 920 DIPs or forced by extreme OS text scaling — hides First/Last in Row 0)
+        var baseMode = w < 920 ? 3 : (w < 1260 ? 2 : (w < 1500 ? 1 : 0));
+        var effectiveKey = Math.Max(baseMode, _forcedDeckMinMode);
+        if (!force && effectiveKey == _lastDeckBreakpoint) return;
+        _lastDeckBreakpoint = effectiveKey;
 
-        var toolW = ultraNarrow ? 28.0 : (narrow ? 31.0 : 34.0);
+        var twoRow = effectiveKey >= 2;
+        var compactSingle = effectiveKey == 1;
+        var ultraNarrow = effectiveKey >= 3;
+
+        PrimaryDeckBorder.Padding = effectiveKey == 0 ? new Thickness(10, 6) : new Thickness(8, 5);
+        PrimaryDeckGrid.RowSpacing = twoRow ? 5 : 0;
+        PrimaryDeckGrid.ColumnSpacing = effectiveKey == 0 ? 8 : 6;
+
+        if (twoRow)
+        {
+            Grid.SetRow(DeckLeftZone, 0);
+            Grid.SetColumn(DeckLeftZone, 0);
+            Grid.SetColumnSpan(DeckLeftZone, 1);
+
+            Grid.SetRow(DeckCenterZone, 0);
+            Grid.SetColumn(DeckCenterZone, 1);
+            Grid.SetColumnSpan(DeckCenterZone, 2);
+            DeckCenterZone.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+
+            Grid.SetRow(DeckRightZone, 1);
+            Grid.SetColumn(DeckRightZone, 0);
+            Grid.SetColumnSpan(DeckRightZone, 3);
+            DeckRightZone.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+            DeckRightZone.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
+            DeckToolsTrack.Margin = new Thickness(0);
+        }
+        else
+        {
+            Grid.SetRow(DeckLeftZone, 0);
+            Grid.SetColumn(DeckLeftZone, 0);
+            Grid.SetColumnSpan(DeckLeftZone, 1);
+
+            Grid.SetRow(DeckCenterZone, 0);
+            Grid.SetColumn(DeckCenterZone, 1);
+            Grid.SetColumnSpan(DeckCenterZone, 1);
+            DeckCenterZone.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
+
+            Grid.SetRow(DeckRightZone, 0);
+            Grid.SetColumn(DeckRightZone, 2);
+            Grid.SetColumnSpan(DeckRightZone, 1);
+            DeckRightZone.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+            DeckRightZone.ColumnDefinitions[1].Width = GridLength.Auto;
+            DeckToolsTrack.Margin = new Thickness(0, 0, compactSingle ? 4 : 6, 0);
+        }
+
+        var zoneSpacing = compactSingle || ultraNarrow ? 4.0 : 6.0;
+        DeckLeftZone.Spacing = zoneSpacing;
+        DeckCenterZone.Spacing = zoneSpacing;
+        DeckUtilityGroup.Spacing = zoneSpacing;
+        DeckStepGroup.Spacing = compactSingle || ultraNarrow ? 2.0 : 3.0;
+
+        FirstFrameBtn.IsVisible = effectiveKey == 0 || (twoRow && !ultraNarrow);
+        LastFrameBtn.IsVisible = effectiveKey == 0 || (twoRow && !ultraNarrow);
+
+        OutputSelectorComboBox.Width = effectiveKey == 0 ? 156 : (compactSingle ? 118 : (ultraNarrow ? 104 : 140));
+        StepSizeBox.Width = compactSingle || ultraNarrow ? 46 : 50;
+        StepUnitToggleBtn.Width = compactSingle || ultraNarrow ? 26 : 28;
+
+        ChaptersDropDownBtn.MinWidth = compactSingle || ultraNarrow ? 58 : 68;
+        ChaptersDropDownBtn.MaxWidth = compactSingle ? 88 : (ultraNarrow ? 84 : 112);
+        ChaptersDropDownBtn.Padding = compactSingle || ultraNarrow ? new Thickness(6, 0) : new Thickness(8, 0);
+
+        ViewMenuDropDown.MinWidth = compactSingle ? 62 : 68;
+        ViewMenuDropDown.Padding = compactSingle ? new Thickness(7, 0) : new Thickness(9, 0);
+
+        ZoomDropDownButton.MinWidth = compactSingle ? 96 : 104;
+        ZoomDropDownButton.Padding = compactSingle ? new Thickness(7, 0) : new Thickness(9, 0);
+
+        var toolW = effectiveKey == 0 ? 34.0 : (compactSingle || ultraNarrow ? 30.0 : 32.0);
         LoupeToggleButton.Width = toolW;
         PipetteToggleButton.Width = toolW;
         CropToggleButton.Width = toolW;
@@ -1744,13 +1858,131 @@ public sealed partial class PreviewWindow : Window
         CollapseDeckBtn.Width = toolW;
         PinSnapshotButton.Width = toolW;
 
-        var segPad = narrow ? new Thickness(6, 2) : new Thickness(9, 2);
-        var segMinW = ultraNarrow ? 36.0 : (narrow ? 41.0 : 46.0);
+        var segPad = effectiveKey == 0 ? new Thickness(9, 2) : (compactSingle || ultraNarrow ? new Thickness(6, 2) : new Thickness(8, 2));
+        var segMinW = effectiveKey == 0 ? 46.0 : (compactSingle || ultraNarrow ? 38.0 : 44.0);
         SegCompareSingle.Padding = segPad; SegCompareSingle.MinWidth = segMinW;
         SegCompareWipe.Padding = segPad; SegCompareWipe.MinWidth = segMinW;
         SegCompareSbs.Padding = segPad; SegCompareSbs.MinWidth = segMinW;
         SegCompareDiff.Padding = segPad; SegCompareDiff.MinWidth = segMinW;
         SegCompareBlink.Padding = segPad; SegCompareBlink.MinWidth = segMinW;
+
+        // Real-measurement safety net: verify unconstrained child widths so OS text scaling or wider system fonts
+        // can never cause silent overlap even when Grid * column clamps DeckCenterZone.DesiredSize.
+        if (effectiveKey < 3)
+        {
+            ScheduleDeckOverflowCheck();
+        }
+    }
+
+    private void ScheduleDeckOverflowCheck()
+    {
+        if (_deckOverflowCheckPending || _isClosing) return;
+        _deckOverflowCheckPending = true;
+        Dispatcher.UIThread.Post(VerifySingleRowDeckFits, DispatcherPriority.Loaded);
+    }
+
+    private static double MeasureHorizontalStackNaturalWidth(StackPanel panel)
+    {
+        var total = 0.0;
+        var visibleCount = 0;
+        foreach (var child in panel.Children)
+        {
+            if (!child.IsVisible) continue;
+            total += child.DesiredSize.Width;
+            visibleCount++;
+        }
+        if (visibleCount > 1)
+        {
+            total += panel.Spacing * (visibleCount - 1);
+        }
+        return total;
+    }
+
+    private void VerifySingleRowDeckFits()
+    {
+        _deckOverflowCheckPending = false;
+        if (_isClosing || !PrimaryDeckBorder.IsVisible || _lastDeckBreakpoint >= 3) return;
+        var avail = PrimaryDeckBorder.Bounds.Width
+            - PrimaryDeckBorder.Padding.Left
+            - PrimaryDeckBorder.Padding.Right;
+        if (avail <= 0) return;
+
+        var leftW = MeasureHorizontalStackNaturalWidth(DeckLeftZone);
+        var centerW = MeasureHorizontalStackNaturalWidth(DeckCenterZone);
+
+        double needed;
+        if (_lastDeckBreakpoint < 2)
+        {
+            var rightW = (DeckToolsTrack.IsVisible ? DeckToolsTrack.DesiredSize.Width + DeckToolsTrack.Margin.Left + DeckToolsTrack.Margin.Right : 0.0)
+                + MeasureHorizontalStackNaturalWidth(DeckUtilityGroup);
+            needed = leftW + centerW + rightW + PrimaryDeckGrid.ColumnSpacing * 2.0;
+        }
+        else
+        {
+            // Mode 2 (two-row): check Row 0 (Left + Center) against available width under extreme OS text scale.
+            needed = leftW + centerW + PrimaryDeckGrid.ColumnSpacing;
+        }
+
+        if (needed > avail + 1.0 && _forcedDeckMinMode < 3)
+        {
+            var curW = Bounds.Width > 0 ? Bounds.Width : (double.IsFinite(Width) ? Width : 1360.0);
+            _forcedDeckTriggerWidth = Math.Max(_forcedDeckTriggerWidth, curW);
+            _forcedDeckMinMode = Math.Min(3, Math.Max(_forcedDeckMinMode, _lastDeckBreakpoint) + 1);
+            UpdateResponsiveDeckLayout(force: true);
+        }
+    }
+
+    private void OnHorizontalBarPointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (sender is not ScrollViewer sv || sv.Extent.Width <= sv.Viewport.Width + 1) return;
+        var delta = (Math.Abs(e.Delta.X) > 0.01 ? e.Delta.X : e.Delta.Y) * -64.0;
+        var nextX = Math.Clamp(sv.Offset.X + delta, 0, Math.Max(0, sv.Extent.Width - sv.Viewport.Width));
+        sv.Offset = new Vector(nextX, sv.Offset.Y);
+        e.Handled = true;
+    }
+
+    private void UpdateInspectorColumnBounds()
+    {
+        var show = PropsToggleButton.IsChecked == true && InspectorBorder.IsVisible;
+        if (!show) return;
+        var w = Bounds.Width > 0 ? Bounds.Width : (double.IsFinite(Width) ? Width : 1360.0);
+        var maxInsp = Math.Max(260.0, Math.Min(520.0, w * 0.48));
+        PreviewContentGrid.ColumnDefinitions[0].MinWidth = Math.Min(320.0, Math.Max(200.0, w - 264.0));
+        PreviewContentGrid.ColumnDefinitions[2].MinWidth = Math.Min(280.0, maxInsp);
+        PreviewContentGrid.ColumnDefinitions[2].MaxWidth = maxInsp;
+        var col2 = PreviewContentGrid.ColumnDefinitions[2];
+        if (col2.Width.IsAbsolute && col2.Width.Value > maxInsp)
+        {
+            col2.Width = new GridLength(maxInsp);
+        }
+    }
+
+    private void UpdateResponsiveViewportHuds()
+    {
+        var vw = ViewportCardBorder.Bounds.Width;
+        if (vw <= 0) return;
+
+        var hasTopCornerHud = CompareOverlayLayer.IsVisible || SingleFrameInfoHudBorder.IsVisible;
+        var narrowCornerAvoid = hasTopCornerHud && vw < 900.0;
+        TopBannersPanel.Margin = new Thickness(12, narrowCornerAvoid ? 54 : 10, 12, 0);
+
+        CompareBadgeAText.MaxWidth = Math.Clamp(vw * 0.36, 140.0, 340.0);
+        CompareBadgeBText.MaxWidth = Math.Clamp(vw * 0.36, 140.0, 340.0);
+        SingleFrameInfoHudText.MaxWidth = Math.Clamp(vw * 0.65, 200.0, 480.0);
+
+        var centerAvail = hasTopCornerHud && !narrowCornerAvoid ? Math.Max(200.0, vw - 520.0) : Math.Max(180.0, vw - 160.0);
+        DiagnosticBadgeText.MaxWidth = Math.Clamp(centerAvail, 160.0, 560.0);
+        HdrSuggestText.MaxWidth = Math.Clamp(centerAvail - 80.0, 150.0, 400.0);
+        PipetteHudText.MaxWidth = Math.Clamp(vw * 0.55, 180.0, 480.0);
+
+        var histW = Math.Clamp(vw - 44.0, 160.0, 264.0);
+        HistogramView.Width = histW;
+        HistogramStatsText.MaxWidth = histW;
+
+        if (_pinnedLoupePixel.HasValue && LoupeHudBorder.IsVisible)
+        {
+            PositionFloatingLoupe(_pinnedLoupeAnchorPos);
+        }
     }
 
     private void OnCollapseDeckClicked(object? sender, RoutedEventArgs e) => ApplyDeckState(1);
@@ -1815,12 +2047,15 @@ public sealed partial class PreviewWindow : Window
         if (_chapters.Count == 0)
         {
             ChaptersDropDownLabel.Text = L.T("章节", "Chapters");
-            return;
         }
-        var active = _chapters.LastOrDefault(c => c.FrameNumber <= _currentFrame);
-        ChaptersDropDownLabel.Text = active is not null
-            ? active.Name
-            : L.T($"章节 ({_chapters.Count})", $"Chapters ({_chapters.Count})");
+        else
+        {
+            var active = _chapters.LastOrDefault(c => c.FrameNumber <= _currentFrame);
+            ChaptersDropDownLabel.Text = active is not null
+                ? active.Name
+                : L.T($"章节 ({_chapters.Count})", $"Chapters ({_chapters.Count})");
+        }
+        if (_lastDeckBreakpoint < 3) ScheduleDeckOverflowCheck();
     }
 
     private void OnExitPreviewClicked(object? sender, RoutedEventArgs e) => Close();
@@ -2618,6 +2853,7 @@ public sealed partial class PreviewWindow : Window
         ZoomDropDownLabel.Text = PreviewHost.FitToViewport
             ? $"{L.T("适应", "Fit")} {pct}%"
             : $"{pct}%";
+        if (_lastDeckBreakpoint < 2) ScheduleDeckOverflowCheck();
     }
 
     private void OnSarToggled(object? sender, RoutedEventArgs e)
@@ -4190,14 +4426,31 @@ public sealed partial class PreviewWindow : Window
         var show = PropsToggleButton.IsChecked == true;
         InspectorSplitter.IsVisible = show;
         InspectorBorder.IsVisible = show;
-        PreviewContentGrid.ColumnDefinitions[1].Width = show ? new GridLength(4) : new GridLength(0);
-        PreviewContentGrid.ColumnDefinitions[2].Width = show ? new GridLength(304) : new GridLength(0);
+        if (show)
+        {
+            var w = Bounds.Width > 0 ? Bounds.Width : (double.IsFinite(Width) ? Width : 1360.0);
+            var maxInsp = Math.Max(260.0, Math.Min(520.0, w * 0.48));
+            PreviewContentGrid.ColumnDefinitions[0].MinWidth = Math.Min(320.0, Math.Max(200.0, w - 264.0));
+            PreviewContentGrid.ColumnDefinitions[1].Width = new GridLength(4);
+            PreviewContentGrid.ColumnDefinitions[2].MinWidth = Math.Min(280.0, maxInsp);
+            PreviewContentGrid.ColumnDefinitions[2].MaxWidth = maxInsp;
+            PreviewContentGrid.ColumnDefinitions[2].Width = new GridLength(Math.Min(316.0, maxInsp));
+        }
+        else
+        {
+            PreviewContentGrid.ColumnDefinitions[0].MinWidth = 0;
+            PreviewContentGrid.ColumnDefinitions[1].Width = new GridLength(0);
+            PreviewContentGrid.ColumnDefinitions[2].MinWidth = 0;
+            PreviewContentGrid.ColumnDefinitions[2].MaxWidth = double.PositiveInfinity;
+            PreviewContentGrid.ColumnDefinitions[2].Width = new GridLength(0);
+        }
         if (show && TabPropsButton.IsChecked == true) ScheduleActiveFrameRender();
     }
 
     private void OnFrameInfoHudToggled(object? sender, RoutedEventArgs e)
     {
         UpdateFrameInfoHud();
+        UpdateResponsiveViewportHuds();
         RequestPreviewFocus();
     }
 
@@ -4986,6 +5239,7 @@ public sealed partial class PreviewWindow : Window
         UpdateSwapButtonState();
         UpdateContextualControls();
         UpdateFrameInfoHud();
+        UpdateResponsiveViewportHuds();
         UpdateWipeHandlePosition(PreviewHost.CurrentDisplayRect);
     }
 
@@ -5369,6 +5623,8 @@ public sealed partial class PreviewWindow : Window
         var tc = VideoMetrics.FormatTimecode(rendered.FrameNumber, output.FpsNum, output.FpsDen);
 
         ColorMetricsText.Text = colorSummary;
+        ToolTip.SetTip(ColorMetricsText, colorSummary);
+        ToolTip.SetTip(FormatText, $"{output.FormatName} ({output.BitsPerSample}b) · {colorSummary}");
         FrameProgressText.Text = $"/ {(output.NumFrames > 0 ? output.NumFrames - 1 : 0)}{pict}";
         TimecodeText.Text = tc;
         ResolutionText.Text = $"{rendered.Width}×{rendered.Height}";

@@ -20,17 +20,17 @@
     <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
       <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
         <StackPanel Spacing="2">
-          <TextBlock x:Name="TitleText" FontWeight="SemiBold" FontSize="14" />
+          <TextBlock x:Name="TitleText" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
           <TextBlock x:Name="EdgeSummaryText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
         </StackPanel>
-        <Button x:Name="DeepScanBtn" Grid.Column="1" Classes="subtle" VerticalAlignment="Center" Click="OnDeepScanClicked" />
+        <Button x:Name="DeepScanBtn" Grid.Column="1" Classes="subtle" VerticalAlignment="Top" Click="OnDeepScanClicked" />
       </Grid>
 
       <ScrollViewer Grid.Row="1">
         <StackPanel Spacing="10">
-          <Grid ColumnDefinitions="130,*">
-            <TextBlock x:Name="LblEdgeMode" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
-            <ComboBox x:Name="EdgeModeComboBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
+          <Grid ColumnDefinitions="130,*" ColumnSpacing="8">
+            <TextBlock x:Name="LblEdgeMode" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+            <ComboBox x:Name="EdgeModeComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
               <ComboBoxItem x:Name="BbmodItem" Tag="bbmod" />
               <ComboBoxItem x:Name="EdgeFixerItem" Tag="edgefixer" />
               <ComboBoxItem x:Name="FillBordersItem" Tag="fillborders" />
@@ -38,9 +38,9 @@
             </ComboBox>
           </Grid>
 
-          <Grid ColumnDefinitions="130,*">
-            <TextBlock x:Name="LblDeinterlace" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
-            <ComboBox x:Name="DeinterlaceComboBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
+          <Grid ColumnDefinitions="130,*" ColumnSpacing="8">
+            <TextBlock x:Name="LblDeinterlace" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+            <ComboBox x:Name="DeinterlaceComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
               <ComboBoxItem x:Name="DeintNoneItem" Tag="none" />
               <ComboBoxItem x:Name="DeintVivtcItem" Tag="vivtc" />
               <ComboBoxItem x:Name="DeintBwdifItem" Tag="bwdif" />
@@ -48,18 +48,18 @@
             </ComboBox>
           </Grid>
 
-          <Grid ColumnDefinitions="130,*">
-            <TextBlock x:Name="LblAa" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
-            <ComboBox x:Name="AaComboBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
+          <Grid ColumnDefinitions="130,*" ColumnSpacing="8">
+            <TextBlock x:Name="LblAa" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+            <ComboBox x:Name="AaComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
               <ComboBoxItem x:Name="AaNoneItem" Tag="none" />
               <ComboBoxItem x:Name="AaEedi3Item" Tag="eedi3" />
               <ComboBoxItem x:Name="AaNnedi3Item" Tag="nnedi3" />
             </ComboBox>
           </Grid>
 
-          <Grid ColumnDefinitions="130,*">
-            <TextBlock x:Name="LblDeband" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
-            <ComboBox x:Name="DebandComboBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
+          <Grid ColumnDefinitions="130,*" ColumnSpacing="8">
+            <TextBlock x:Name="LblDeband" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+            <ComboBox x:Name="DebandComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
               <ComboBoxItem x:Name="DebandNoneItem" Tag="none" />
               <ComboBoxItem x:Name="DebandF3kdbItem" Tag="f3k_deband" />
               <ComboBoxItem x:Name="DebandPlaceboItem" Tag="placebo" />
@@ -81,7 +81,7 @@
       </ScrollViewer>
 
       <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-        <Button x:Name="CancelBtn" Grid.Column="1" Width="84" IsCancel="True" Click="OnCancelClicked" />
+        <Button x:Name="CancelBtn" Grid.Column="1" MinWidth="84" IsCancel="True" Click="OnCancelClicked" />
         <Button x:Name="ApplyBtn" Grid.Column="2" Classes="accent" MinWidth="120" IsDefault="True" Click="OnApplyClicked" />
       </Grid>
     </Grid>

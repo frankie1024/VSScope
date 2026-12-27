@@ -3,9 +3,9 @@
         x:Class="VSScope.App.ComparisonExportWindow"
         Icon="avares://VSScope/Assets/AppIcon.png"
         Width="640"
-        Height="680"
-        MinWidth="540"
-        MinHeight="500"
+        Height="620"
+        MinWidth="600"
+        MinHeight="460"
         CanResize="True"
         WindowStartupLocation="CenterOwner"
         TransparencyLevelHint="Mica,None"
@@ -36,16 +36,16 @@
           <!-- Naming Rules -->
           <StackPanel Spacing="6">
             <TextBlock x:Name="SecNamingText" FontWeight="SemiBold" FontSize="13.5" />
-            <Grid ColumnDefinitions="112,*">
-              <TextBlock x:Name="LblTemplate" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+            <Grid ColumnDefinitions="112,*" ColumnSpacing="8">
+              <TextBlock x:Name="LblTemplate" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="TemplateBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" TextChanged="OnNamingInputChanged" />
             </Grid>
-            <Grid ColumnDefinitions="112,*">
-              <TextBlock x:Name="LblPattern" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+            <Grid ColumnDefinitions="112,*" ColumnSpacing="8">
+              <TextBlock x:Name="LblPattern" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="PatternBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" TextChanged="OnNamingInputChanged" />
             </Grid>
-            <Grid ColumnDefinitions="112,*">
-              <TextBlock x:Name="LblParams" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+            <Grid ColumnDefinitions="112,*" ColumnSpacing="8">
+              <TextBlock x:Name="LblParams" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="ParamsBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" TextChanged="OnNamingInputChanged" />
             </Grid>
             <TextBlock x:Name="NamingPreviewText" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
@@ -56,9 +56,9 @@
           <!-- Offline HTML Options -->
           <StackPanel Spacing="6">
             <TextBlock x:Name="SecHtmlText" FontWeight="SemiBold" FontSize="13.5" />
-            <Grid ColumnDefinitions="112,*">
-              <TextBlock x:Name="LblHtmlMode" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
-              <ComboBox x:Name="HtmlModeBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0">
+            <Grid ColumnDefinitions="112,*" ColumnSpacing="8">
+              <TextBlock x:Name="LblHtmlMode" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+              <ComboBox x:Name="HtmlModeBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0">
                 <ComboBoxItem x:Name="HtmlAutoItem" Tag="auto" />
                 <ComboBoxItem x:Name="HtmlEmbedItem" Tag="embedded" />
                 <ComboBoxItem x:Name="HtmlLinkedItem" Tag="linked" />
@@ -71,36 +71,36 @@
           <!-- slow.pics Options -->
           <StackPanel Spacing="6">
             <TextBlock x:Name="SecSlowPicsText" FontWeight="SemiBold" FontSize="13.5" />
-            <Grid ColumnDefinitions="112,*">
-              <TextBlock x:Name="LblCollection" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+            <Grid ColumnDefinitions="112,*" ColumnSpacing="8">
+              <TextBlock x:Name="LblCollection" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="CollectionNameBox" Grid.Column="1" />
             </Grid>
-            <Grid ColumnDefinitions="112,*,8,120">
-              <TextBlock x:Name="LblTmdbTags" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+            <Grid ColumnDefinitions="112,*,120" ColumnSpacing="8">
+              <TextBlock x:Name="LblTmdbTags" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="TagsBox" Grid.Column="1" />
-              <TextBox x:Name="TmdbIdBox" Grid.Column="3" />
+              <TextBox x:Name="TmdbIdBox" Grid.Column="2" />
             </Grid>
-            <Grid ColumnDefinitions="112,*,Auto">
-              <TextBlock x:Name="LblRemoveAfter" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
-              <ComboBox x:Name="RemoveAfterComboBox" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0">
+            <Grid ColumnDefinitions="112,*,Auto" ColumnSpacing="8">
+              <TextBlock x:Name="LblRemoveAfter" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+              <ComboBox x:Name="RemoveAfterComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0">
                 <ComboBoxItem x:Name="RemoveNeverItem" Tag="0" />
                 <ComboBoxItem x:Name="Remove1dItem" Tag="1" />
                 <ComboBoxItem x:Name="Remove7dItem" Tag="7" />
                 <ComboBoxItem x:Name="Remove30dItem" Tag="30" />
                 <ComboBoxItem x:Name="Remove180dItem" Tag="180" />
               </ComboBox>
-              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" Margin="12,0,0,0" VerticalAlignment="Center">
-                <CheckBox x:Name="SlowPicsPublicCheck" />
-                <CheckBox x:Name="SlowPicsNsfwCheck" Content="NSFW" />
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" Margin="4,0,0,0" VerticalAlignment="Center">
+                <CheckBox x:Name="SlowPicsPublicCheck" Classes="compact" />
+                <CheckBox x:Name="SlowPicsNsfwCheck" Classes="compact" Content="NSFW" />
               </StackPanel>
             </Grid>
-            <Grid ColumnDefinitions="112,*,8,*">
-              <TextBlock x:Name="LblAccount" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+            <Grid ColumnDefinitions="112,*,*" ColumnSpacing="8">
+              <TextBlock x:Name="LblAccount" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
               <TextBox x:Name="SlowPicsUserBox" Grid.Column="1" />
-              <TextBox x:Name="SlowPicsPassBox" Grid.Column="3" PasswordChar="•" />
+              <TextBox x:Name="SlowPicsPassBox" Grid.Column="2" PasswordChar="•" />
             </Grid>
-            <StackPanel Orientation="Horizontal" Spacing="10" Margin="112,0,0,0">
-              <CheckBox x:Name="RememberAuthCheck" />
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="120,0,0,0">
+              <CheckBox x:Name="RememberAuthCheck" Classes="compact" />
               <Button x:Name="ClearSavedAuthBtn" Classes="subtle" Padding="6,2" FontSize="11" Click="OnClearSavedAuthClicked" />
             </StackPanel>
           </StackPanel>

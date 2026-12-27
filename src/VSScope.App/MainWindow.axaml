@@ -86,8 +86,8 @@
             ClipToBounds="True">
       <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto">
         <!-- Card Row 0: Borderless Command Bar -->
-        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="10,5,10,5">
-          <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="10,5,10,5" ClipToBounds="True">
+          <StackPanel x:Name="CommandBarLeftPanel" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" ClipToBounds="True">
             <SplitButton x:Name="OpenSplitButton" Classes="subtle" Click="OnOpenClicked">
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <ui:SymbolIcon Symbol="OpenFile" FontSize="14" />
@@ -255,12 +255,24 @@
                 BorderThickness="0,0,0,1"
                 IsVisible="False">
           <StackPanel Spacing="5">
-            <Grid x:Name="FindRowGrid" ColumnDefinitions="Auto,220,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="6">
+            <Grid x:Name="FindRowGrid" ColumnSpacing="6">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="3*" MinWidth="110" MaxWidth="240" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
               <TextBlock x:Name="FindLbl" Text="Find" Width="52" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
               <TextBox x:Name="FindTextBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="12" KeyDown="OnFindTextBoxKeyDown" />
-              <CheckBox x:Name="FindMatchCaseCheck" Grid.Column="2" Content="Aa" FontSize="11.5" />
-              <CheckBox x:Name="FindWholeWordCheck" Grid.Column="3" Content="\b" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
-              <CheckBox x:Name="FindRegexCheck" Grid.Column="4" Content=".*" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
+              <CheckBox x:Name="FindMatchCaseCheck" Grid.Column="2" Classes="compact" Content="Aa" FontSize="11.5" />
+              <CheckBox x:Name="FindWholeWordCheck" Grid.Column="3" Classes="compact" Content="\b" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
+              <CheckBox x:Name="FindRegexCheck" Grid.Column="4" Classes="compact" Content=".*" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
               <Button x:Name="FindPrevBtn" Grid.Column="5" Classes="subtle" Content="Prev" Padding="8,2" FontSize="11.5" Click="OnFindPrevClicked" />
               <Button x:Name="FindNextBtn" Grid.Column="6" Classes="subtle" Content="Next" Padding="8,2" FontSize="11.5" Click="OnFindNextClicked" />
               <TextBlock x:Name="FindStatusText" Grid.Column="7" FontFamily="{StaticResource AppMonoFont}" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" Margin="4,0" />
@@ -269,7 +281,14 @@
               </Button>
             </Grid>
 
-            <Grid x:Name="ReplaceRowGrid" ColumnDefinitions="Auto,220,Auto,Auto,*" ColumnSpacing="6" IsVisible="False">
+            <Grid x:Name="ReplaceRowGrid" ColumnSpacing="6" IsVisible="False">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="3*" MinWidth="110" MaxWidth="240" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
               <TextBlock x:Name="ReplaceLbl" Text="Replace" Width="52" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
               <TextBox x:Name="ReplaceTextBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="12" KeyDown="OnReplaceTextBoxKeyDown" />
               <Button x:Name="ReplaceOneBtn" Grid.Column="2" Classes="subtle" Content="Replace" Padding="8,2" FontSize="11.5" Click="OnReplaceOneClicked" />
@@ -306,7 +325,7 @@
                     <Border x:Name="LeftPaneActiveBar" Grid.Row="0" Background="{DynamicResource AppAccentBrush}" />
                     <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="10,4">
                       <TextBlock x:Name="LeftPaneTitleText" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                      <ComboBox x:Name="LeftPaneTabCombo" Grid.Column="1" Classes="compact" Width="168" FontSize="11.5" SelectionChanged="OnLeftPaneTabComboChanged" />
+                      <ComboBox x:Name="LeftPaneTabCombo" Grid.Column="1" Classes="compact" MinWidth="110" MaxWidth="168" FontSize="11.5" SelectionChanged="OnLeftPaneTabComboChanged" />
                     </Grid>
                   </Grid>
                 </Border>
@@ -332,7 +351,7 @@
                     <Border x:Name="RightPaneActiveBar" Grid.Row="0" Background="Transparent" />
                     <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" Margin="10,4">
                       <TextBlock x:Name="RightPaneTitleText" FontSize="11.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                      <ComboBox x:Name="RightPaneTabCombo" Grid.Column="1" Classes="compact" Width="168" FontSize="11.5" SelectionChanged="OnRightPaneTabComboChanged" />
+                      <ComboBox x:Name="RightPaneTabCombo" Grid.Column="1" Classes="compact" MinWidth="110" MaxWidth="168" FontSize="11.5" SelectionChanged="OnRightPaneTabComboChanged" />
                       <Button x:Name="CloseSplitBtn" Grid.Column="2" Classes="iconBtn" Width="24" Height="24" Click="OnCloseSplitClicked">
                         <ui:SymbolIcon Symbol="Dismiss" FontSize="11" />
                       </Button>
@@ -422,9 +441,10 @@
                 Background="{DynamicResource CardAltBrush}"
                 BorderBrush="{DynamicResource CardBorderBrush}"
                 BorderThickness="0,1,0,0"
-                Padding="12,3">
+                Padding="12,3"
+                ClipToBounds="True">
           <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10">
-            <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
+            <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6" ClipToBounds="True" VerticalAlignment="Center">
               <TextBlock x:Name="DocumentPathText"
                          FontFamily="{StaticResource AppMonoFont}"
                          FontSize="11"
@@ -475,7 +495,7 @@
                        FontFamily="{StaticResource AppMonoFont}"
                        FontSize="11"
                        Foreground="{DynamicResource SubtleTextBrush}"
-                       MinWidth="112"
+                       MinWidth="84"
                        TextAlignment="Right"
                        VerticalAlignment="Center"
                        Text="Ln 1, Col 1" />

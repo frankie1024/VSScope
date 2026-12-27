@@ -310,6 +310,11 @@ public sealed partial class MainWindow : AppWindow
                     _chromeHeightInflation = delta;
                 }
             }
+            PlatformWindowHelper.ClampWindowToWorkingArea(
+                this,
+                chromeHeightAllowance: OperatingSystem.IsWindows() ? 8.0 : 40.0,
+                clampPosition: WindowStartupLocation == WindowStartupLocation.Manual);
+            UpdateResponsiveTitleBarLayout();
             CaptureNormalGeometry();
             ApplyEditorThemeHighlighting();
             _instanceBridge.Start();
@@ -324,6 +329,7 @@ public sealed partial class MainWindow : AppWindow
                         if (_isClosing) return;
                         _feInstalledDetected = true;
                         SendToFeButton.IsVisible = true;
+                        UpdateResponsiveTitleBarLayout();
                     });
                 });
             }
@@ -570,13 +576,12 @@ public sealed partial class MainWindow : AppWindow
 
     private void RestoreEditorGeometry(AppSettings s)
     {
-        if (s.EditorWidth is >= 760 and <= 3840 && s.EditorHeight is >= 500 and <= 2160)
+        if (s.EditorWidth is >= 720 and <= 7680 && s.EditorHeight is >= 480 and <= 4320)
         {
             Width = s.EditorWidth.Value;
             Height = s.EditorHeight.Value;
         }
-        _initialRequestedHeight = double.IsFinite(Height) ? Height : 760;
-        if (s.EditorX is >= -1920 and <= 7680 && s.EditorY is >= -1080 and <= 4320)
+        if (s.EditorX is >= -3840 and <= 15360 && s.EditorY is >= -2160 and <= 8640)
         {
             var pt = new PixelPoint(s.EditorX.Value, s.EditorY.Value);
             var screens = Screens?.All;
@@ -591,6 +596,11 @@ public sealed partial class MainWindow : AppWindow
                 Position = pt;
             }
         }
+        PlatformWindowHelper.ClampWindowToWorkingArea(
+            this,
+            chromeHeightAllowance: OperatingSystem.IsWindows() ? 32.0 : 40.0,
+            clampPosition: WindowStartupLocation == WindowStartupLocation.Manual);
+        _initialRequestedHeight = double.IsFinite(Height) ? Height : 760;
     }
 
     private void CaptureNormalGeometry()
@@ -1098,8 +1108,10 @@ public sealed partial class MainWindow : AppWindow
                 {
                     ApplyWordWrapState(enabled: true);
                 }
+                EditorSplitGrid.ColumnDefinitions[0].MinWidth = 220;
                 EditorSplitGrid.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
                 EditorSplitGrid.ColumnDefinitions[1].Width = new GridLength(4);
+                EditorSplitGrid.ColumnDefinitions[2].MinWidth = 220;
                 EditorSplitGrid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
             }
             else if (!_isSplitMode && _wasSplitMode)
@@ -1112,13 +1124,17 @@ public sealed partial class MainWindow : AppWindow
                         ApplyWordWrapState(enabled: prevWrap);
                     }
                 }
+                EditorSplitGrid.ColumnDefinitions[0].MinWidth = 0;
                 EditorSplitGrid.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
                 EditorSplitGrid.ColumnDefinitions[1].Width = new GridLength(0);
+                EditorSplitGrid.ColumnDefinitions[2].MinWidth = 0;
                 EditorSplitGrid.ColumnDefinitions[2].Width = new GridLength(0);
             }
             else if (!_isSplitMode)
             {
+                EditorSplitGrid.ColumnDefinitions[0].MinWidth = 0;
                 EditorSplitGrid.ColumnDefinitions[1].Width = new GridLength(0);
+                EditorSplitGrid.ColumnDefinitions[2].MinWidth = 0;
                 EditorSplitGrid.ColumnDefinitions[2].Width = new GridLength(0);
             }
             _wasSplitMode = _isSplitMode;
@@ -2311,8 +2327,9 @@ public sealed partial class MainWindow : AppWindow
 
     private void ConfigureWindowChrome()
     {
-        PlatformWindowHelper.ConfigureWindowSurface(this);
+        PlatformWindowHelper.ConfigureWindowSurface(this, clampToScreenOnOpen: false);
         SizeChanged += (_, _) => UpdateResponsiveTitleBarLayout();
+        ScalingChanged += (_, _) => UpdateResponsiveTitleBarLayout();
         if (OperatingSystem.IsWindows())
         {
             TitleBar.ExtendsContentIntoTitleBar = true;
@@ -2334,11 +2351,20 @@ public sealed partial class MainWindow : AppWindow
 
     private void UpdateResponsiveTitleBarLayout()
     {
-        var winChrome = OperatingSystem.IsWindows();
+        var winChrome = OperatingSystem.IsWindows() && WindowState != WindowState.FullScreen;
         TitleBarCaptionSpacer.Width = winChrome ? 138 : 0;
         var reserved = winChrome ? 330.0 : 184.0;
-        var w = Bounds.Width > 0 ? Bounds.Width : Width;
+        var w = Bounds.Width > 0 ? Bounds.Width : (double.IsFinite(Width) ? Width : 1120.0);
         TabStripScroll.MaxWidth = Math.Max(160.0, w - reserved);
+
+        // Responsive Command Bar & Status Bar (prevents overlap at MinWidth=720 & high DPI)
+        var rightHeavy = SendToFeButton.IsVisible || CancelEvalButton.IsVisible;
+        var ultraTight = w < 785 && SendToFeButton.IsVisible && CancelEvalButton.IsVisible;
+        FindQuickBtnLabel.IsVisible = w >= (rightHeavy ? 860 : 780);
+        OpenBtnLabel.IsVisible = !ultraTight;
+        SaveBtnLabel.IsVisible = !ultraTight;
+        RuntimeBadge.IsVisible = w >= 860;
+        DocumentPathText.MaxWidth = w < 900 ? 150.0 : 360.0;
 
         var (pinnedW, regularW) = ComputeChromeTabWidths();
         var compactInactive = regularW < 104.0;
@@ -2421,6 +2447,7 @@ public sealed partial class MainWindow : AppWindow
             UpdateSignatureHelp(ActiveEditor);
         }
         SendToFeButton.IsVisible = OperatingSystem.IsWindows() && (_settings.ShowSendToFe || !string.IsNullOrWhiteSpace(_fePipeName) || _feInstalledDetected);
+        UpdateResponsiveTitleBarLayout();
         PreflightMenuItem.IsVisible = OperatingSystem.IsWindows();
         ApplyEditorThemeHighlighting();
         _previewWindow?.ApplySettings(_settings);
@@ -3493,6 +3520,7 @@ public sealed partial class MainWindow : AppWindow
         _pendingReloadAfterEval = false;
         EvalProgressBar.IsVisible = true;
         CancelEvalButton.IsVisible = true;
+        UpdateResponsiveTitleBarLayout();
         EvalPreviewButton.IsEnabled = false;
         PreviewNodeCursorBtn.IsEnabled = false;
         SendToFeButton.IsEnabled = false;
@@ -3553,6 +3581,7 @@ public sealed partial class MainWindow : AppWindow
             _evalCancelledByUser = false;
             EvalProgressBar.IsVisible = false;
             CancelEvalButton.IsVisible = false;
+            UpdateResponsiveTitleBarLayout();
             EvalPreviewButton.IsEnabled = true;
             PreviewNodeCursorBtn.IsEnabled = true;
             SendToFeButton.IsEnabled = true;
@@ -3931,6 +3960,7 @@ public sealed partial class MainWindow : AppWindow
                 {
                     _feInstalledDetected = true;
                     SendToFeButton.IsVisible = true;
+                    UpdateResponsiveTitleBarLayout();
                     if (FeBridgeClient.TryLaunchWithScript(feExe, handoffPath, PlatformWindowHelper.AllowAnyForegroundActivation))
                     {
                         // Restore and focus an existing minimized/backgrounded FlowEncode window after handoff.
@@ -3974,6 +4004,7 @@ public sealed partial class MainWindow : AppWindow
             {
                 _fePipeName = req.FePipeName;
                 SendToFeButton.IsVisible = true;
+                UpdateResponsiveTitleBarLayout();
             }
 
             if (req.Theme is "dark" or "light" or "system")

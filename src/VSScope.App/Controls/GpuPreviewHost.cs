@@ -120,13 +120,31 @@ public sealed partial class GpuPreviewHost : Control, IDisposable
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        if (_cachedTopLevel is not null)
+        {
+            _cachedTopLevel.ScalingChanged -= OnTopLevelScalingChanged;
+        }
         _cachedTopLevel = TopLevel.GetTopLevel(this);
+        if (_cachedTopLevel is not null)
+        {
+            _cachedTopLevel.ScalingChanged += OnTopLevelScalingChanged;
+        }
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        _cachedTopLevel = null;
+        if (_cachedTopLevel is not null)
+        {
+            _cachedTopLevel.ScalingChanged -= OnTopLevelScalingChanged;
+            _cachedTopLevel = null;
+        }
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnTopLevelScalingChanged(object? sender, EventArgs e)
+    {
+        UpdateLayoutAndRedraw();
+        ZoomChanged?.Invoke(_fitToViewport, _zoomFactor);
     }
 
     public Task<bool> InitializeGpuInteropAsync()

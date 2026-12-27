@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Platform;
 
 namespace VSScope.App;
 
@@ -76,7 +78,7 @@ internal static partial class PlatformWindowHelper
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
 
     // Windows 11 uses native DWM Mica; Linux X11/Wayland avoids AcrylicBlur compositor artifacts by using solid Fluent 2 base.
-    public static void ConfigureWindowSurface(Window window)
+    public static void ConfigureWindowSurface(Window window, bool clampToScreenOnOpen = true)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -87,6 +89,105 @@ internal static partial class PlatformWindowHelper
         {
             window.TransparencyLevelHint = [WindowTransparencyLevel.None];
             window.Bind(Window.BackgroundProperty, window.GetResourceObservable("WindowBackgroundBrush"));
+        }
+
+        if (clampToScreenOnOpen)
+        {
+            void OnOpened(object? sender, EventArgs e)
+            {
+                window.Opened -= OnOpened;
+                ClampWindowToWorkingArea(window, chromeHeightAllowance: 40.0);
+            }
+            window.Opened += OnOpened;
+        }
+    }
+
+    // Ensures a window's logical DIP size and physical pixel position fit within the target monitor's working area
+    // across all resolutions and DPI scales (e.g., 1920x1080@150% = 1280x688 DIPs, 1366x768, 4K@200%).
+    public static void ClampWindowToWorkingArea(Window window, double chromeHeightAllowance = 40.0, bool clampPosition = false)
+    {
+        if (window.WindowState != WindowState.Normal) return;
+
+        Screen? screen = null;
+        try
+        {
+            var screens = window.Screens;
+            if (screens is null) return;
+            if (!window.IsVisible && window.WindowStartupLocation == WindowStartupLocation.Manual)
+            {
+                screen = screens.ScreenFromPoint(window.Position)
+                    ?? (window.Owner is Window owner ? screens.ScreenFromWindow(owner) : null)
+                    ?? screens.Primary
+                    ?? screens.All.FirstOrDefault();
+            }
+            else if (window.IsVisible)
+            {
+                screen = screens.ScreenFromWindow(window)
+                    ?? screens.ScreenFromPoint(window.Position)
+                    ?? (window.Owner is Window owner ? screens.ScreenFromWindow(owner) : null)
+                    ?? screens.Primary
+                    ?? screens.All.FirstOrDefault();
+            }
+            else
+            {
+                screen = (window.Owner is Window owner ? screens.ScreenFromWindow(owner) : null)
+                    ?? screens.Primary
+                    ?? screens.All.FirstOrDefault();
+            }
+        }
+        catch
+        {
+            return;
+        }
+
+        if (screen is null) return;
+        var scale = screen.Scaling is > 0 and var s && double.IsFinite(s) ? s : 1.0;
+        var wa = screen.WorkingArea;
+        if (wa.Width <= 0 || wa.Height <= 0) return;
+
+        var maxW = Math.Max(320.0, wa.Width / scale - 16.0);
+        var maxH = Math.Max(240.0, wa.Height / scale - chromeHeightAllowance - 12.0);
+
+        if (window.MinWidth > maxW)
+        {
+            window.MinWidth = Math.Floor(maxW);
+        }
+        if (window.MinHeight > maxH)
+        {
+            window.MinHeight = Math.Floor(maxH);
+        }
+
+        var autoW = window.SizeToContent is SizeToContent.Width or SizeToContent.WidthAndHeight;
+        var autoH = window.SizeToContent is SizeToContent.Height or SizeToContent.WidthAndHeight;
+
+        if (!autoW && double.IsFinite(window.Width) && window.Width > maxW)
+        {
+            window.Width = Math.Floor(maxW);
+        }
+        if (!autoH && double.IsFinite(window.Height) && window.Height > maxH)
+        {
+            window.Height = Math.Floor(maxH);
+        }
+        if (autoH && (!double.IsFinite(window.MaxHeight) || window.MaxHeight > maxH))
+        {
+            window.MaxHeight = Math.Floor(maxH);
+        }
+
+        if (clampPosition || window.WindowStartupLocation == WindowStartupLocation.Manual)
+        {
+            var effW = double.IsFinite(window.Width) ? window.Width : window.Bounds.Width;
+            var effH = double.IsFinite(window.Height) ? window.Height : window.Bounds.Height;
+            var pxW = (int)Math.Round(Math.Max(effW, window.MinWidth) * scale);
+            var pxH = (int)Math.Round((Math.Max(effH, window.MinHeight) + chromeHeightAllowance) * scale);
+
+            var maxX = Math.Max(wa.X, wa.Right - Math.Min(pxW, wa.Width));
+            var maxY = Math.Max(wa.Y, wa.Bottom - Math.Min(pxH, wa.Height));
+            var clampedX = Math.Clamp(window.Position.X, wa.X, maxX);
+            var clampedY = Math.Clamp(window.Position.Y, wa.Y, maxY);
+            if (clampedX != window.Position.X || clampedY != window.Position.Y)
+            {
+                window.Position = new PixelPoint(clampedX, clampedY);
+            }
         }
     }
 
