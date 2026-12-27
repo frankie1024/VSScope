@@ -1,5 +1,39 @@
 use std::io;
 
+#[cfg(any(windows, test))]
+pub(crate) fn validate_windows_shm_open(name: &str, capacity: usize) -> io::Result<()> {
+    if capacity == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Shared memory capacity must be greater than zero",
+        ));
+    }
+    if name.contains('\0') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Shared memory name must not contain NUL bytes",
+        ));
+    }
+    const PREFIX: &str = "Local\\VSScope.Frame.";
+    let Some(suffix) = name.strip_prefix(PREFIX) else {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Refusing to open shared memory outside expected VSScope namespace",
+        ));
+    };
+    if suffix.is_empty()
+        || !suffix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Shared memory name suffix must be non-empty ASCII alphanumeric, hyphen, or underscore",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 mod platform {
     use std::ffi::c_void;
@@ -24,6 +58,7 @@ mod platform {
 
     impl SharedMemoryView {
         pub fn open(name: &str, capacity: usize) -> io::Result<Self> {
+            super::validate_windows_shm_open(name, capacity)?;
             let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
             let handle = unsafe { OpenFileMappingW(FILE_MAP_WRITE, 0, wide.as_ptr()) };
             if handle.is_null() {
@@ -88,6 +123,12 @@ mod platform {
 
     impl SharedMemoryView {
         pub fn open(name: &str, capacity: usize) -> io::Result<Self> {
+            if capacity == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Shared memory capacity must be greater than zero",
+                ));
+            }
             let path = std::path::Path::new(name);
             let file_name = path
                 .file_name()
@@ -115,11 +156,14 @@ mod platform {
                 target_os = "netbsd"
             ))]
             const O_NOFOLLOW: i32 = 0x0100;
+            // Linux UAPI: arch/arm and arch/arm64 define O_NOFOLLOW as octal 0100000 (0x8000),
+            // whereas asm-generic/fcntl.h (x86_64, riscv, etc.) defines it as octal 0400000 (0x20000).
+            // (0x10000 / octal 0200000 is O_DIRECT on arm/arm64.)
             #[cfg(all(
                 target_os = "linux",
                 any(target_arch = "aarch64", target_arch = "arm")
             ))]
-            const O_NOFOLLOW: i32 = 0x10000;
+            const O_NOFOLLOW: i32 = 0x8000;
             #[cfg(not(any(
                 target_os = "macos",
                 target_os = "ios",
@@ -174,5 +218,50 @@ impl ShmTransport {
             self.cached = Some(platform::SharedMemoryView::open(name, capacity)?);
         }
         self.cached.as_mut().expect("opened view").write(data)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_shm_validation_accepts_expected_names_and_rejects_invalid() {
+        // Matches SharedFrameBuffer.cs format: Local\VSScope.Frame.<32-char GUID "N">
+        assert!(validate_windows_shm_open("Local\\VSScope.Frame.0123456789abcdef0123456789abcdef", 4096).is_ok());
+        assert!(validate_windows_shm_open("Local\\VSScope.Frame.test-slot_1", 1).is_ok());
+
+        // Zero capacity rejected
+        assert_eq!(
+            validate_windows_shm_open("Local\\VSScope.Frame.abcd", 0).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        // Interior NUL rejected
+        assert_eq!(
+            validate_windows_shm_open("Local\\VSScope.Frame.ab\0cd", 4096).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        // Wrong prefix / Global namespace / traversal rejected
+        assert_eq!(
+            validate_windows_shm_open("Global\\VSScope.Frame.abcd", 4096).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            validate_windows_shm_open("Local\\OtherApp.Frame.abcd", 4096).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        // Empty suffix or disallowed characters rejected
+        assert_eq!(
+            validate_windows_shm_open("Local\\VSScope.Frame.", 4096).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            validate_windows_shm_open("Local\\VSScope.Frame.a\\b", 4096).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            validate_windows_shm_open("Local\\VSScope.Frame.a..b", 4096).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 }

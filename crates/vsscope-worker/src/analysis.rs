@@ -419,6 +419,7 @@ pub fn align_clips_cancellable(
                 drift_per_1000 = ((dt2 - best_dt) as f64 * 1000.0) / (delta_frames as f64);
                 drift_per_1000 = (drift_per_1000 * 100.0).round() / 100.0;
             }
+            check_cancel(cancel)?;
         }
     }
 

@@ -397,6 +397,7 @@ pub struct VulkanVideoPipeline {
     slot_a_img: DeviceImage2D,
     slot_b_img: DeviceImage2D,
     pinned_img: Option<DeviceImage2D>,
+    pinned_valid: bool,
     slot_a_key: Option<SlotRenderKey>,
     slot_b_key: Option<SlotRenderKey>,
     bound_out_views: [vk::ImageView; 2],
@@ -427,7 +428,13 @@ impl VulkanVideoPipeline {
         let instance = unsafe {
             entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&app_info), None)?
         };
-        let devices = unsafe { instance.enumerate_physical_devices()? };
+        let devices = match unsafe { instance.enumerate_physical_devices() } {
+            Ok(d) => d,
+            Err(e) => {
+                unsafe { instance.destroy_instance(None) };
+                return Err(e.into());
+            }
+        };
         let mut out = Vec::with_capacity(devices.len());
         for (index, pd) in devices.into_iter().enumerate() {
             let mut id_props = vk::PhysicalDeviceIDProperties::default();
@@ -466,6 +473,109 @@ impl VulkanVideoPipeline {
         forced_index: Option<usize>,
         ui_pid: Option<u32>,
     ) -> Result<Self, GpuError> {
+        #[derive(Default)]
+        struct InitCleanup {
+            instance: Option<ash::Instance>,
+            device: Option<ash::Device>,
+            command_pool: Option<vk::CommandPool>,
+            fence: Option<vk::Fence>,
+            query_pool: Option<vk::QueryPool>,
+            shader_modules: Vec<vk::ShaderModule>,
+            desc_set_layout: Option<vk::DescriptorSetLayout>,
+            pipeline_layout: Option<vk::PipelineLayout>,
+            compare_desc_layout: Option<vk::DescriptorSetLayout>,
+            compare_pipeline_layout: Option<vk::PipelineLayout>,
+            pipelines: Vec<vk::Pipeline>,
+            desc_pool: Option<vk::DescriptorPool>,
+            uniform_buf: Option<HostBuffer>,
+            compare_uniform_buf: Option<HostBuffer>,
+            staging_buf: Option<HostBuffer>,
+            readback_buf: Option<HostBuffer>,
+            plane_bank_0: Vec<DeviceImage2D>,
+            plane_bank_1: Vec<DeviceImage2D>,
+            alpha_banks: Vec<DeviceImage2D>,
+            out_img: Option<DeviceImage2D>,
+            export_img: Option<DeviceImage2D>,
+            slot_a_img: Option<DeviceImage2D>,
+            slot_b_img: Option<DeviceImage2D>,
+        }
+
+        impl Drop for InitCleanup {
+            fn drop(&mut self) {
+                unsafe {
+                    if let Some(dev) = self.device.take() {
+                        for img in &mut self.plane_bank_0 {
+                            img.destroy(&dev);
+                        }
+                        for img in &mut self.plane_bank_1 {
+                            img.destroy(&dev);
+                        }
+                        for img in &mut self.alpha_banks {
+                            img.destroy(&dev);
+                        }
+                        if let Some(mut img) = self.out_img.take() {
+                            img.destroy(&dev);
+                        }
+                        if let Some(mut img) = self.export_img.take() {
+                            img.destroy(&dev);
+                        }
+                        if let Some(mut img) = self.slot_a_img.take() {
+                            img.destroy(&dev);
+                        }
+                        if let Some(mut img) = self.slot_b_img.take() {
+                            img.destroy(&dev);
+                        }
+                        if let Some(mut buf) = self.uniform_buf.take() {
+                            buf.destroy(&dev);
+                        }
+                        if let Some(mut buf) = self.compare_uniform_buf.take() {
+                            buf.destroy(&dev);
+                        }
+                        if let Some(mut buf) = self.staging_buf.take() {
+                            buf.destroy(&dev);
+                        }
+                        if let Some(mut buf) = self.readback_buf.take() {
+                            buf.destroy(&dev);
+                        }
+                        if let Some(pool) = self.desc_pool.take() {
+                            dev.destroy_descriptor_pool(pool, None);
+                        }
+                        for p in self.pipelines.drain(..) {
+                            dev.destroy_pipeline(p, None);
+                        }
+                        for sm in self.shader_modules.drain(..) {
+                            dev.destroy_shader_module(sm, None);
+                        }
+                        if let Some(l) = self.compare_pipeline_layout.take() {
+                            dev.destroy_pipeline_layout(l, None);
+                        }
+                        if let Some(l) = self.compare_desc_layout.take() {
+                            dev.destroy_descriptor_set_layout(l, None);
+                        }
+                        if let Some(l) = self.pipeline_layout.take() {
+                            dev.destroy_pipeline_layout(l, None);
+                        }
+                        if let Some(l) = self.desc_set_layout.take() {
+                            dev.destroy_descriptor_set_layout(l, None);
+                        }
+                        if let Some(qp) = self.query_pool.take() {
+                            dev.destroy_query_pool(qp, None);
+                        }
+                        if let Some(f) = self.fence.take() {
+                            dev.destroy_fence(f, None);
+                        }
+                        if let Some(cp) = self.command_pool.take() {
+                            dev.destroy_command_pool(cp, None);
+                        }
+                        dev.destroy_device(None);
+                    }
+                    if let Some(inst) = self.instance.take() {
+                        inst.destroy_instance(None);
+                    }
+                }
+            }
+        }
+
         let entry = unsafe { ash::Entry::load()? };
         let want_validation = std::env::var("VSSCOPE_VK_VALIDATION").is_ok_and(|v| v == "1")
             || cfg!(debug_assertions);
@@ -486,16 +596,22 @@ impl VulkanVideoPipeline {
         let app_info = vk::ApplicationInfo::default()
             .application_name(c"VSScope")
             .api_version(vk::make_api_version(0, 1, 3, 0));
-        let instance = unsafe {
+        let mut init = InitCleanup::default();
+        init.instance = Some(unsafe {
             entry.create_instance(
                 &vk::InstanceCreateInfo::default()
                     .application_info(&app_info)
                     .enabled_layer_names(&enabled_layers),
                 None,
             )?
-        };
+        });
 
-        let physical_devices = unsafe { instance.enumerate_physical_devices()? };
+        let physical_devices = unsafe {
+            init.instance
+                .as_ref()
+                .expect("instance")
+                .enumerate_physical_devices()?
+        };
         let mut chosen = None;
         let mut chosen_score = -1i32;
 
@@ -503,13 +619,14 @@ impl VulkanVideoPipeline {
             if forced_index.is_some_and(|want| want != index) {
                 continue;
             }
+            let inst = init.instance.as_ref().expect("instance");
             let mut id_props = vk::PhysicalDeviceIDProperties::default();
             let mut props2 = vk::PhysicalDeviceProperties2::default().push_next(&mut id_props);
-            unsafe { instance.get_physical_device_properties2(pd, &mut props2) };
+            unsafe { inst.get_physical_device_properties2(pd, &mut props2) };
             let props = props2.properties;
             let luid = (id_props.device_luid_valid != 0).then_some(id_props.device_luid);
 
-            let q_families = unsafe { instance.get_physical_device_queue_family_properties(pd) };
+            let q_families = unsafe { inst.get_physical_device_queue_family_properties(pd) };
             let Some(q_idx) = q_families
                 .iter()
                 .position(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE))
@@ -544,7 +661,12 @@ impl VulkanVideoPipeline {
         let (physical_device, queue_family_index, gpu_name, gpu_luid, timestamp_supported, timestamp_period_ns) =
             chosen.ok_or(GpuError::NoDevice)?;
 
-        let exts = unsafe { instance.enumerate_device_extension_properties(physical_device)? };
+        let exts = unsafe {
+            init.instance
+                .as_ref()
+                .expect("instance")
+                .enumerate_device_extension_properties(physical_device)?
+        };
         let has_ext = |target: &CStr| {
             exts.iter()
                 .any(|e| unsafe { CStr::from_ptr(e.extension_name.as_ptr()) } == target)
@@ -576,66 +698,91 @@ impl VulkanVideoPipeline {
         let queue_info = vk::DeviceQueueCreateInfo::default()
             .queue_family_index(queue_family_index)
             .queue_priorities(&priorities);
-        let device = unsafe {
-            instance.create_device(
-                physical_device,
-                &vk::DeviceCreateInfo::default()
-                    .queue_create_infos(std::slice::from_ref(&queue_info))
-                    .enabled_extension_names(&enabled_exts),
-                None,
-            )?
+        init.device = Some(unsafe {
+            init.instance
+                .as_ref()
+                .expect("instance")
+                .create_device(
+                    physical_device,
+                    &vk::DeviceCreateInfo::default()
+                        .queue_create_infos(std::slice::from_ref(&queue_info))
+                        .enabled_extension_names(&enabled_exts),
+                    None,
+                )?
+        });
+        let queue = unsafe {
+            init.device
+                .as_ref()
+                .expect("device")
+                .get_device_queue(queue_family_index, 0)
         };
-        let queue = unsafe { device.get_device_queue(queue_family_index, 0) };
-        let mem_props = unsafe { instance.get_physical_device_memory_properties(physical_device) };
+        let mem_props = unsafe {
+            init.instance
+                .as_ref()
+                .expect("instance")
+                .get_physical_device_memory_properties(physical_device)
+        };
 
         let command_pool = unsafe {
-            device.create_command_pool(
+            init.device.as_ref().expect("device").create_command_pool(
                 &vk::CommandPoolCreateInfo::default()
                     .queue_family_index(queue_family_index)
                     .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER),
                 None,
             )?
         };
+        init.command_pool = Some(command_pool);
         let command_buffer = unsafe {
-            device.allocate_command_buffers(
-                &vk::CommandBufferAllocateInfo::default()
-                    .command_pool(command_pool)
-                    .level(vk::CommandBufferLevel::PRIMARY)
-                    .command_buffer_count(1),
-            )?
+            init.device
+                .as_ref()
+                .expect("device")
+                .allocate_command_buffers(
+                    &vk::CommandBufferAllocateInfo::default()
+                        .command_pool(command_pool)
+                        .level(vk::CommandBufferLevel::PRIMARY)
+                        .command_buffer_count(1),
+                )?
         }[0];
-        let fence = unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None)? };
-        let query_pool = unsafe {
-            device.create_query_pool(
+        init.fence = Some(unsafe {
+            init.device
+                .as_ref()
+                .expect("device")
+                .create_fence(&vk::FenceCreateInfo::default(), None)?
+        });
+        init.query_pool = Some(unsafe {
+            init.device.as_ref().expect("device").create_query_pool(
                 &vk::QueryPoolCreateInfo::default()
                     .query_type(vk::QueryType::TIMESTAMP)
                     .query_count(2),
                 None,
             )?
-        };
+        });
 
         let spv_words = compile_wgsl_to_spirv(WYSIWYG_WGSL)?;
         let shader_module = unsafe {
-            device.create_shader_module(
+            init.device.as_ref().expect("device").create_shader_module(
                 &vk::ShaderModuleCreateInfo::default().code(&spv_words),
                 None,
             )?
         };
+        init.shader_modules.push(shader_module);
         let fp16_wgsl = WYSIWYG_WGSL.replace("rgba8unorm", "rgba16float");
         let fp16_spv = compile_wgsl_to_spirv(&fp16_wgsl)?;
         let shader_module_fp16 = unsafe {
-            device.create_shader_module(
+            init.device.as_ref().expect("device").create_shader_module(
                 &vk::ShaderModuleCreateInfo::default().code(&fp16_spv),
                 None,
             )?
         };
+        init.shader_modules.push(shader_module_fp16);
         let compare_spv = compile_wgsl_to_spirv(COMPARE_WGSL)?;
         let compare_shader = unsafe {
-            device.create_shader_module(
+            init.device.as_ref().expect("device").create_shader_module(
                 &vk::ShaderModuleCreateInfo::default().code(&compare_spv),
                 None,
             )?
         };
+        init.shader_modules.push(compare_shader);
 
         let binding_types = [
             vk::DescriptorType::UNIFORM_BUFFER,
@@ -658,18 +805,23 @@ impl VulkanVideoPipeline {
             .collect();
 
         let desc_set_layout = unsafe {
-            device.create_descriptor_set_layout(
-                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
-                None,
-            )?
+            init.device
+                .as_ref()
+                .expect("device")
+                .create_descriptor_set_layout(
+                    &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
+                    None,
+                )?
         };
+        init.desc_set_layout = Some(desc_set_layout);
         let pipeline_layout = unsafe {
-            device.create_pipeline_layout(
+            init.device.as_ref().expect("device").create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default()
                     .set_layouts(std::slice::from_ref(&desc_set_layout)),
                 None,
             )?
         };
+        init.pipeline_layout = Some(pipeline_layout);
 
         let compare_binding_types = [
             vk::DescriptorType::UNIFORM_BUFFER,
@@ -689,18 +841,23 @@ impl VulkanVideoPipeline {
             })
             .collect();
         let compare_desc_layout = unsafe {
-            device.create_descriptor_set_layout(
-                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&compare_bindings),
-                None,
-            )?
+            init.device
+                .as_ref()
+                .expect("device")
+                .create_descriptor_set_layout(
+                    &vk::DescriptorSetLayoutCreateInfo::default().bindings(&compare_bindings),
+                    None,
+                )?
         };
+        init.compare_desc_layout = Some(compare_desc_layout);
         let compare_pipeline_layout = unsafe {
-            device.create_pipeline_layout(
+            init.device.as_ref().expect("device").create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default()
                     .set_layouts(std::slice::from_ref(&compare_desc_layout)),
                 None,
             )?
         };
+        init.compare_pipeline_layout = Some(compare_pipeline_layout);
 
         let entry_name = CString::new("main").expect("valid C string");
         let pipe_infos = [
@@ -730,17 +887,18 @@ impl VulkanVideoPipeline {
                 .layout(compare_pipeline_layout),
         ];
         let pipelines = unsafe {
-            device
+            init.device
+                .as_ref()
+                .expect("device")
                 .create_compute_pipelines(vk::PipelineCache::null(), &pipe_infos, None)
                 .map_err(|(_, e)| GpuError::Vk(e))?
         };
-        let pipeline = pipelines[0];
-        let pipeline_fp16 = pipelines[1];
-        let compare_pipeline = pipelines[2];
+        init.pipelines = pipelines;
         unsafe {
-            device.destroy_shader_module(shader_module, None);
-            device.destroy_shader_module(shader_module_fp16, None);
-            device.destroy_shader_module(compare_shader, None);
+            let dev = init.device.as_ref().expect("device");
+            for sm in init.shader_modules.drain(..) {
+                dev.destroy_shader_module(sm, None);
+            }
         }
 
         let pool_sizes = [
@@ -758,69 +916,76 @@ impl VulkanVideoPipeline {
             },
         ];
         let desc_pool = unsafe {
-            device.create_descriptor_pool(
-                &vk::DescriptorPoolCreateInfo::default()
-                    .max_sets(3)
-                    .pool_sizes(&pool_sizes),
-                None,
-            )?
+            init.device
+                .as_ref()
+                .expect("device")
+                .create_descriptor_pool(
+                    &vk::DescriptorPoolCreateInfo::default()
+                        .max_sets(3)
+                        .pool_sizes(&pool_sizes),
+                    None,
+                )?
         };
+        init.desc_pool = Some(desc_pool);
         let layouts = [desc_set_layout, desc_set_layout, compare_desc_layout];
         let sets = unsafe {
-            device.allocate_descriptor_sets(
-                &vk::DescriptorSetAllocateInfo::default()
-                    .descriptor_pool(desc_pool)
-                    .set_layouts(&layouts),
-            )?
+            init.device
+                .as_ref()
+                .expect("device")
+                .allocate_descriptor_sets(
+                    &vk::DescriptorSetAllocateInfo::default()
+                        .descriptor_pool(desc_pool)
+                        .set_layouts(&layouts),
+                )?
         };
         let desc_sets = [sets[0], sets[1]];
         let compare_desc_set = sets[2];
 
-        let uniform_buf = unsafe {
+        init.uniform_buf = Some(unsafe {
             HostBuffer::create(
-                &device,
+                init.device.as_ref().expect("device"),
                 &mem_props,
                 std::mem::size_of::<RenderUniforms>() as u64,
                 vk::BufferUsageFlags::UNIFORM_BUFFER,
                 false,
                 true,
             )?
-        };
-        let compare_uniform_buf = unsafe {
+        });
+        init.compare_uniform_buf = Some(unsafe {
             HostBuffer::create(
-                &device,
+                init.device.as_ref().expect("device"),
                 &mem_props,
                 std::mem::size_of::<CompareUniforms>() as u64,
                 vk::BufferUsageFlags::UNIFORM_BUFFER,
                 false,
                 true,
             )?
-        };
+        });
         // Standard vendor-neutral staging buffer in HOST_VISIBLE system RAM for GPU DMA copy.
-        let staging_buf = unsafe {
+        init.staging_buf = Some(unsafe {
             HostBuffer::create(
-                &device,
+                init.device.as_ref().expect("device"),
                 &mem_props,
                 32 * 1024 * 1024,
                 vk::BufferUsageFlags::TRANSFER_SRC,
                 false,
                 false,
             )?
-        };
-        let readback_buf = unsafe {
+        });
+        init.readback_buf = Some(unsafe {
             HostBuffer::create(
-                &device,
+                init.device.as_ref().expect("device"),
                 &mem_props,
                 3840 * 2160 * 4,
                 vk::BufferUsageFlags::TRANSFER_DST,
                 true,
                 false,
             )?
-        };
+        });
 
-        let mk_sampled = || unsafe {
+        let mk_sampled = |dev: &ash::Device| unsafe {
             DeviceImage2D::create(
-                &device,
+                dev,
                 &mem_props,
                 16,
                 16,
@@ -828,41 +993,101 @@ impl VulkanVideoPipeline {
                 vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST,
             )
         };
-        let plane_banks = [
-            [mk_sampled()?, mk_sampled()?, mk_sampled()?],
-            [mk_sampled()?, mk_sampled()?, mk_sampled()?],
-        ];
-        let alpha_banks = [mk_sampled()?, mk_sampled()?];
-        let out_img = unsafe {
+        for _ in 0..3 {
+            let img = mk_sampled(init.device.as_ref().expect("device"))?;
+            init.plane_bank_0.push(img);
+        }
+        for _ in 0..3 {
+            let img = mk_sampled(init.device.as_ref().expect("device"))?;
+            init.plane_bank_1.push(img);
+        }
+        for _ in 0..2 {
+            let img = mk_sampled(init.device.as_ref().expect("device"))?;
+            init.alpha_banks.push(img);
+        }
+        init.out_img = Some(unsafe {
             DeviceImage2D::create(
-                &device,
+                init.device.as_ref().expect("device"),
                 &mem_props,
                 16,
                 16,
                 vk::Format::R8G8B8A8_UNORM,
                 vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_SRC,
             )?
-        };
-        let export_img = unsafe {
+        });
+        init.export_img = Some(unsafe {
             DeviceImage2D::create(
-                &device,
+                init.device.as_ref().expect("device"),
                 &mem_props,
                 16,
                 16,
                 vk::Format::R8G8B8A8_UNORM,
                 vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_SRC,
             )?
-        };
+        });
         let slot_usage = vk::ImageUsageFlags::STORAGE
             | vk::ImageUsageFlags::SAMPLED
             | vk::ImageUsageFlags::TRANSFER_SRC
             | vk::ImageUsageFlags::TRANSFER_DST;
-        let slot_a_img = unsafe {
-            DeviceImage2D::create(&device, &mem_props, 16, 16, vk::Format::R16G16B16A16_SFLOAT, slot_usage)?
-        };
-        let slot_b_img = unsafe {
-            DeviceImage2D::create(&device, &mem_props, 16, 16, vk::Format::R16G16B16A16_SFLOAT, slot_usage)?
-        };
+        init.slot_a_img = Some(unsafe {
+            DeviceImage2D::create(
+                init.device.as_ref().expect("device"),
+                &mem_props,
+                16,
+                16,
+                vk::Format::R16G16B16A16_SFLOAT,
+                slot_usage,
+            )?
+        });
+        init.slot_b_img = Some(unsafe {
+            DeviceImage2D::create(
+                init.device.as_ref().expect("device"),
+                &mem_props,
+                16,
+                16,
+                vk::Format::R16G16B16A16_SFLOAT,
+                slot_usage,
+            )?
+        });
+
+        // All fallible allocations succeeded; transfer ownership out of InitCleanup.
+        let instance = init.instance.take().expect("instance");
+        let device = init.device.take().expect("device");
+        let command_pool = init.command_pool.take().expect("command_pool");
+        let fence = init.fence.take().expect("fence");
+        let query_pool = init.query_pool.take().expect("query_pool");
+        let desc_set_layout = init.desc_set_layout.take().expect("desc_set_layout");
+        let pipeline_layout = init.pipeline_layout.take().expect("pipeline_layout");
+        let compare_desc_layout = init.compare_desc_layout.take().expect("compare_desc_layout");
+        let compare_pipeline_layout = init.compare_pipeline_layout.take().expect("compare_pipeline_layout");
+        let mut pipelines_drain = init.pipelines.drain(..);
+        let pipeline = pipelines_drain.next().expect("pipeline");
+        let pipeline_fp16 = pipelines_drain.next().expect("pipeline_fp16");
+        let compare_pipeline = pipelines_drain.next().expect("compare_pipeline");
+        drop(pipelines_drain);
+        let desc_pool = init.desc_pool.take().expect("desc_pool");
+        let uniform_buf = init.uniform_buf.take().expect("uniform_buf");
+        let compare_uniform_buf = init.compare_uniform_buf.take().expect("compare_uniform_buf");
+        let staging_buf = init.staging_buf.take().expect("staging_buf");
+        let readback_buf = init.readback_buf.take().expect("readback_buf");
+        let plane_banks: [[DeviceImage2D; 3]; 2] = [
+            std::mem::take(&mut init.plane_bank_0)
+                .try_into()
+                .ok()
+                .expect("3 planes bank 0"),
+            std::mem::take(&mut init.plane_bank_1)
+                .try_into()
+                .ok()
+                .expect("3 planes bank 1"),
+        ];
+        let alpha_banks: [DeviceImage2D; 2] = std::mem::take(&mut init.alpha_banks)
+            .try_into()
+            .ok()
+            .expect("2 alpha banks");
+        let out_img = init.out_img.take().expect("out_img");
+        let export_img = init.export_img.take().expect("export_img");
+        let slot_a_img = init.slot_a_img.take().expect("slot_a_img");
+        let slot_b_img = init.slot_b_img.take().expect("slot_b_img");
         let bound_out_views = [out_img.view, out_img.view];
 
         #[cfg(windows)]
@@ -908,6 +1133,7 @@ impl VulkanVideoPipeline {
             slot_a_img,
             slot_b_img,
             pinned_img: None,
+            pinned_valid: false,
             slot_a_key: None,
             slot_b_key: None,
             bound_out_views,
@@ -1034,11 +1260,12 @@ impl VulkanVideoPipeline {
         let mut desc_dirty = false;
 
         if staging_needed > self.staging_buf.size {
+            let alloc_size = checked_next_pow2_u64(staging_needed)?;
             let next = unsafe {
                 HostBuffer::create(
                     &self.device,
                     &self.mem_props,
-                    staging_needed.next_power_of_two(),
+                    alloc_size,
                     vk::BufferUsageFlags::TRANSFER_SRC,
                     false,
                     false,
@@ -1049,13 +1276,14 @@ impl VulkanVideoPipeline {
         }
 
         if need_readback {
-            let rb_need = (out_w as u64) * (out_h as u64) * 4;
+            let rb_need = checked_rgba8_byte_len_u64(out_w, out_h)?;
             if rb_need > self.readback_buf.size {
+                let alloc_size = checked_next_pow2_u64(rb_need)?;
                 let next = unsafe {
                     HostBuffer::create(
                         &self.device,
                         &self.mem_props,
-                        rb_need.next_power_of_two(),
+                        alloc_size,
                         vk::BufferUsageFlags::TRANSFER_DST,
                         true,
                         false,
@@ -1132,6 +1360,7 @@ impl VulkanVideoPipeline {
                 }
                 self.bound_out_views = [vk::ImageView::null(); 2];
                 self.bound_compare_views = (vk::ImageView::null(), vk::ImageView::null(), vk::ImageView::null());
+                self.last_out_dims = (0, 0);
                 desc_dirty = true;
             }
             using_external = true;
@@ -1191,6 +1420,7 @@ impl VulkanVideoPipeline {
                         if let Some(mut old) = self.pinned_img.replace(next) {
                             unsafe { old.destroy(&self.device) };
                         }
+                        self.pinned_valid = false;
                         self.bound_out_views = [vk::ImageView::null(); 2];
                         self.bound_compare_views = (vk::ImageView::null(), vk::ImageView::null(), vk::ImageView::null());
                         desc_dirty = true;
@@ -1213,6 +1443,7 @@ impl VulkanVideoPipeline {
                         self.out_img = next;
                         self.bound_out_views = [vk::ImageView::null(); 2];
                         self.bound_compare_views = (vk::ImageView::null(), vk::ImageView::null(), vk::ImageView::null());
+                        self.last_out_dims = (0, 0);
                         desc_dirty = true;
                     }
                     self.out_img.view
@@ -1287,6 +1518,11 @@ impl VulkanVideoPipeline {
         let fmt = frame.format();
         let width = frame.width(0);
         let height = frame.height(0);
+        if width == 0 || height == 0 {
+            return Err(GpuError::ExternalSurface(format!(
+                "Invalid frame dimensions: {width}x{height}"
+            )));
+        }
         let num_planes = fmt.numPlanes.clamp(1, 3) as usize;
         let bps = fmt.bytesPerSample.max(1) as usize;
 
@@ -1306,12 +1542,28 @@ impl VulkanVideoPipeline {
         ];
 
         let mut staging_offsets = [0u64; 3];
+        let mut plane_row_texels = [0u32; 3];
+        let mut plane_slices: [Option<&[u8]>; 3] = [None; 3];
         let mut total_staging = 0u64;
-        for (p, off) in staging_offsets.iter_mut().take(num_planes).enumerate() {
+        for p in 0..num_planes {
+            let (pw, ph) = plane_dims[p];
+            let stride = frame.stride(p);
+            let bytes = frame.plane_bytes(p).ok_or_else(|| {
+                GpuError::ExternalSurface(format!("Frame plane {p} data pointer is null"))
+            })?;
+            let (row_texels, plane_len) =
+                validate_plane_layout(p, pw, ph, stride, bps, bytes.len())?;
             // Align each plane offset to 16 bytes for optimal DMA across NVIDIA/AMD/Intel.
-            total_staging = (total_staging + 15) & !15;
-            *off = total_staging;
-            total_staging += (frame.height(p) as u64) * (frame.stride(p) as u64);
+            total_staging = total_staging
+                .checked_add(15)
+                .map(|v| v & !15)
+                .ok_or_else(|| GpuError::ExternalSurface("Staging offset overflow".into()))?;
+            staging_offsets[p] = total_staging;
+            plane_row_texels[p] = row_texels;
+            plane_slices[p] = Some(&bytes[..plane_len]);
+            total_staging = total_staging
+                .checked_add(plane_len as u64)
+                .ok_or_else(|| GpuError::ExternalSurface("Staging size overflow".into()))?;
         }
 
         let active_alpha_mode = if alpha_frame.is_some() {
@@ -1326,26 +1578,40 @@ impl VulkanVideoPipeline {
         };
 
         let mut alpha_staging_off = 0u64;
+        let mut alpha_row_texels = 0u32;
+        let mut alpha_slice: Option<&[u8]> = None;
         let mut alpha_raw_scale = 255.0f32;
         let mut alpha_max_int = 255.0f32;
         let mut alpha_sample_type = 0u32;
-        let mut alpha_bps = 1usize;
         let mut alpha_spec: Option<((u32, u32), vk::Format)> = None;
         if let Some(af) = alpha_frame
             && (active_alpha_mode != 0 || view.plane_mode == PlaneViewMode::SplitPlanes)
         {
             let afmt = af.format();
-            alpha_bps = afmt.bytesPerSample.max(1) as usize;
+            let alpha_bps = afmt.bytesPerSample.max(1) as usize;
             let (avk, ascale) = plane_vk_format(afmt.sampleType, alpha_bps)?;
             alpha_raw_scale = ascale;
             alpha_sample_type = afmt.sampleType as u32;
             alpha_max_int = ((1u64 << afmt.bitsPerSample.clamp(8, 16)) - 1) as f32;
-            let aw = af.width(0).max(1);
-            let ah = af.height(0).max(1);
+            let aw = af.width(0);
+            let ah = af.height(0);
+            let astride = af.stride(0);
+            let abytes = af.plane_bytes(0).ok_or_else(|| {
+                GpuError::ExternalSurface("Alpha plane data pointer is null".into())
+            })?;
+            let (arow_texels, alen) =
+                validate_plane_layout(0, aw, ah, astride, alpha_bps, abytes.len())?;
             alpha_spec = Some(((aw, ah), avk));
-            total_staging = (total_staging + 15) & !15;
+            total_staging = total_staging
+                .checked_add(15)
+                .map(|v| v & !15)
+                .ok_or_else(|| GpuError::ExternalSurface("Alpha staging offset overflow".into()))?;
             alpha_staging_off = total_staging;
-            total_staging += (ah as u64) * (af.stride(0) as u64);
+            alpha_row_texels = arow_texels;
+            alpha_slice = Some(&abytes[..alen]);
+            total_staging = total_staging
+                .checked_add(alen as u64)
+                .ok_or_else(|| GpuError::ExternalSurface("Alpha staging size overflow".into()))?;
         }
 
         let using_external = self.ensure_resources(
@@ -1369,20 +1635,16 @@ impl VulkanVideoPipeline {
         let t_up0 = Instant::now();
         if need_upload {
             for (p, &off) in staging_offsets.iter().take(num_planes).enumerate() {
-                if let Some(bytes) = frame.plane_bytes(p) {
-                    unsafe {
-                        std::ptr::copy_nonoverlapping(
-                            bytes.as_ptr(),
-                            self.staging_buf.mapped.add(off as usize),
-                            bytes.len(),
-                        );
-                    }
+                let bytes = plane_slices[p].expect("validated plane slice");
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        bytes.as_ptr(),
+                        self.staging_buf.mapped.add(off as usize),
+                        bytes.len(),
+                    );
                 }
             }
-            if has_alpha_upload
-                && let Some(af) = alpha_frame
-                && let Some(abytes) = af.plane_bytes(0)
-            {
+            if let Some(abytes) = alpha_slice {
                 unsafe {
                     std::ptr::copy_nonoverlapping(
                         abytes.as_ptr(),
@@ -1519,8 +1781,8 @@ impl VulkanVideoPipeline {
                 for (p, &off) in staging_offsets.iter().take(num_planes).enumerate() {
                     let region = vk::BufferImageCopy::default()
                         .buffer_offset(off)
-                        .buffer_row_length((frame.stride(p) / bps) as u32)
-                        .buffer_image_height(frame.height(p))
+                        .buffer_row_length(plane_row_texels[p])
+                        .buffer_image_height(plane_dims[p].1)
                         .image_subresource(vk::ImageSubresourceLayers {
                             aspect_mask: vk::ImageAspectFlags::COLOR,
                             mip_level: 0,
@@ -1541,10 +1803,10 @@ impl VulkanVideoPipeline {
                     );
                 }
 
-                if let (Some(af), Some(((aw, ah), _))) = (alpha_frame, alpha_spec) {
+                if let Some(((aw, ah), _)) = alpha_spec {
                     let region = vk::BufferImageCopy::default()
                         .buffer_offset(alpha_staging_off)
-                        .buffer_row_length((af.stride(0) / alpha_bps) as u32)
+                        .buffer_row_length(alpha_row_texels)
                         .buffer_image_height(ah)
                         .image_subresource(vk::ImageSubresourceLayers {
                             aspect_mask: vk::ImageAspectFlags::COLOR,
@@ -1909,13 +2171,18 @@ impl VulkanVideoPipeline {
         let external_surface = if using_external {
             #[cfg(windows)]
             {
-                self.ext_surface.as_ref().map(|s| SharedSurfaceInfo {
-                    surface_id: s.surface_id,
-                    handle: s.ui_handle,
-                    width: s.width,
-                    height: s.height,
-                    keyed_mutex: true,
-                })
+                if let Some(s) = self.ext_surface.as_mut() {
+                    let handle = s.ensure_ui_handle()?;
+                    Some(SharedSurfaceInfo {
+                        surface_id: s.surface_id,
+                        handle,
+                        width: s.width,
+                        height: s.height,
+                        keyed_mutex: true,
+                    })
+                } else {
+                    None
+                }
             }
             #[cfg(not(windows))]
             {
@@ -1940,7 +2207,10 @@ impl VulkanVideoPipeline {
     }
 
     pub fn output_rgba_slice(&self, width: u32, height: u32) -> &[u8] {
-        let len = (width as usize) * (height as usize) * 4;
+        let len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .expect("readback slice size overflow");
         assert!(len <= self.readback_buf.size as usize, "readback slice exceeds buffer");
         unsafe { std::slice::from_raw_parts(self.readback_buf.mapped, len) }
     }
@@ -1970,7 +2240,7 @@ impl VulkanVideoPipeline {
     }
 
     pub fn has_pinned_snapshot(&self) -> bool {
-        self.pinned_img.is_some()
+        self.pinned_valid && self.pinned_img.is_some()
     }
 
     /// Reads a small clamped RGBA8 patch directly from the already-rendered GPU output image
@@ -1985,12 +2255,17 @@ impl VulkanVideoPipeline {
         if out_w == 0 || out_h == 0 {
             return Err(GpuError::ExternalSurface("No frame rendered yet".into()));
         }
-        let r = radius.clamp(1, 32) as i32;
-        let side = (r * 2 + 1) as u32;
-        let x0 = (cx as i32 - r).clamp(0, (out_w as i32 - 1).max(0)) as u32;
-        let y0 = (cy as i32 - r).clamp(0, (out_h as i32 - 1).max(0)) as u32;
-        let copy_w = side.min(out_w - x0);
-        let copy_h = side.min(out_h - y0);
+        let bounds = compute_patch_bounds(cx, cy, radius, out_w, out_h);
+        let PatchBounds {
+            cx: clamped_cx,
+            cy: clamped_cy,
+            r,
+            side,
+            x0,
+            y0,
+            copy_w,
+            copy_h,
+        } = bounds;
 
         let using_ext = self.last_out_is_external;
         let (src_img, old_layout) = if using_ext {
@@ -2000,6 +2275,11 @@ impl VulkanVideoPipeline {
                     .ext_surface
                     .as_ref()
                     .ok_or_else(|| GpuError::ExternalSurface("External surface missing".into()))?;
+                if !surf.initialized {
+                    return Err(GpuError::ExternalSurface(
+                        "External surface has not been initialized".into(),
+                    ));
+                }
                 (surf.image, vk::ImageLayout::GENERAL)
             }
             #[cfg(not(windows))]
@@ -2007,6 +2287,11 @@ impl VulkanVideoPipeline {
                 return Err(GpuError::ExternalSurface("External surface unsupported".into()));
             }
         } else {
+            if self.out_img.layout == vk::ImageLayout::UNDEFINED {
+                return Err(GpuError::ExternalSurface(
+                    "Output image has not been initialized".into(),
+                ));
+            }
             (self.out_img.image, self.out_img.layout)
         };
 
@@ -2121,10 +2406,12 @@ impl VulkanVideoPipeline {
         let raw = self.output_rgba_slice(copy_w, copy_h);
         // Place copied subrect into centered side x side grid (edge pixels clamped).
         let mut grid = vec![0u8; (side * side * 4) as usize];
+        let max_y = (y0 + copy_h - 1) as i64;
+        let max_x = (x0 + copy_w - 1) as i64;
         for dy in 0..side {
-            let sy = (cy as i32 - r + dy as i32).clamp(y0 as i32, (y0 + copy_h - 1) as i32) as u32 - y0;
+            let sy = ((clamped_cy as i64 - r as i64 + dy as i64).clamp(y0 as i64, max_y) as u32) - y0;
             for dx in 0..side {
-                let sx = (cx as i32 - r + dx as i32).clamp(x0 as i32, (x0 + copy_w - 1) as i32) as u32 - x0;
+                let sx = ((clamped_cx as i64 - r as i64 + dx as i64).clamp(x0 as i64, max_x) as u32) - x0;
                 let si = ((sy * copy_w + sx) * 4) as usize;
                 let di = ((dy * side + dx) * 4) as usize;
                 grid[di..di + 4].copy_from_slice(&raw[si..si + 4]);
@@ -2140,13 +2427,14 @@ impl VulkanVideoPipeline {
         if out_w == 0 || out_h == 0 {
             return Err(GpuError::ExternalSurface("No frame rendered yet".into()));
         }
-        let rb_need = (out_w as u64) * (out_h as u64) * 4;
+        let rb_need = checked_rgba8_byte_len_u64(out_w, out_h)?;
         if rb_need > self.readback_buf.size {
+            let alloc_size = checked_next_pow2_u64(rb_need)?;
             let next = unsafe {
                 HostBuffer::create(
                     &self.device,
                     &self.mem_props,
-                    rb_need.next_power_of_two(),
+                    alloc_size,
                     vk::BufferUsageFlags::TRANSFER_DST,
                     true,
                     false,
@@ -2164,6 +2452,11 @@ impl VulkanVideoPipeline {
                     .ext_surface
                     .as_ref()
                     .ok_or_else(|| GpuError::ExternalSurface("External surface missing".into()))?;
+                if !surf.initialized {
+                    return Err(GpuError::ExternalSurface(
+                        "External surface has not been initialized".into(),
+                    ));
+                }
                 (surf.image, vk::ImageLayout::GENERAL)
             }
             #[cfg(not(windows))]
@@ -2171,6 +2464,11 @@ impl VulkanVideoPipeline {
                 return Err(GpuError::ExternalSurface("External surface unsupported".into()));
             }
         } else {
+            if self.out_img.layout == vk::ImageLayout::UNDEFINED {
+                return Err(GpuError::ExternalSurface(
+                    "Output image has not been initialized".into(),
+                ));
+            }
             (self.out_img.image, self.out_img.layout)
         };
 
@@ -2293,6 +2591,9 @@ impl VulkanVideoPipeline {
         slot_a_pinned: bool,
     ) -> Result<ComparePatchesOutput, GpuError> {
         let (a_w, a_h) = if slot_a_pinned {
+            if !self.pinned_valid {
+                return Err(GpuError::ExternalSurface("No pinned snapshot in VRAM".into()));
+            }
             let p = self
                 .pinned_img
                 .as_ref()
@@ -2358,6 +2659,9 @@ impl VulkanVideoPipeline {
             0 => (self.slot_a_img.image, self.slot_a_img.width, self.slot_a_img.height, self.slot_a_img.layout),
             1 => (self.slot_b_img.image, self.slot_b_img.width, self.slot_b_img.height, self.slot_b_img.layout),
             _ => {
+                if !self.pinned_valid {
+                    return Err(GpuError::ExternalSurface("Pinned snapshot missing".into()));
+                }
                 let p = self
                     .pinned_img
                     .as_ref()
@@ -2434,13 +2738,17 @@ impl VulkanVideoPipeline {
         let y0 = min_sy as u32;
         let copy_w = (max_sx - min_sx + 1) as u32;
         let copy_h = (max_sy - min_sy + 1) as u32;
-        let rb_need = (copy_w as u64) * (copy_h as u64) * 8;
+        let rb_need = (copy_w as u64)
+            .checked_mul(copy_h as u64)
+            .and_then(|px| px.checked_mul(8))
+            .ok_or_else(|| GpuError::ExternalSurface("FP16 patch readback size overflow".into()))?;
         if rb_need > self.readback_buf.size {
+            let alloc_size = checked_next_pow2_u64(rb_need)?;
             let next = unsafe {
                 HostBuffer::create(
                     &self.device,
                     &self.mem_props,
-                    rb_need.next_power_of_two(),
+                    alloc_size,
                     vk::BufferUsageFlags::TRANSFER_DST,
                     true,
                     false,
@@ -2581,6 +2889,7 @@ impl VulkanVideoPipeline {
     ) -> Result<(u32, u32), GpuError> {
         let w = frame.width(0);
         let h = frame.height(0);
+        self.pinned_valid = false;
         let _ = self.render_frame_internal(
             frame,
             alpha_frame,
@@ -2592,6 +2901,7 @@ impl VulkanVideoPipeline {
             0,
             Fp16Target::Pinned,
         )?;
+        self.pinned_valid = true;
         Ok((w, h))
     }
 
@@ -2609,6 +2919,9 @@ impl VulkanVideoPipeline {
         let mut total_upload_ms = 0.0;
 
         let (a_w, a_h) = if slot_a_pinned {
+            if !self.pinned_valid {
+                return Err(GpuError::ExternalSurface("No pinned snapshot in VRAM".into()));
+            }
             let p = self
                 .pinned_img
                 .as_ref()
@@ -2679,11 +2992,18 @@ impl VulkanVideoPipeline {
 
         let max_w = a_w.max(b_w);
         let out_w = if compare.mode == CompareMode::SideBySide {
-            max_w * 2
+            max_w
+                .checked_mul(2)
+                .ok_or_else(|| GpuError::ExternalSurface("Side-by-side output width overflow".into()))?
         } else {
             max_w
         };
         let out_h = a_h.max(b_h);
+        if out_w == 0 || out_h == 0 {
+            return Err(GpuError::ExternalSurface(format!(
+                "Invalid compare output dimensions: {out_w}x{out_h}"
+            )));
+        }
 
         let using_external = self.ensure_output_target(out_w, out_h, need_readback, use_external_surface)?;
 
@@ -2978,13 +3298,18 @@ impl VulkanVideoPipeline {
         let external_surface = if using_external {
             #[cfg(windows)]
             {
-                self.ext_surface.as_ref().map(|s| SharedSurfaceInfo {
-                    surface_id: s.surface_id,
-                    handle: s.ui_handle,
-                    width: s.width,
-                    height: s.height,
-                    keyed_mutex: true,
-                })
+                if let Some(s) = self.ext_surface.as_mut() {
+                    let handle = s.ensure_ui_handle()?;
+                    Some(SharedSurfaceInfo {
+                        surface_id: s.surface_id,
+                        handle,
+                        width: s.width,
+                        height: s.height,
+                        keyed_mutex: true,
+                    })
+                } else {
+                    None
+                }
             }
             #[cfg(not(windows))]
             {
@@ -3018,13 +3343,14 @@ impl VulkanVideoPipeline {
         use_external: bool,
     ) -> Result<bool, GpuError> {
         if need_readback {
-            let rb_need = (out_w as u64) * (out_h as u64) * 4;
+            let rb_need = checked_rgba8_byte_len_u64(out_w, out_h)?;
             if rb_need > self.readback_buf.size {
+                let alloc_size = checked_next_pow2_u64(rb_need)?;
                 let next = unsafe {
                     HostBuffer::create(
                         &self.device,
                         &self.mem_props,
-                        rb_need.next_power_of_two(),
+                        alloc_size,
                         vk::BufferUsageFlags::TRANSFER_DST,
                         true,
                         false,
@@ -3284,4 +3610,145 @@ fn compile_wgsl_to_spirv(source: &str) -> Result<Vec<u32>, GpuError> {
     };
     naga::back::spv::write_vec(&module, &info, &options, None)
         .map_err(|e| GpuError::Shader(e.to_string()))
+}
+
+fn checked_rgba8_byte_len_u64(width: u32, height: u32) -> Result<u64, GpuError> {
+    (width as u64)
+        .checked_mul(height as u64)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| GpuError::ExternalSurface(format!("Image byte size overflow: {width}x{height}")))
+}
+
+fn checked_next_pow2_u64(size: u64) -> Result<u64, GpuError> {
+    size.checked_next_power_of_two()
+        .ok_or_else(|| GpuError::ExternalSurface(format!("Buffer allocation size overflow: {size} bytes")))
+}
+
+fn validate_plane_layout(
+    plane_index: usize,
+    width: u32,
+    height: u32,
+    stride: usize,
+    bps: usize,
+    available_bytes: usize,
+) -> Result<(u32, usize), GpuError> {
+    if width == 0 || height == 0 {
+        return Err(GpuError::ExternalSurface(format!(
+            "Invalid plane {plane_index} dimensions: {width}x{height}"
+        )));
+    }
+    if bps == 0 {
+        return Err(GpuError::ExternalSurface(format!(
+            "Invalid plane {plane_index} bytes-per-sample: 0"
+        )));
+    }
+    let min_row_bytes = (width as usize)
+        .checked_mul(bps)
+        .ok_or_else(|| GpuError::ExternalSurface(format!("Plane {plane_index} row byte size overflow")))?;
+    if stride < min_row_bytes || !stride.is_multiple_of(bps) {
+        return Err(GpuError::ExternalSurface(format!(
+            "Invalid plane {plane_index} stride {stride} for width={width}, bps={bps}"
+        )));
+    }
+    let row_texels = u32::try_from(stride / bps).map_err(|_| {
+        GpuError::ExternalSurface(format!("Plane {plane_index} stride exceeds u32 texels"))
+    })?;
+    let plane_len = (height as usize)
+        .checked_mul(stride)
+        .ok_or_else(|| GpuError::ExternalSurface(format!("Plane {plane_index} byte size overflow")))?;
+    if available_bytes < plane_len {
+        return Err(GpuError::ExternalSurface(format!(
+            "Plane {plane_index} buffer too small: {available_bytes} < {plane_len}"
+        )));
+    }
+    Ok((row_texels, plane_len))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PatchBounds {
+    cx: u32,
+    cy: u32,
+    r: u32,
+    side: u32,
+    x0: u32,
+    y0: u32,
+    copy_w: u32,
+    copy_h: u32,
+}
+
+fn compute_patch_bounds(cx: u32, cy: u32, radius: u32, out_w: u32, out_h: u32) -> PatchBounds {
+    let r = radius.clamp(1, 32);
+    let side = r * 2 + 1;
+    let clamped_cx = cx.min(out_w.saturating_sub(1));
+    let clamped_cy = cy.min(out_h.saturating_sub(1));
+    let x0 = clamped_cx.saturating_sub(r);
+    let y0 = clamped_cy.saturating_sub(r);
+    let x1 = clamped_cx.saturating_add(r).min(out_w.saturating_sub(1));
+    let y1 = clamped_cy.saturating_add(r).min(out_h.saturating_sub(1));
+    let copy_w = (x1 - x0) + 1;
+    let copy_h = (y1 - y0) + 1;
+    PatchBounds {
+        cx: clamped_cx,
+        cy: clamped_cy,
+        r,
+        side,
+        x0,
+        y0,
+        copy_w,
+        copy_h,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_size_helpers_handle_bounds_and_overflow() {
+        assert_eq!(checked_rgba8_byte_len_u64(1920, 1080).unwrap(), 1920 * 1080 * 4);
+        assert!(checked_rgba8_byte_len_u64(u32::MAX, u32::MAX).is_err());
+        // u64::MAX / 2 + 1 cannot round up to next power of two without overflowing u64
+        assert!(checked_next_pow2_u64((1u64 << 63) + 1).is_err());
+        assert!(checked_next_pow2_u64(u64::MAX).is_err());
+        assert_eq!(checked_next_pow2_u64(1u64 << 63).unwrap(), 1u64 << 63);
+        assert_eq!(checked_next_pow2_u64(300).unwrap(), 512);
+    }
+
+    #[test]
+    fn patch_bounds_clamp_large_and_edge_coordinates_safely() {
+        // Out-of-bounds u32::MAX must clamp cleanly to bottom-right without negative i32 wrap
+        let b = compute_patch_bounds(u32::MAX, u32::MAX, 7, 160, 90);
+        assert_eq!(b.cx, 159);
+        assert_eq!(b.cy, 89);
+        assert_eq!(b.r, 7);
+        assert_eq!(b.side, 15);
+        assert_eq!(b.x0, 152);
+        assert_eq!(b.y0, 82);
+        assert_eq!(b.copy_w, 8);
+        assert_eq!(b.copy_h, 8);
+        assert!(b.x0 + b.copy_w <= 160);
+        assert!(b.y0 + b.copy_h <= 90);
+
+        // Origin (0, 0) on tiny 1x1 image
+        let tiny = compute_patch_bounds(0, 0, 5, 1, 1);
+        assert_eq!((tiny.x0, tiny.y0, tiny.copy_w, tiny.copy_h), (0, 0, 1, 1));
+    }
+
+    #[test]
+    fn validate_plane_layout_rejects_zero_misaligned_and_truncated_planes() {
+        // Valid 16-bit plane with padded stride
+        assert_eq!(
+            validate_plane_layout(0, 100, 50, 256, 2, 256 * 50).unwrap(),
+            (128, 12800)
+        );
+        // Zero dims rejected
+        assert!(validate_plane_layout(0, 0, 50, 256, 2, 256 * 50).is_err());
+        assert!(validate_plane_layout(0, 100, 0, 256, 2, 256 * 50).is_err());
+        // Stride smaller than width * bps rejected
+        assert!(validate_plane_layout(0, 100, 50, 198, 2, 198 * 50).is_err());
+        // Stride not divisible by bps rejected
+        assert!(validate_plane_layout(0, 100, 50, 201, 2, 201 * 50).is_err());
+        // Truncated slice rejected
+        assert!(validate_plane_layout(0, 100, 50, 200, 2, 200 * 50 - 1).is_err());
+    }
 }

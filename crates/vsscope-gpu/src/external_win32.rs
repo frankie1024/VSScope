@@ -30,7 +30,8 @@ pub struct Win32SharedSurface {
     pub surface_id: u64,
     pub width: u32,
     pub height: u32,
-    pub ui_handle: u64,
+    ui_handle: Option<u64>,
+    ui_pid: u32,
     pub image: vk::Image,
     pub view: vk::ImageView,
     pub memory: vk::DeviceMemory,
@@ -237,25 +238,14 @@ impl Win32SharedAllocator {
             }
         };
 
-        // Duplicate to UI process only after Vulkan import succeeds so failure never leaks a handle into UI.
-        let ui_handle = match duplicate_handle_to_pid(local_handle, ui_pid) {
-            Ok(h) => h,
-            Err(e) => {
-                unsafe {
-                    device.destroy_image_view(view, None);
-                    device.destroy_image(image, None);
-                    device.free_memory(memory, None);
-                    let _ = CloseHandle(local_handle);
-                }
-                return Err(e);
-            }
-        };
-
+        // Defer DuplicateHandle to the UI process until the first render succeeds (ensure_ui_handle)
+        // so a failed render never leaks an orphaned NT handle into the UI process.
         Ok(Win32SharedSurface {
             surface_id,
             width,
             height,
-            ui_handle,
+            ui_handle: None,
+            ui_pid,
             image,
             view,
             memory,
@@ -267,15 +257,41 @@ impl Win32SharedAllocator {
 }
 
 impl Win32SharedSurface {
+    /// Duplicates the shared NT handle into the UI process on first successful render and caches it.
+    pub fn ensure_ui_handle(&mut self) -> Result<u64, GpuError> {
+        if let Some(h) = self.ui_handle {
+            return Ok(h);
+        }
+        if self.local_handle.is_invalid() {
+            return Err(GpuError::ExternalSurface(
+                "External surface local handle is closed".into(),
+            ));
+        }
+        let h = duplicate_handle_to_pid(self.local_handle, self.ui_pid)?;
+        self.ui_handle = Some(h);
+        Ok(h)
+    }
+
     pub unsafe fn destroy(&mut self, device: &ash::Device) {
         unsafe {
-            device.destroy_image_view(self.view, None);
-            device.destroy_image(self.image, None);
-            device.free_memory(self.memory, None);
+            if self.view != vk::ImageView::null() {
+                device.destroy_image_view(self.view, None);
+                self.view = vk::ImageView::null();
+            }
+            if self.image != vk::Image::null() {
+                device.destroy_image(self.image, None);
+                self.image = vk::Image::null();
+            }
+            if self.memory != vk::DeviceMemory::null() {
+                device.free_memory(self.memory, None);
+                self.memory = vk::DeviceMemory::null();
+            }
             if !self.local_handle.is_invalid() {
                 let _ = CloseHandle(self.local_handle);
                 self.local_handle = HANDLE::default();
             }
+            self.ui_handle = None;
+            self.initialized = false;
         }
     }
 }

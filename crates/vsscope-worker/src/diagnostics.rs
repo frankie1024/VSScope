@@ -372,10 +372,11 @@ fn inspect_call_kwargs(
                     && let Ok(v) = value.to_string().parse::<i64>()
                     && v > 0
                     && (v & 1) == 1
+                    && let Some(even) = v.checked_add(1)
                 {
                     let (line, col) = offset_to_line_col(content, line_starts, tokens[k + 2].1);
                     let (_, end_col) = offset_to_line_col(content, line_starts, tokens[k + 2].2);
-                    let even_val = (v + 1).to_string();
+                    let even_val = even.to_string();
                     diagnostics.push(ScriptDiagnostic {
                         line,
                         column: col,
@@ -618,4 +619,31 @@ fn offset_to_line_col(content: &str, line_starts: &[usize], byte_offset: usize) 
     // Report UTF-16 code-unit columns to match C# / AvaloniaEdit `string` & `TextDocument` indexing.
     let col = content[start..end].encode_utf16().count() + 1;
     ((idx + 1) as u32, col as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vsscope_vs_sys::PluginFunctionInfo;
+
+    #[test]
+    fn odd_crop_i64_max_does_not_overflow() {
+        let plugins = vec![PluginInfo {
+            namespace: "std".into(),
+            identifier: "com.vapoursynth.std".into(),
+            name: "std".into(),
+            functions: vec![PluginFunctionInfo {
+                name: "Crop".into(),
+                arguments: "clip:vnode;left:int:opt;right:int:opt;top:int:opt;bottom:int:opt;".into(),
+                return_type: "clip:vnode;".into(),
+            }],
+        }];
+        let script = format!(
+            "import vapoursynth as vs\ncore = vs.core\nc = core.std.Crop(clip, left={})\nc.set_output(0)\n",
+            i64::MAX
+        );
+        // Must not panic on i64::MAX + 1
+        let diags = diagnose_script(&script, "max_crop.vpy", &plugins);
+        assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+    }
 }

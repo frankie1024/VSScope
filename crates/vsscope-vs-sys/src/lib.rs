@@ -64,6 +64,29 @@ macro_rules! vsscript_fn {
 
 // Process-singleton cache: vsscript.dll hosts embedded CPython which must not be unloaded and re-initialized.
 static CACHED_DEFAULT_RUNTIME: Mutex<Option<Arc<VsRuntime>>> = Mutex::new(None);
+#[cfg(windows)]
+static PATH_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(windows)]
+fn prepend_dirs_to_path(dirs: &[PathBuf]) {
+    let _guard = PATH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(mut cur) = std::env::var("PATH") {
+        let mut changed = false;
+        for dir in dirs.iter().rev() {
+            let ds = dir.to_string_lossy();
+            if !cur.split(';').any(|p| p.eq_ignore_ascii_case(&ds)) {
+                cur = format!("{ds};{cur}");
+                changed = true;
+            }
+        }
+        if changed {
+            // SAFETY: Serialized by `PATH_ENV_LOCK` before DLL loading.
+            unsafe {
+                std::env::set_var("PATH", cur);
+            }
+        }
+    }
+}
 
 impl VsRuntime {
     pub fn load(explicit_path: Option<&Path>) -> Result<Arc<Self>, VsError> {
@@ -108,17 +131,7 @@ impl VsRuntime {
                         }
                     }
                 }
-                if let Ok(mut cur) = std::env::var("PATH") {
-                    for dir in prepend.into_iter().rev() {
-                        let ds = dir.to_string_lossy();
-                        if !cur.split(';').any(|p| p.eq_ignore_ascii_case(&ds)) {
-                            cur = format!("{ds};{cur}");
-                        }
-                    }
-                    unsafe {
-                        std::env::set_var("PATH", cur);
-                    }
-                }
+                prepend_dirs_to_path(&prepend);
             }
         }
 
@@ -134,14 +147,8 @@ impl VsRuntime {
             #[cfg(windows)]
             if let Some(parent) = path.parent()
                 && parent.is_dir()
-                && let Ok(cur) = std::env::var("PATH")
             {
-                let parent_str = parent.to_string_lossy();
-                if !cur.contains(&*parent_str) {
-                    unsafe {
-                        std::env::set_var("PATH", format!("{parent_str};{cur}"));
-                    }
-                }
+                prepend_dirs_to_path(&[parent.to_path_buf()]);
             }
             match unsafe { Library::new(path) } {
                 Ok(lib) => {
@@ -338,7 +345,7 @@ impl VsRuntime {
             .enumerate()
             .map(|(idx, e)| VsVulkanDeviceInfo {
                 index: idx as i32,
-                name: cstr_opt(e.deviceName.as_ptr()),
+                name: c_char_buf_to_string(&e.deviceName),
                 api_version: e.apiVersion,
                 usable: e.usable != 0,
                 luid: (e.deviceLUIDValid != 0).then_some(e.deviceLUID),
@@ -399,9 +406,38 @@ __vsscope_output_names__ = __vsscope_install_shims()
 del __vsscope_install_shims
 "#;
 
-pub struct VsScriptSession {
+struct VsScriptHandle {
     runtime: Arc<VsRuntime>,
     handle: *mut VSScript,
+}
+
+// SAFETY: `VsScriptHandle` is shared via `Arc` solely to keep the underlying `VSScript` / `VSCore`
+// alive while `VsFrameRef` or `VsCambiNode` instances exist. All mutating `VSScript` API calls
+// happen exclusively through the owning `VsScriptSession` (which is `!Send`/`!Sync`), and
+// `freeScript` runs in `Drop` only once the last `Arc<VsScriptHandle>` is dropped (after every
+// session `VSNode`, `VsCambiNode`, and `VsFrameRef` has already been freed in its own `Drop`).
+unsafe impl Send for VsScriptHandle {}
+unsafe impl Sync for VsScriptHandle {}
+
+impl VsScriptHandle {
+    fn create(runtime: Arc<VsRuntime>) -> Result<Self, VsError> {
+        let handle = create_script_handle(&runtime)?;
+        Ok(Self { runtime, handle })
+    }
+}
+
+impl Drop for VsScriptHandle {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe { (vsscript_fn!(&self.runtime, freeScript))(self.handle) };
+            self.handle = ptr::null_mut();
+        }
+    }
+}
+
+pub struct VsScriptSession {
+    runtime: Arc<VsRuntime>,
+    script: Option<Arc<VsScriptHandle>>,
     outputs: Vec<OutputSlot>,
     preferred_vulkan_luid: Option<[u8; 8]>,
 }
@@ -415,28 +451,28 @@ struct OutputSlot {
 
 impl VsScriptSession {
     pub fn new(runtime: Arc<VsRuntime>) -> Result<Self, VsError> {
-        let handle = create_script_handle(&runtime)?;
+        let script = Arc::new(VsScriptHandle::create(Arc::clone(&runtime))?);
         Ok(Self {
             runtime,
-            handle,
+            script: Some(script),
             outputs: Vec::new(),
             preferred_vulkan_luid: None,
         })
     }
 
     pub fn version_summary(&self) -> String {
-        if self.handle.is_null() {
+        let Some(script) = self.script.as_ref() else {
             return self.runtime.version_summary_from_core(ptr::null_mut());
-        }
-        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(self.handle) };
+        };
+        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(script.handle) };
         self.runtime.version_summary_from_core(core)
     }
 
     pub fn introspect_plugins(&self) -> Vec<PluginInfo> {
-        if self.handle.is_null() {
+        let Some(script) = self.script.as_ref() else {
             return Vec::new();
-        }
-        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(self.handle) };
+        };
+        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(script.handle) };
         self.runtime.introspect_plugins_from_core(core)
     }
 
@@ -448,14 +484,15 @@ impl VsScriptSession {
     }
 
     fn apply_vulkan_luid_alignment(&self) -> Option<String> {
-        if self.runtime.vs_api_version < VAPOURSYNTH_API_43 || self.handle.is_null() {
+        let script = self.script.as_ref()?;
+        if self.runtime.vs_api_version < VAPOURSYNTH_API_43 {
             return None;
         }
         let vk_api = unsafe { (vsapi_fn!(&self.runtime, getVulkanAPI))() };
         if vk_api.is_null() {
             return None;
         }
-        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(self.handle) };
+        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(script.handle) };
         if core.is_null() {
             return None;
         }
@@ -495,11 +532,16 @@ impl VsScriptSession {
         working_dir: Option<&str>,
         allow_gpu_resident: bool,
     ) -> Result<Vec<OutputDescriptor>, VsError> {
-        if self.handle.is_null() {
-            self.handle = create_script_handle(&self.runtime)?;
+        if self.script.is_none() {
+            self.script = Some(Arc::new(VsScriptHandle::create(Arc::clone(&self.runtime))?));
             let _ = self.apply_vulkan_luid_alignment();
         }
         self.clear_outputs();
+        let handle = self
+            .script
+            .as_ref()
+            .expect("script initialized above")
+            .handle;
 
         let content_json = serde_json::to_string(script_content).expect("str JSON encode");
         let filename_json = serde_json::to_string(script_filename).expect("str JSON encode");
@@ -527,10 +569,10 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         let c_name = CString::new(script_filename)?;
 
         let rc = unsafe {
-            (vsscript_fn!(&self.runtime, evaluateBuffer))(self.handle, c_buf.as_ptr(), c_name.as_ptr())
+            (vsscript_fn!(&self.runtime, evaluateBuffer))(handle, c_buf.as_ptr(), c_name.as_ptr())
         };
         if rc != 0 {
-            let err_ptr = unsafe { (vsscript_fn!(&self.runtime, getError))(self.handle) };
+            let err_ptr = unsafe { (vsscript_fn!(&self.runtime, getError))(handle) };
             let msg = if err_ptr.is_null() {
                 "Unknown VapourSynth script evaluation error".to_string()
             } else {
@@ -541,14 +583,14 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             return Err(VsError::EvalFailed(msg));
         }
 
-        let shim_names = read_script_output_names(&self.runtime, self.handle);
+        let shim_names = read_script_output_names(&self.runtime, handle);
         let flags = if allow_gpu_resident && self.runtime.vsscript_api_version >= VSSCRIPT_API_44 {
             SGF_ALLOW_GPU_RESIDENT
         } else {
             0
         };
 
-        let indices = enumerate_output_indices(&self.runtime, self.handle, flags);
+        let indices = enumerate_output_indices(&self.runtime, handle, flags);
         if indices.is_empty() {
             return Err(VsError::NoOutputs);
         }
@@ -556,9 +598,9 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         let mut outputs = Vec::with_capacity(indices.len());
         for idx in indices {
             let node = if self.runtime.vsscript_api_version >= VSSCRIPT_API_44 {
-                unsafe { (vsscript_fn!(&self.runtime, getOutputNodeEx))(self.handle, idx, flags) }
+                unsafe { (vsscript_fn!(&self.runtime, getOutputNodeEx))(handle, idx, flags) }
             } else {
-                unsafe { (vsscript_fn!(&self.runtime, getOutputNode))(self.handle, idx) }
+                unsafe { (vsscript_fn!(&self.runtime, getOutputNode))(handle, idx) }
             };
             if node.is_null() {
                 continue;
@@ -569,11 +611,20 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             }
 
             let alpha_ptr = if self.runtime.vsscript_api_version >= VSSCRIPT_API_44 {
-                unsafe { (vsscript_fn!(&self.runtime, getOutputAlphaNodeEx))(self.handle, idx, flags) }
+                unsafe { (vsscript_fn!(&self.runtime, getOutputAlphaNodeEx))(handle, idx, flags) }
             } else {
-                unsafe { (vsscript_fn!(&self.runtime, getOutputAlphaNode))(self.handle, idx) }
+                unsafe { (vsscript_fn!(&self.runtime, getOutputAlphaNode))(handle, idx) }
             };
-            let alpha = (!alpha_ptr.is_null()).then_some(alpha_ptr);
+            let alpha = if !alpha_ptr.is_null() {
+                if unsafe { (vsapi_fn!(&self.runtime, getNodeType))(alpha_ptr) } == MT_VIDEO {
+                    Some(alpha_ptr)
+                } else {
+                    unsafe { (vsapi_fn!(&self.runtime, freeNode))(alpha_ptr) };
+                    None
+                }
+            } else {
+                None
+            };
 
             let vi_ptr = unsafe { (vsapi_fn!(&self.runtime, getVideoInfo))(node) };
             if vi_ptr.is_null() {
@@ -591,7 +642,7 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
                 (vsapi_fn!(&self.runtime, getVideoFormatName))(&vi.format, fmt_buf.as_mut_ptr())
             } != 0
             {
-                unsafe { CStr::from_ptr(fmt_buf.as_ptr()) }.to_string_lossy().into_owned()
+                c_char_buf_to_string(&fmt_buf)
             } else {
                 "Unknown".to_string()
             };
@@ -656,11 +707,8 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
 
     fn recreate_handle(&mut self) -> Result<(), VsError> {
         self.clear_outputs();
-        if !self.handle.is_null() {
-            unsafe { (vsscript_fn!(&self.runtime, freeScript))(self.handle) };
-            self.handle = ptr::null_mut();
-        }
-        self.handle = create_script_handle(&self.runtime)?;
+        self.script = None;
+        self.script = Some(Arc::new(VsScriptHandle::create(Arc::clone(&self.runtime))?));
         let _ = self.apply_vulkan_luid_alignment();
         Ok(())
     }
@@ -670,6 +718,11 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
     }
 
     pub fn get_frame(&self, output_index: i32, frame_number: u32) -> Result<VsFrameRef, VsError> {
+        let frame_c = frame_number_to_c_int(frame_number)?;
+        let script = self.script.as_ref().ok_or_else(|| VsError::FrameFailed {
+            frame: frame_number,
+            message: "VapourSynth script session is not initialized".into(),
+        })?;
         let slot = self
             .outputs
             .iter()
@@ -679,23 +732,21 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         let mut err_buf = [0 as c_char; 1024];
         let f = unsafe {
             (vsapi_fn!(&self.runtime, getFrame))(
-                frame_number as c_int,
+                frame_c,
                 slot.node,
                 err_buf.as_mut_ptr(),
                 err_buf.len() as c_int,
             )
         };
         if f.is_null() {
-            let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }
-                .to_string_lossy()
-                .into_owned();
+            let msg = c_char_buf_to_string(&err_buf);
             return Err(VsError::FrameFailed {
                 frame: frame_number,
                 message: msg,
             });
         }
         Ok(VsFrameRef {
-            runtime: Arc::clone(&self.runtime),
+            script: Arc::clone(script),
             ptr: f,
         })
     }
@@ -705,6 +756,11 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         output_index: i32,
         frame_number: u32,
     ) -> Result<Option<VsFrameRef>, VsError> {
+        let frame_c = frame_number_to_c_int(frame_number)?;
+        let script = self.script.as_ref().ok_or_else(|| VsError::FrameFailed {
+            frame: frame_number,
+            message: "VapourSynth script session is not initialized".into(),
+        })?;
         let slot = self
             .outputs
             .iter()
@@ -716,14 +772,14 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         let mut err_buf = [0 as c_char; 1024];
         let f = unsafe {
             (vsapi_fn!(&self.runtime, getFrame))(
-                frame_number as c_int,
+                frame_c,
                 alpha_node,
                 err_buf.as_mut_ptr(),
                 err_buf.len() as c_int,
             )
         };
         Ok((!f.is_null()).then(|| VsFrameRef {
-            runtime: Arc::clone(&self.runtime),
+            script: Arc::clone(script),
             ptr: f,
         }))
     }
@@ -735,6 +791,7 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         output_index: i32,
         frame_number: u32,
     ) -> Result<VsFrameRef, VsError> {
+        let frame_c = frame_number_to_c_int(frame_number)?;
         let slot = self
             .outputs
             .iter()
@@ -747,13 +804,11 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             return Ok(raw);
         }
 
-        if self.handle.is_null() {
-            return Err(VsError::FrameFailed {
-                frame: frame_number,
-                message: "VapourSynth script session is not initialized".into(),
-            });
-        }
-        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(self.handle) };
+        let script = self.script.as_ref().ok_or_else(|| VsError::FrameFailed {
+            frame: frame_number,
+            message: "VapourSynth script session is not initialized".into(),
+        })?;
+        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(script.handle) };
         if core.is_null() {
             return Err(VsError::FrameFailed {
                 frame: frame_number,
@@ -850,7 +905,7 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         let mut err_buf = [0 as c_char; 1024];
         let f = unsafe {
             (vsapi_fn!(&self.runtime, getFrame))(
-                frame_number as c_int,
+                frame_c,
                 rgb_node,
                 err_buf.as_mut_ptr(),
                 err_buf.len() as c_int,
@@ -858,16 +913,14 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         };
         unsafe { (vsapi_fn!(&self.runtime, freeNode))(rgb_node) };
         if f.is_null() {
-            let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }
-                .to_string_lossy()
-                .into_owned();
+            let msg = c_char_buf_to_string(&err_buf);
             return Err(VsError::FrameFailed {
                 frame: frame_number,
                 message: msg,
             });
         }
         Ok(VsFrameRef {
-            runtime: Arc::clone(&self.runtime),
+            script: Arc::clone(script),
             ptr: f,
         })
     }
@@ -880,10 +933,11 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             .find(|s| s.index == output_index)
             .ok_or(VsError::OutputNotFound(output_index))?;
 
-        if self.handle.is_null() {
-            return Err(VsError::EvalFailed("VapourSynth script session is not initialized".into()));
-        }
-        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(self.handle) };
+        let script = self
+            .script
+            .as_ref()
+            .ok_or_else(|| VsError::EvalFailed("VapourSynth script session is not initialized".into()))?;
+        let core = unsafe { (vsscript_fn!(&self.runtime, getCore))(script.handle) };
         if core.is_null() {
             return Err(VsError::EvalFailed("VapourSynth core is unavailable".into()));
         }
@@ -1018,46 +1072,45 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         let cambi_node = cambi_res?;
 
         Ok(VsCambiNode {
-            runtime: Arc::clone(&self.runtime),
+            script: Arc::clone(script),
             node: cambi_node,
         })
     }
 }
 
 pub struct VsCambiNode {
-    runtime: Arc<VsRuntime>,
+    script: Arc<VsScriptHandle>,
     node: *mut VSNode,
 }
 
 impl VsCambiNode {
     pub fn score_frame(&self, frame_number: u32) -> Result<f64, VsError> {
+        let frame_c = frame_number_to_c_int(frame_number)?;
         let mut err_buf = [0 as c_char; 512];
         let f = unsafe {
-            (vsapi_fn!(&self.runtime, getFrame))(
-                frame_number as c_int,
+            (vsapi_fn!(&self.script.runtime, getFrame))(
+                frame_c,
                 self.node,
                 err_buf.as_mut_ptr(),
                 err_buf.len() as c_int,
             )
         };
         if f.is_null() {
-            let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }
-                .to_string_lossy()
-                .into_owned();
+            let msg = c_char_buf_to_string(&err_buf);
             return Err(VsError::FrameFailed {
                 frame: frame_number,
                 message: msg,
             });
         }
-        let props = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(f) };
+        let props = unsafe { (vsapi_fn!(&self.script.runtime, getFramePropertiesRO))(f) };
         let mut err: c_int = 0;
         let val = if !props.is_null() {
-            unsafe { (vsapi_fn!(&self.runtime, mapGetFloat))(props, c"CAMBI".as_ptr(), 0, &mut err) }
+            unsafe { (vsapi_fn!(&self.script.runtime, mapGetFloat))(props, c"CAMBI".as_ptr(), 0, &mut err) }
         } else {
             err = 1;
             0.0
         };
-        unsafe { (vsapi_fn!(&self.runtime, freeFrame))(f) };
+        unsafe { (vsapi_fn!(&self.script.runtime, freeFrame))(f) };
         if err != PE_SUCCESS || !val.is_finite() {
             return Err(VsError::FrameFailed {
                 frame: frame_number,
@@ -1070,8 +1123,10 @@ impl VsCambiNode {
 
 impl Drop for VsCambiNode {
     fn drop(&mut self) {
+        // SAFETY: `Drop::drop` runs before field `self.script` drops, ensuring `freeNode`
+        // always completes before `VsScriptHandle::drop` can invoke `freeScript`.
         if !self.node.is_null() {
-            unsafe { (vsapi_fn!(&self.runtime, freeNode))(self.node) };
+            unsafe { (vsapi_fn!(&self.script.runtime, freeNode))(self.node) };
             self.node = ptr::null_mut();
         }
     }
@@ -1079,12 +1134,10 @@ impl Drop for VsCambiNode {
 
 impl Drop for VsScriptSession {
     fn drop(&mut self) {
-        // SAFETY: All VSNodes must be freed before freeScript per VSScript4.h.
+        // SAFETY: All VSNodes owned by the session must be freed before dropping `self.script`
+        // (and before `freeScript` runs when the final `Arc<VsScriptHandle>` drops).
         self.clear_outputs();
-        if !self.handle.is_null() {
-            unsafe { (vsscript_fn!(&self.runtime, freeScript))(self.handle) };
-            self.handle = ptr::null_mut();
-        }
+        self.script = None;
     }
 }
 
@@ -1123,19 +1176,21 @@ fn read_script_output_names(runtime: &VsRuntime, handle: *mut VSScript) -> HashM
 }
 
 pub struct VsFrameRef {
-    runtime: Arc<VsRuntime>,
+    script: Arc<VsScriptHandle>,
     ptr: *const VSFrame,
 }
 
-// SAFETY: VSFrame is immutable and reference-counted thread-safely inside VapourSynth core.
+// SAFETY: VSFrame is immutable and reference-counted thread-safely inside VapourSynth core,
+// and `script: Arc<VsScriptHandle>` keeps the owning VSScript / VSCore alive until after
+// `freeFrame(self.ptr)` runs in `Drop`.
 unsafe impl Send for VsFrameRef {}
 unsafe impl Sync for VsFrameRef {}
 
 impl Clone for VsFrameRef {
     fn clone(&self) -> Self {
-        let new_ptr = unsafe { (vsapi_fn!(&self.runtime, addFrameRef))(self.ptr) };
+        let new_ptr = unsafe { (vsapi_fn!(&self.script.runtime, addFrameRef))(self.ptr) };
         Self {
-            runtime: Arc::clone(&self.runtime),
+            script: Arc::clone(&self.script),
             ptr: new_ptr,
         }
     }
@@ -1143,69 +1198,78 @@ impl Clone for VsFrameRef {
 
 impl Drop for VsFrameRef {
     fn drop(&mut self) {
+        // SAFETY: `Drop::drop` runs before field `self.script` drops, ensuring `freeFrame`
+        // always completes before `VsScriptHandle::drop` can invoke `freeScript`.
         if !self.ptr.is_null() {
-            unsafe { (vsapi_fn!(&self.runtime, freeFrame))(self.ptr) };
+            unsafe { (vsapi_fn!(&self.script.runtime, freeFrame))(self.ptr) };
+            self.ptr = ptr::null();
         }
     }
 }
 
 impl VsFrameRef {
     pub fn format(&self) -> VSVideoFormat {
-        unsafe { *(vsapi_fn!(&self.runtime, getVideoFrameFormat))(self.ptr) }
+        let ptr = unsafe { (vsapi_fn!(&self.script.runtime, getVideoFrameFormat))(self.ptr) };
+        if ptr.is_null() {
+            VSVideoFormat::default()
+        } else {
+            unsafe { *ptr }
+        }
     }
 
     pub fn width(&self, plane: usize) -> u32 {
-        unsafe { (vsapi_fn!(&self.runtime, getFrameWidth))(self.ptr, plane as c_int).max(0) as u32 }
+        unsafe { (vsapi_fn!(&self.script.runtime, getFrameWidth))(self.ptr, plane as c_int).max(0) as u32 }
     }
 
     pub fn height(&self, plane: usize) -> u32 {
-        unsafe { (vsapi_fn!(&self.runtime, getFrameHeight))(self.ptr, plane as c_int).max(0) as u32 }
+        unsafe { (vsapi_fn!(&self.script.runtime, getFrameHeight))(self.ptr, plane as c_int).max(0) as u32 }
     }
 
     pub fn stride(&self, plane: usize) -> usize {
-        unsafe { (vsapi_fn!(&self.runtime, getStride))(self.ptr, plane as c_int).max(0) as usize }
+        unsafe { (vsapi_fn!(&self.script.runtime, getStride))(self.ptr, plane as c_int).max(0) as usize }
     }
 
     pub fn plane_bytes(&self, plane: usize) -> Option<&[u8]> {
-        let p = unsafe { (vsapi_fn!(&self.runtime, getReadPtr))(self.ptr, plane as c_int) };
+        let p = unsafe { (vsapi_fn!(&self.script.runtime, getReadPtr))(self.ptr, plane as c_int) };
         if p.is_null() {
             return None;
         }
         let h = self.height(plane) as usize;
         let stride = self.stride(plane);
-        Some(unsafe { std::slice::from_raw_parts(p, h * stride) })
+        let len = h.checked_mul(stride)?;
+        Some(unsafe { std::slice::from_raw_parts(p, len) })
     }
 
     pub fn byte_size(&self) -> usize {
         let fmt = self.format();
-        (0..fmt.numPlanes.clamp(0, 3) as usize)
-            .map(|p| self.height(p) as usize * self.stride(p))
-            .sum()
+        (0..fmt.numPlanes.clamp(0, 3) as usize).fold(0usize, |acc, p| {
+            acc.saturating_add((self.height(p) as usize).saturating_mul(self.stride(p)))
+        })
     }
 
     pub fn color_props(&self) -> FrameColorProps {
-        let map = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(self.ptr) };
-        extract_color_props(&self.runtime, map)
+        let map = unsafe { (vsapi_fn!(&self.script.runtime, getFramePropertiesRO))(self.ptr) };
+        extract_color_props(&self.script.runtime, map)
     }
 
     pub fn all_props(&self) -> Vec<FramePropertyEntry> {
-        let map = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(self.ptr) };
-        extract_all_props(&self.runtime, map)
+        let map = unsafe { (vsapi_fn!(&self.script.runtime, getFramePropertiesRO))(self.ptr) };
+        extract_all_props(&self.script.runtime, map)
     }
 
     pub fn is_combed(&self) -> bool {
-        let map = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(self.ptr) };
-        read_map_int(&self.runtime, map, "_Combed").unwrap_or(0) != 0
+        let map = unsafe { (vsapi_fn!(&self.script.runtime, getFramePropertiesRO))(self.ptr) };
+        read_map_int(&self.script.runtime, map, "_Combed").unwrap_or(0) != 0
     }
 
     pub fn prop_int(&self, key: &str) -> Option<i64> {
-        let map = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(self.ptr) };
-        read_map_int(&self.runtime, map, key)
+        let map = unsafe { (vsapi_fn!(&self.script.runtime, getFramePropertiesRO))(self.ptr) };
+        read_map_int(&self.script.runtime, map, key)
     }
 
     pub fn prop_string(&self, key: &str) -> Option<String> {
-        let map = unsafe { (vsapi_fn!(&self.runtime, getFramePropertiesRO))(self.ptr) };
-        read_map_string(&self.runtime, map, key)
+        let map = unsafe { (vsapi_fn!(&self.script.runtime, getFramePropertiesRO))(self.ptr) };
+        read_map_string(&self.script.runtime, map, key)
     }
 
     pub fn sample_pixel(&self, x: u32, y: u32, alpha: Option<&VsFrameRef>) -> PixelSample {
@@ -1278,28 +1342,42 @@ impl VsFrameRef {
         let Some(bytes) = self.plane_bytes(plane) else {
             return 0.0;
         };
+        let Ok(bps) = usize::try_from(fmt.bytesPerSample) else {
+            return 0.0;
+        };
         let stride = self.stride(plane);
-        let offset = y as usize * stride + x as usize * fmt.bytesPerSample as usize;
-        match (fmt.sampleType, fmt.bytesPerSample) {
+        let Some(offset) = (y as usize)
+            .checked_mul(stride)
+            .and_then(|row| (x as usize).checked_mul(bps).and_then(|col| row.checked_add(col)))
+        else {
+            return 0.0;
+        };
+        match (fmt.sampleType, bps) {
             (ST_INTEGER, 1) => bytes.get(offset).copied().unwrap_or(0) as f64,
-            (ST_INTEGER, 2) if offset + 2 <= bytes.len() => {
-                u16::from_le_bytes([bytes[offset], bytes[offset + 1]]) as f64
-            }
-            (ST_INTEGER, 4) if offset + 4 <= bytes.len() => u32::from_le_bytes([
-                bytes[offset],
-                bytes[offset + 1],
-                bytes[offset + 2],
-                bytes[offset + 3],
-            ]) as f64,
-            (ST_FLOAT, 2) if offset + 2 <= bytes.len() => {
-                f16_to_f64(u16::from_le_bytes([bytes[offset], bytes[offset + 1]]))
-            }
-            (ST_FLOAT, 4) if offset + 4 <= bytes.len() => f32::from_le_bytes([
-                bytes[offset],
-                bytes[offset + 1],
-                bytes[offset + 2],
-                bytes[offset + 3],
-            ]) as f64,
+            (ST_INTEGER, 2) => offset
+                .checked_add(2)
+                .and_then(|end| bytes.get(offset..end))
+                .and_then(|s| s.try_into().ok())
+                .map(|b| u16::from_le_bytes(b) as f64)
+                .unwrap_or(0.0),
+            (ST_INTEGER, 4) => offset
+                .checked_add(4)
+                .and_then(|end| bytes.get(offset..end))
+                .and_then(|s| s.try_into().ok())
+                .map(|b| u32::from_le_bytes(b) as f64)
+                .unwrap_or(0.0),
+            (ST_FLOAT, 2) => offset
+                .checked_add(2)
+                .and_then(|end| bytes.get(offset..end))
+                .and_then(|s| s.try_into().ok())
+                .map(|b| f16_to_f64(u16::from_le_bytes(b)))
+                .unwrap_or(0.0),
+            (ST_FLOAT, 4) => offset
+                .checked_add(4)
+                .and_then(|end| bytes.get(offset..end))
+                .and_then(|s| s.try_into().ok())
+                .map(|b| f32::from_le_bytes(b) as f64)
+                .unwrap_or(0.0),
             _ => 0.0,
         }
     }
@@ -1349,6 +1427,22 @@ fn enumerate_output_indices(runtime: &VsRuntime, handle: *mut VSScript, flags: c
         }
     }
     vec![0]
+}
+
+fn frame_number_to_c_int(frame_number: u32) -> Result<c_int, VsError> {
+    c_int::try_from(frame_number).map_err(|_| VsError::FrameFailed {
+        frame: frame_number,
+        message: format!("Frame number {frame_number} exceeds c_int::MAX"),
+    })
+}
+
+fn c_char_buf_to_string(buf: &[c_char]) -> String {
+    // SAFETY: `c_char` and `u8` have identical size and alignment (1 byte).
+    let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len()) };
+    match CStr::from_bytes_until_nul(bytes) {
+        Ok(cstr) => cstr.to_string_lossy().into_owned(),
+        Err(_) => String::from_utf8_lossy(bytes).into_owned(),
+    }
 }
 
 fn cstr_opt(ptr: *const c_char) -> String {
@@ -1606,4 +1700,34 @@ fn discover_vsscript_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
     }
 
     list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_number_c_int_bounds() {
+        assert_eq!(frame_number_to_c_int(0).unwrap(), 0);
+        assert_eq!(frame_number_to_c_int(i32::MAX as u32).unwrap(), i32::MAX);
+        assert!(frame_number_to_c_int((i32::MAX as u32) + 1).is_err());
+        assert!(frame_number_to_c_int(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn c_char_buf_handles_unterminated_and_nul_terminated() {
+        let nul_term: [c_char; 8] = [b'R' as c_char, b'G' as c_char, b'B' as c_char, 0, b'X' as c_char, 0, 0, 0];
+        assert_eq!(c_char_buf_to_string(&nul_term), "RGB");
+
+        let no_nul: [c_char; 4] = [b'Y' as c_char, b'U' as c_char, b'V' as c_char, b'8' as c_char];
+        assert_eq!(c_char_buf_to_string(&no_nul), "YUV8");
+    }
+
+    #[test]
+    fn script_handle_and_frame_ref_trait_bounds() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<VsRuntime>();
+        assert_send_sync::<VsScriptHandle>();
+        assert_send_sync::<VsFrameRef>();
+    }
 }

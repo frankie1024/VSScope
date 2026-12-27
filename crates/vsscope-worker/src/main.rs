@@ -289,9 +289,23 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
     let mut shm = shm::ShmTransport::new();
 
     // Dedicated stdin reader thread so CancelOp/Shutdown take effect immediately even while a long scan is running.
-    // Queue state holds (pending_requests, cancelled_request_ids, eof).
+    struct IpcQueueState {
+        pending: VecDeque<(u64, WorkerRequest)>,
+        cancelled_ids: HashSet<u64>,
+        next_seq: u64,
+        cancel_all_before_seq: u64,
+        eof: bool,
+        shutdown_or_eof: bool,
+    }
     let queue_pair = Arc::new((
-        Mutex::new((VecDeque::<WorkerRequest>::new(), HashSet::<u64>::new(), false)),
+        Mutex::new(IpcQueueState {
+            pending: VecDeque::new(),
+            cancelled_ids: HashSet::new(),
+            next_seq: 1,
+            cancel_all_before_seq: 0,
+            eof: false,
+            shutdown_or_eof: false,
+        }),
         Condvar::new(),
     ));
     let cancel_flag = Arc::new(AtomicBool::new(false));
@@ -312,24 +326,30 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                             let (lock, _) = &*q;
                             let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
                             let cur = ar.load(Ordering::Acquire);
-                            if request_id == 0 || cur == request_id {
+                            if request_id == 0 {
+                                guard.cancel_all_before_seq = guard.next_seq;
+                                cf.store(true, Ordering::Release);
+                            } else if cur == request_id {
                                 cf.store(true, Ordering::Release);
                             } else {
-                                if guard.1.len() >= 64 {
-                                    guard.1.clear();
+                                if guard.cancelled_ids.len() >= 64 {
+                                    guard.cancelled_ids.clear();
                                 }
-                                guard.1.insert(request_id);
+                                guard.cancelled_ids.insert(request_id);
                             }
                             true
                         }
                         Ok(req) => {
                             let is_shutdown = matches!(req, WorkerRequest::Shutdown);
-                            if is_shutdown {
-                                cf.store(true, Ordering::Release);
-                            }
                             let (lock, cvar) = &*q;
                             let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-                            guard.0.push_back(req);
+                            if is_shutdown {
+                                guard.shutdown_or_eof = true;
+                                cf.store(true, Ordering::Release);
+                            }
+                            let seq = guard.next_seq;
+                            guard.next_seq = guard.next_seq.saturating_add(1);
+                            guard.pending.push_back((seq, req));
                             cvar.notify_one();
                             !is_shutdown
                         }
@@ -361,32 +381,40 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let (lock, cvar) = &*q;
                 let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-                guard.2 = true;
+                guard.eof = true;
+                guard.shutdown_or_eof = true;
+                cf.store(true, Ordering::Release);
                 cvar.notify_one();
             })?;
     }
 
-    let begin_cancellable = |req_id: u64| {
+    let begin_cancellable = |req_seq: u64, req_id: u64| {
         let (lock, _) = &*queue_pair;
         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        let pre_cancelled = guard.1.remove(&req_id);
+        let pre_cancelled = guard.shutdown_or_eof
+            || guard.cancelled_ids.remove(&req_id)
+            || req_seq < guard.cancel_all_before_seq;
         cancel_flag.store(pre_cancelled, Ordering::Release);
         active_req_id.store(req_id, Ordering::Release);
     };
     let end_cancellable = || {
+        let (lock, _) = &*queue_pair;
+        let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         active_req_id.store(0, Ordering::Release);
-        cancel_flag.store(false, Ordering::Release);
+        if !guard.shutdown_or_eof {
+            cancel_flag.store(false, Ordering::Release);
+        }
     };
 
     loop {
-        let req = {
+        let (req_seq, req) = {
             let (lock, cvar) = &*queue_pair;
             let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
             loop {
-                if let Some(next) = guard.0.pop_front() {
+                if let Some(next) = guard.pending.pop_front() {
                     break next;
                 }
-                if guard.2 {
+                if guard.eof {
                     return Ok(());
                 }
                 guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
@@ -1222,7 +1250,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 sample_count,
             } => {
                 let t0 = Instant::now();
-                begin_cancellable(request_id);
+                begin_cancellable(req_seq, request_id);
                 let res = autocrop::detect_auto_crop_cancellable(&session, output_index, sample_count, Some(&cancel_flag));
                 end_cancellable();
                 match res {
@@ -1250,7 +1278,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 metric,
             } => {
                 let t0 = Instant::now();
-                begin_cancellable(request_id);
+                begin_cancellable(req_seq, request_id);
                 let res = analysis::scan_worst_frames_cancellable(
                     &session,
                     output_a,
@@ -1288,7 +1316,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 max_spatial_shift,
             } => {
                 let t0 = Instant::now();
-                begin_cancellable(request_id);
+                begin_cancellable(req_seq, request_id);
                 let res = analysis::align_clips_cancellable(
                     &session,
                     output_a,
@@ -1334,7 +1362,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 time_sync,
             } => {
                 let t0 = Instant::now();
-                begin_cancellable(request_id);
+                begin_cancellable(req_seq, request_id);
                 let res = analysis::sample_comparison_frames_cancellable(
                     &session,
                     primary_output,
@@ -1374,7 +1402,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 max_edge_lines,
             } => {
                 let t0 = Instant::now();
-                begin_cancellable(request_id);
+                begin_cancellable(req_seq, request_id);
                 let res = repair::scan_dirty_edges_cancellable(&session, output_index, sample_count, max_edge_lines, Some(&cancel_flag));
                 end_cancellable();
                 match res {
@@ -1398,7 +1426,7 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 max_scan,
             } => {
                 let t0 = Instant::now();
-                begin_cancellable(request_id);
+                begin_cancellable(req_seq, request_id);
                 let res = analysis::find_next_marker_cancellable(
                     &session,
                     output_index,
@@ -2434,5 +2462,37 @@ rgb_tv.set_output(2)
         assert!(!h_rgb.is_full_range);
         assert!((h_rgb.under_legal_pct - 33.33).abs() < 0.2, "rgb under={}", h_rgb.under_legal_pct);
         assert!((h_rgb.over_legal_pct - 33.33).abs() < 0.2, "rgb over={}", h_rgb.over_legal_pct);
+    }
+
+    #[test]
+    fn frame_ref_outlives_script_session_and_recreate_handle() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let runtime = VsRuntime::load(None).expect("load VS");
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+clip = core.std.BlankClip(width=64, height=64, format=vs.RGB24, length=2, color=[17, 99, 211])
+clip.set_output(0)
+"#;
+        let mut sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "lifetime.vpy", None, false)
+            .expect("eval");
+        let frame = sess.get_frame(0, 0).expect("frame");
+        let cloned = frame.clone();
+
+        // Trigger recreate_handle via an intentional syntax error while frames are still alive.
+        assert!(sess.reload("this is not valid python :(", "bad.vpy", None, false).is_err());
+        // Drop the entire session before inspecting/dropping the held frames.
+        drop(sess);
+
+        let sample_orig = frame.sample_pixel(10, 10, None);
+        let sample_clone = cloned.sample_pixel(20, 20, None);
+        assert_eq!(sample_orig.planes[0].raw, 17.0);
+        assert_eq!(sample_orig.planes[1].raw, 99.0);
+        assert_eq!(sample_orig.planes[2].raw, 211.0);
+        assert_eq!(sample_clone.planes[0].raw, 17.0);
+        assert_eq!(sample_clone.planes[1].raw, 99.0);
+        assert_eq!(sample_clone.planes[2].raw, 211.0);
+        drop(frame);
+        drop(cloned);
     }
 }
