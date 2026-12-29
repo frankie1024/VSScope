@@ -2198,6 +2198,7 @@ public sealed class WorkbenchCoreTests
         Assert.Equal(MediaSourceCategory.Image, MediaFormatCatalog.Classify("shot.dpx"));
         Assert.Equal(MediaSourceCategory.Image, MediaFormatCatalog.Classify("shot.avif"));
         Assert.Contains("core.imwri.Read(file)", ScriptPipeline.BuildDraftForMediaFile(@"D:\img\shot.jxl", loaded));
+        Assert.Contains("core.bs.VideoSource(mpls_path, cachemode=3, showprogress=True)", RepairScriptBuilder.BuildMplsSourceDraft(@"D:\BDMV\PLAYLIST\00800.mpls", loaded));
         var tsIdx = cmpDraft.IndexOf("(\"lsmas\", lambda: core.lsmas.LWLibavSource(p))", StringComparison.Ordinal);
         var ffIdx = cmpDraft.IndexOf("(\"ffms2\", lambda: core.ffms2.Source(p))", tsIdx + 1, StringComparison.Ordinal);
         Assert.True(tsIdx > 0 && ffIdx > tsIdx);

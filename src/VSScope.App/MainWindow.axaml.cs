@@ -2357,7 +2357,7 @@ public sealed partial class MainWindow : AppWindow
                 ? new HashSet<string>(_pluginCatalog.Select(static p => p.Namespace), StringComparer.Ordinal)
                 : null;
             var draft = string.Equals(ext, ".mpls", StringComparison.OrdinalIgnoreCase)
-                ? await Task.Run(() => RepairScriptBuilder.BuildMplsSourceDraft(path))
+                ? await Task.Run(() => RepairScriptBuilder.BuildMplsSourceDraft(path, loadedNs))
                 : ScriptPipeline.BuildDraftForMediaFile(path, loadedNs);
             OpenOrCreateTab($"{Path.GetFileNameWithoutExtension(path)}.vpy", draft, null);
             if (initialFrameOverride is { } mediaFrame) _activeDoc.CurrentFrame = mediaFrame;

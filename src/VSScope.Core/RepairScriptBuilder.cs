@@ -306,12 +306,12 @@ public static class RepairScriptBuilder
     /// Builds a VapourSynth script draft for a Blu-ray `.mpls` playlist file by locating referenced `.m2ts`
     /// stream clips (when accessible under `../STREAM`) or falling back to BestSource / L-SMASH direct playlist loading.
     /// </summary>
-    public static string BuildMplsSourceDraft(string mplsPath)
+    public static string BuildMplsSourceDraft(string mplsPath, IReadOnlySet<string>? loadedPlugins = null)
     {
         var m2tsPaths = TryExtractMplsM2tsFiles(mplsPath);
         if (m2tsPaths.Count == 1)
         {
-            return ScriptPipeline.BuildDraftForMediaFile(m2tsPaths[0]);
+            return ScriptPipeline.BuildDraftForMediaFile(m2tsPaths[0], loadedPlugins);
         }
 
         static string Esc(string p) => p.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
@@ -329,7 +329,7 @@ public static class RepairScriptBuilder
         {
             sb.AppendLine("def _open_seg(p):");
             sb.AppendLine("    if hasattr(core, \"lsmas\"): return core.lsmas.LWLibavSource(p)");
-            sb.AppendLine("    if hasattr(core, \"bs\"): return core.bs.VideoSource(p)");
+            sb.AppendLine("    if hasattr(core, \"bs\"): return core.bs.VideoSource(p, cachemode=3, showprogress=True)");
             sb.AppendLine("    if hasattr(core, \"ffms2\"): return core.ffms2.Source(p)");
             sb.AppendLine("    raise RuntimeError(\"No source plugin found (lsmas / bestsource / ffms2).\")");
             sb.AppendLine();
@@ -348,7 +348,7 @@ public static class RepairScriptBuilder
             sb.AppendLine("if hasattr(core, \"lsmas\"):");
             sb.AppendLine("    src = core.lsmas.LWLibavSource(mpls_path)");
             sb.AppendLine("elif hasattr(core, \"bs\"):");
-            sb.AppendLine("    src = core.bs.VideoSource(mpls_path)");
+            sb.AppendLine("    src = core.bs.VideoSource(mpls_path, cachemode=3, showprogress=True)");
             sb.AppendLine("else:");
             sb.AppendLine("    raise RuntimeError(\"No Blu-ray source plugin found (install lsmas or bestsource).\")");
         }
