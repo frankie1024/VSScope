@@ -1770,11 +1770,11 @@ public sealed partial class PreviewWindow : Window
         ColorMetricsText.IsVisible = w >= 980;
         ColorMetricsText.MaxWidth = w < 1180 ? 180 : 320;
 
-        // Mode 0: Spacious single-row (>= 1500 DIPs)
-        // Mode 1: Compact single-row (1260..1499 DIPs — covers default 1360px and 1080p@150% = 1280 DIPs)
-        // Mode 2: Balanced two-row (< 1260 DIPs — covers narrow windowed, half-screen snap, high OS text scale)
-        // Mode 3: Ultra-narrow two-row (< 920 DIPs or forced by extreme OS text scaling — hides First/Last in Row 0)
-        var baseMode = w < 920 ? 3 : (w < 1260 ? 2 : (w < 1500 ? 1 : 0));
+        // Mode 0: Spacious single-row (>= 1560 DIPs)
+        // Mode 1: Compact single-row (1340..1559 DIPs)
+        // Mode 2: Balanced two-row (< 1340 DIPs — eliminates Blink/tool overlap on 1080p@150% & medium windows)
+        // Mode 3: Ultra-narrow two-row (< 960 DIPs or forced by extreme OS text scaling — hides First/Last in Row 0)
+        var baseMode = w < 960 ? 3 : (w < 1340 ? 2 : (w < 1560 ? 1 : 0));
         var effectiveKey = Math.Max(baseMode, _forcedDeckMinMode);
         if (!force && effectiveKey == _lastDeckBreakpoint) return;
         _lastDeckBreakpoint = effectiveKey;
@@ -1923,7 +1923,7 @@ public sealed partial class PreviewWindow : Window
             needed = leftW + centerW + PrimaryDeckGrid.ColumnSpacing;
         }
 
-        if (needed > avail + 1.0 && _forcedDeckMinMode < 3)
+        if (needed + 16.0 > avail && _forcedDeckMinMode < 3)
         {
             var curW = Bounds.Width > 0 ? Bounds.Width : (double.IsFinite(Width) ? Width : 1360.0);
             _forcedDeckTriggerWidth = Math.Max(_forcedDeckTriggerWidth, curW);
@@ -3651,30 +3651,130 @@ public sealed partial class PreviewWindow : Window
     private void RebuildBasketList()
     {
         BasketListPanel.Children.Clear();
+        var mono = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default;
+        var dismissGeo = this.FindResource("IconDismiss") as StreamGeometry;
+
+        if (_basket.Items.Count == 0)
+        {
+            var emptyHint = new TextBlock
+            {
+                Text = L.T("按 B 收藏当前帧，或点击「智能抽帧」自动采样", "Press B to bookmark frame, or use Smart Sample"),
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center
+            };
+            emptyHint.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("SubtleTextBrush"));
+            var emptyCard = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 16),
+                Margin = new Thickness(0, 4, 0, 0),
+                Child = new StackPanel
+                {
+                    Spacing = 4,
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = L.T("对比篮为空", "Basket is empty"),
+                            FontSize = 12,
+                            FontWeight = FontWeight.Medium,
+                            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center
+                        },
+                        emptyHint
+                    }
+                }
+            };
+            emptyCard.Bind(Border.BackgroundProperty, this.GetResourceObservable("SurfaceSubtleBrush"));
+            emptyCard.Bind(Border.BorderBrushProperty, this.GetResourceObservable("BorderSubtleBrush"));
+            BasketListPanel.Children.Add(emptyCard);
+            UpdateInspectorTabTitles();
+            return;
+        }
+
         foreach (var item in _basket.Items)
         {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 4 };
+            var card = new Border();
+            card.Classes.Add("inspectorItem");
+
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6 };
+            var frameNumText = new TextBlock
+            {
+                Text = $"#{item.FrameNumber}",
+                FontFamily = mono,
+                FontSize = 11,
+                FontWeight = FontWeight.SemiBold
+            };
+            frameNumText.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("AppAccentBrush"));
+            var framePill = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 2),
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                Child = frameNumText
+            };
+            framePill.Bind(Border.BackgroundProperty, this.GetResourceObservable("AppAccentSoftBrush"));
+
+            var timeLabel = string.IsNullOrWhiteSpace(item.Tag)
+                ? (string.IsNullOrWhiteSpace(item.Timecode) ? item.Label : item.Timecode)
+                : $"{item.Timecode}  ·  {item.Tag}";
+            var timeText = new TextBlock
+            {
+                Text = timeLabel,
+                FontFamily = mono,
+                FontSize = 11,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            timeText.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("SubtleTextBrush"));
+
+            var contentStack = new StackPanel
+            {
+                Orientation = Avalonia.Layout.Orientation.Horizontal,
+                Spacing = 8,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+            };
+            contentStack.Children.Add(framePill);
+            contentStack.Children.Add(timeText);
+
             var jumpBtn = new Button
             {
-                Content = item.Label,
+                Content = contentStack,
                 HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left,
-                Padding = new Thickness(6, 3),
-                FontFamily = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default,
-                FontSize = 11.5
+                Padding = new Thickness(2, 1),
+                MinHeight = 24,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0)
             };
             jumpBtn.Click += (_, _) => SeekToFrame(item.FrameNumber);
-            var delBtn = new Button { Content = "×", Padding = new Thickness(6, 2) };
+
+            var delBtn = new Button
+            {
+                Content = dismissGeo is not null
+                    ? (object)new PathIcon { Data = dismissGeo, Width = 9, Height = 9 }
+                    : "×",
+                Width = 22,
+                Height = 22,
+                MinHeight = 22,
+                Padding = new Thickness(0)
+            };
+            delBtn.Classes.Add("iconBtn");
+            delBtn.Classes.Add("rowHoverAction");
             delBtn.Click += (_, _) =>
             {
                 _basket.Remove(item.FrameNumber);
                 RebuildBasketList();
                 PersistCurrentSession();
             };
+
             Grid.SetColumn(delBtn, 1);
             row.Children.Add(jumpBtn);
             row.Children.Add(delBtn);
-            BasketListPanel.Children.Add(row);
+            card.Child = row;
+            BasketListPanel.Children.Add(card);
         }
         UpdateInspectorTabTitles();
     }
@@ -4210,15 +4310,64 @@ public sealed partial class PreviewWindow : Window
     {
         SceneRangesListPanel.Children.Clear();
         var mono = this.FindResource("AppMonoFont") as FontFamily ?? FontFamily.Default;
+        var dismissGeo = this.FindResource("IconDismiss") as StreamGeometry;
+
+        if (_sceneRanges.Count == 0)
+        {
+            var emptySceneHint = new TextBlock
+            {
+                Text = L.T("按 I 标记起点、按 O 标记终点创建分段", "Press I for In and O for Out to add a range"),
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center
+            };
+            emptySceneHint.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("SubtleTextBrush"));
+            var emptyCard = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 16),
+                Margin = new Thickness(0, 4, 0, 0),
+                Child = new StackPanel
+                {
+                    Spacing = 4,
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = L.T("暂无分段区间", "No scene ranges yet"),
+                            FontSize = 12,
+                            FontWeight = FontWeight.Medium,
+                            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center
+                        },
+                        emptySceneHint
+                    }
+                }
+            };
+            emptyCard.Bind(Border.BackgroundProperty, this.GetResourceObservable("SurfaceSubtleBrush"));
+            emptyCard.Bind(Border.BorderBrushProperty, this.GetResourceObservable("BorderSubtleBrush"));
+            SceneRangesListPanel.Children.Add(emptyCard);
+            UpdateChapterTrackOnly();
+            UpdateInspectorTabTitles();
+            return;
+        }
+
         foreach (var range in _sceneRanges.ToArray())
         {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 3 };
+            var card = new Border();
+            card.Classes.Add("inspectorItem");
+
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 4 };
             var jumpBtn = new Button
             {
                 Content = range.Label,
                 HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left,
-                Padding = new Thickness(6, 3),
+                Padding = new Thickness(2, 1),
+                MinHeight = 24,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
                 FontFamily = mono,
                 FontSize = 11.5
             };
@@ -4232,7 +4381,17 @@ public sealed partial class PreviewWindow : Window
                     pe.Handled = true;
                 }
             };
-            var renameBtn = new Button { Content = "✎", Padding = new Thickness(5, 2), FontSize = 11 };
+            var renameBtn = new Button
+            {
+                Content = "✎",
+                Width = 22,
+                Height = 22,
+                MinHeight = 22,
+                Padding = new Thickness(0),
+                FontSize = 11
+            };
+            renameBtn.Classes.Add("iconBtn");
+            renameBtn.Classes.Add("rowHoverAction");
             ToolTip.SetTip(renameBtn, L.T("编辑区间标签", "Edit range label"));
             renameBtn.Click += (_, _) =>
             {
@@ -4242,7 +4401,18 @@ public sealed partial class PreviewWindow : Window
                 SceneRenameBox.Focus();
                 SceneRenameBox.SelectAll();
             };
-            var delBtn = new Button { Content = "×", Padding = new Thickness(6, 2) };
+            var delBtn = new Button
+            {
+                Content = dismissGeo is not null
+                    ? (object)new PathIcon { Data = dismissGeo, Width = 9, Height = 9 }
+                    : "×",
+                Width = 22,
+                Height = 22,
+                MinHeight = 22,
+                Padding = new Thickness(0)
+            };
+            delBtn.Classes.Add("iconBtn");
+            delBtn.Classes.Add("rowHoverAction");
             delBtn.Click += (_, _) =>
             {
                 if (_editingSceneRange == range)
@@ -4259,7 +4429,8 @@ public sealed partial class PreviewWindow : Window
             row.Children.Add(jumpBtn);
             row.Children.Add(renameBtn);
             row.Children.Add(delBtn);
-            SceneRangesListPanel.Children.Add(row);
+            card.Child = row;
+            SceneRangesListPanel.Children.Add(card);
         }
         UpdateChapterTrackOnly();
         UpdateInspectorTabTitles();

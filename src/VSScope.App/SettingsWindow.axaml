@@ -3,189 +3,280 @@
         x:Class="VSScope.App.SettingsWindow"
         Title="Settings — VSScope"
         Icon="avares://VSScope/Assets/AppIcon.png"
-        Width="580"
-        Height="600"
-        MinWidth="500"
+        Width="740"
+        Height="560"
+        MinWidth="620"
         MinHeight="460"
         CanResize="True"
         WindowStartupLocation="CenterOwner"
         TransparencyLevelHint="Mica,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
         Background="Transparent">
-  <Grid RowDefinitions="*,Auto" Margin="14" RowSpacing="12">
-    <ScrollViewer Grid.Row="0">
-      <StackPanel Spacing="12">
-        <!-- Appearance & Editor -->
-        <Border Background="{DynamicResource CardBrush}"
-                BorderBrush="{DynamicResource CardBorderBrush}"
-                BorderThickness="{StaticResource AppCardBorderThickness}"
-                CornerRadius="{StaticResource AppCardCornerRadius}"
-                Padding="14,12">
-          <StackPanel Spacing="10">
-            <TextBlock x:Name="SecAppearanceText" FontWeight="SemiBold" FontSize="13.5" />
+  <Grid RowDefinitions="*,Auto">
+    <!-- Main Split: Left Navigation Rail + Right Settings Content -->
+    <Grid Grid.Row="0" ColumnDefinitions="192,*">
+      <!-- Left Navigation Sidebar -->
+      <Border Grid.Column="0"
+              Background="{DynamicResource CardAltBrush}"
+              BorderBrush="{DynamicResource BorderSubtleBrush}"
+              BorderThickness="0,0,1,0"
+              Padding="10,14">
+        <StackPanel Spacing="4">
+          <TextBlock x:Name="NavTitleText"
+                     Text="Settings"
+                     FontSize="11"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource MutedTextBrush}"
+                     Margin="10,0,0,6" />
 
-            <Grid ColumnDefinitions="*,200" ColumnSpacing="10">
-              <TextBlock x:Name="LblLanguage" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <ComboBox x:Name="LanguageBox" Grid.Column="1" HorizontalAlignment="Stretch">
-                <ComboBoxItem x:Name="LangSystemItem" Tag="system" />
-                <ComboBoxItem Content="简体中文" Tag="zh" />
-                <ComboBoxItem Content="English" Tag="en" />
-              </ComboBox>
-            </Grid>
+          <ToggleButton x:Name="NavAppearanceBtn" Classes="navItem" IsChecked="True" Tag="appearance" Click="OnNavTabClicked">
+            <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconSparkles}" Width="14" Height="14" />
+              <TextBlock x:Name="NavAppearanceLabel" Text="Appearance" VerticalAlignment="Center" />
+            </StackPanel>
+          </ToggleButton>
 
-            <Grid ColumnDefinitions="*,200" ColumnSpacing="10">
-              <TextBlock x:Name="LblTheme" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <ComboBox x:Name="ThemeBox" Grid.Column="1" HorizontalAlignment="Stretch">
-                <ComboBoxItem x:Name="ThemeSystemItem" Tag="system" />
-                <ComboBoxItem x:Name="ThemeDarkItem" Tag="dark" />
-                <ComboBoxItem x:Name="ThemeLightItem" Tag="light" />
-              </ComboBox>
-            </Grid>
+          <ToggleButton x:Name="NavPreviewBtn" Classes="navItem" Tag="preview" Click="OnNavTabClicked">
+            <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconMonitor}" Width="14" Height="14" />
+              <TextBlock x:Name="NavPreviewLabel" Text="Preview &amp; GPU" VerticalAlignment="Center" />
+            </StackPanel>
+          </ToggleButton>
 
-            <Grid ColumnDefinitions="*,200" ColumnSpacing="10">
-              <TextBlock x:Name="LblFontSize" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <NumericUpDown x:Name="FontSizeBox" Grid.Column="1" Minimum="10" Maximum="24" Increment="1" FormatString="0" />
-            </Grid>
+          <ToggleButton x:Name="NavRuntimeBtn" Classes="navItem" Tag="runtime" Click="OnNavTabClicked">
+            <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconTerminal}" Width="14" Height="14" />
+              <TextBlock x:Name="NavRuntimeLabel" Text="Runtime" VerticalAlignment="Center" />
+            </StackPanel>
+          </ToggleButton>
 
-            <CheckBox x:Name="LineNumbersCheck" />
-            <CheckBox x:Name="SignatureHelpCheck" />
-            <CheckBox x:Name="AutoDiagnosticsCheck" />
-            <CheckBox x:Name="AutoReloadOnSaveCheck" />
+          <ToggleButton x:Name="NavIntegrationsBtn" Classes="navItem" Tag="integrations" Click="OnNavTabClicked">
+            <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+              <PathIcon Data="{StaticResource IconPlug}" Width="14" Height="14" />
+              <TextBlock x:Name="NavIntegrationsLabel" Text="Integrations" VerticalAlignment="Center" />
+            </StackPanel>
+          </ToggleButton>
+        </StackPanel>
+      </Border>
+
+      <!-- Right Content Area -->
+      <ScrollViewer Grid.Column="1" Classes="dialogScroll" Margin="18,16,8,14">
+        <StackPanel Spacing="14">
+          <!-- Page 0: Appearance & Editor -->
+          <StackPanel x:Name="PageAppearance" Spacing="12" IsVisible="True">
+            <TextBlock x:Name="SecAppearanceText" FontWeight="SemiBold" FontSize="15" />
+
+            <Border Classes="studioCard">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,210" ColumnSpacing="12">
+                  <TextBlock x:Name="LblLanguage" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <ComboBox x:Name="LanguageBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
+                    <ComboBoxItem x:Name="LangSystemItem" Tag="system" />
+                    <ComboBoxItem Content="简体中文" Tag="zh" />
+                    <ComboBoxItem Content="English" Tag="en" />
+                  </ComboBox>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <Grid ColumnDefinitions="*,210" ColumnSpacing="12">
+                  <TextBlock x:Name="LblTheme" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <ComboBox x:Name="ThemeBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
+                    <ComboBoxItem x:Name="ThemeSystemItem" Tag="system" />
+                    <ComboBoxItem x:Name="ThemeDarkItem" Tag="dark" />
+                    <ComboBoxItem x:Name="ThemeLightItem" Tag="light" />
+                  </ComboBox>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <Grid ColumnDefinitions="*,210" ColumnSpacing="12">
+                  <TextBlock x:Name="LblFontSize" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <NumericUpDown x:Name="FontSizeBox" Grid.Column="1" Classes="compact" Minimum="10" Maximum="24" Increment="1" FormatString="0" />
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="studioCard">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock x:Name="LineNumbersLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <ToggleSwitch x:Name="LineNumbersCheck" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Padding="0" HorizontalAlignment="Right" />
+                </Grid>
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock x:Name="SignatureHelpLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <ToggleSwitch x:Name="SignatureHelpCheck" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Padding="0" HorizontalAlignment="Right" />
+                </Grid>
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock x:Name="AutoDiagnosticsLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <ToggleSwitch x:Name="AutoDiagnosticsCheck" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Padding="0" HorizontalAlignment="Right" />
+                </Grid>
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock x:Name="AutoReloadOnSaveLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <ToggleSwitch x:Name="AutoReloadOnSaveCheck" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Padding="0" HorizontalAlignment="Right" />
+                </Grid>
+              </StackPanel>
+            </Border>
           </StackPanel>
-        </Border>
 
-        <!-- Preview & GPU Rendering -->
-        <Border Background="{DynamicResource CardBrush}"
-                BorderBrush="{DynamicResource CardBorderBrush}"
-                BorderThickness="{StaticResource AppCardBorderThickness}"
-                CornerRadius="{StaticResource AppCardCornerRadius}"
-                Padding="14,12">
-          <StackPanel Spacing="10">
-            <TextBlock x:Name="SecPreviewText" FontWeight="SemiBold" FontSize="13.5" />
+          <!-- Page 1: Preview & GPU Rendering -->
+          <StackPanel x:Name="PagePreview" Spacing="12" IsVisible="False">
+            <TextBlock x:Name="SecPreviewText" FontWeight="SemiBold" FontSize="15" />
 
-            <Grid ColumnDefinitions="*,236" ColumnSpacing="10">
-              <TextBlock x:Name="LblDisplayScaling" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <ComboBox x:Name="DisplayScalingBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
-                <ComboBoxItem x:Name="DisplayScalingAutoItem" Tag="auto" />
-                <ComboBoxItem x:Name="DisplayScalingNearestItem" Tag="nearest" />
-                <ComboBoxItem x:Name="DisplayScalingBilinearItem" Tag="bilinear" />
-              </ComboBox>
-            </Grid>
+            <Border Classes="studioCard">
+              <StackPanel Spacing="11">
+                <Grid ColumnDefinitions="*,240" ColumnSpacing="12">
+                  <TextBlock x:Name="LblDisplayScaling" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <ComboBox x:Name="DisplayScalingBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
+                    <ComboBoxItem x:Name="DisplayScalingAutoItem" Tag="auto" />
+                    <ComboBoxItem x:Name="DisplayScalingNearestItem" Tag="nearest" />
+                    <ComboBoxItem x:Name="DisplayScalingBilinearItem" Tag="bilinear" />
+                  </ComboBox>
+                </Grid>
 
-            <Grid ColumnDefinitions="*,236" ColumnSpacing="10">
-              <TextBlock x:Name="LblOutputSyncMode" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <ComboBox x:Name="OutputSyncModeBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
-                <ComboBoxItem x:Name="OutputSyncFrameItem" Tag="frame" />
-                <ComboBoxItem x:Name="OutputSyncTimeItem" Tag="time" />
-                <ComboBoxItem x:Name="OutputSyncIndependentItem" Tag="independent" />
-              </ComboBox>
-            </Grid>
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
-            <CheckBox x:Name="SilentSnapshotCheck" Click="OnSilentSnapshotToggled" />
-            <Grid ColumnDefinitions="*,236" ColumnSpacing="10">
-              <TextBlock x:Name="LblSnapshotTemplate" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <TextBox x:Name="SnapshotTemplateBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
-            </Grid>
+                <Grid ColumnDefinitions="*,240" ColumnSpacing="12">
+                  <TextBlock x:Name="LblOutputSyncMode" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <ComboBox x:Name="OutputSyncModeBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
+                    <ComboBoxItem x:Name="OutputSyncFrameItem" Tag="frame" />
+                    <ComboBoxItem x:Name="OutputSyncTimeItem" Tag="time" />
+                    <ComboBoxItem x:Name="OutputSyncIndependentItem" Tag="independent" />
+                  </ComboBox>
+                </Grid>
 
-            <Grid ColumnDefinitions="*,236" ColumnSpacing="10">
-              <TextBlock x:Name="LblChroma" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <ComboBox x:Name="ChromaKernelBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
-                <ComboBoxItem x:Name="ChromaPointItem" Content="Point" Tag="point" />
-                <ComboBoxItem x:Name="ChromaBilinearItem" Content="Bilinear" Tag="bilinear" />
-                <ComboBoxItem x:Name="ChromaBicubicItem" Content="Bicubic" Tag="bicubic" />
-                <ComboBoxItem x:Name="ChromaSpline36Item" Content="Spline36" Tag="spline36" />
-              </ComboBox>
-            </Grid>
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
-            <Grid ColumnDefinitions="*,236" ColumnSpacing="10">
-              <TextBlock x:Name="LblDither" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <ComboBox x:Name="DitherModeBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
-                <ComboBoxItem x:Name="DitherOrderedItem" Tag="ordered" />
-                <ComboBoxItem x:Name="DitherNoneItem" Tag="none" />
-              </ComboBox>
-            </Grid>
+                <Grid ColumnDefinitions="*,240" ColumnSpacing="12">
+                  <TextBlock x:Name="LblChroma" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <ComboBox x:Name="ChromaKernelBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
+                    <ComboBoxItem x:Name="ChromaPointItem" Content="Point" Tag="point" />
+                    <ComboBoxItem x:Name="ChromaBilinearItem" Content="Bilinear" Tag="bilinear" />
+                    <ComboBoxItem x:Name="ChromaBicubicItem" Content="Bicubic" Tag="bicubic" />
+                    <ComboBoxItem x:Name="ChromaSpline36Item" Content="Spline36" Tag="spline36" />
+                  </ComboBox>
+                </Grid>
 
-            <Grid ColumnDefinitions="*,236" ColumnSpacing="10">
-              <TextBlock x:Name="LblTargetNits" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <NumericUpDown x:Name="TargetNitsBox" Grid.Column="1" Minimum="50" Maximum="1000" Increment="10" FormatString="0" />
-            </Grid>
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
-            <Grid ColumnDefinitions="*,236" ColumnSpacing="10">
-              <TextBlock x:Name="LblCacheBudget" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <NumericUpDown x:Name="CacheBudgetBox" Grid.Column="1" Minimum="128" Maximum="8192" Increment="128" FormatString="0" />
-            </Grid>
+                <Grid ColumnDefinitions="*,240" ColumnSpacing="12">
+                  <TextBlock x:Name="LblDither" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <ComboBox x:Name="DitherModeBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
+                    <ComboBoxItem x:Name="DitherOrderedItem" Tag="ordered" />
+                    <ComboBoxItem x:Name="DitherNoneItem" Tag="none" />
+                  </ComboBox>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <Grid ColumnDefinitions="*,240" ColumnSpacing="12">
+                  <TextBlock x:Name="LblTargetNits" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <NumericUpDown x:Name="TargetNitsBox" Grid.Column="1" Classes="compact" Minimum="50" Maximum="1000" Increment="10" FormatString="0" />
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <Grid ColumnDefinitions="*,240" ColumnSpacing="12">
+                  <TextBlock x:Name="LblCacheBudget" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <NumericUpDown x:Name="CacheBudgetBox" Grid.Column="1" Classes="compact" Minimum="128" Maximum="8192" Increment="128" FormatString="0" />
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="studioCard">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock x:Name="SilentSnapshotLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <ToggleSwitch x:Name="SilentSnapshotCheck" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Padding="0" HorizontalAlignment="Right" IsCheckedChanged="OnSilentSnapshotToggled" />
+                </Grid>
+                <Grid ColumnDefinitions="*,240" ColumnSpacing="12">
+                  <TextBlock x:Name="LblSnapshotTemplate" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <TextBox x:Name="SnapshotTemplateBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
+                </Grid>
+              </StackPanel>
+            </Border>
           </StackPanel>
-        </Border>
 
-        <!-- VapourSynth & Python Runtime Paths + Type Stub -->
-        <Border Background="{DynamicResource CardBrush}"
-                BorderBrush="{DynamicResource CardBorderBrush}"
-                BorderThickness="{StaticResource AppCardBorderThickness}"
-                CornerRadius="{StaticResource AppCardCornerRadius}"
-                Padding="14,12">
-          <StackPanel Spacing="10">
-            <TextBlock x:Name="SecRuntimeText" FontWeight="SemiBold" FontSize="13.5" />
-            <Grid ColumnDefinitions="130,*,Auto" ColumnSpacing="8">
-              <TextBlock x:Name="LblVsLib" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <TextBox x:Name="VsLibPathBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
-              <Button x:Name="BrowseVsLibBtn" Grid.Column="2" Classes="subtle" Click="OnBrowseVsLibClicked" />
-            </Grid>
-            <Grid ColumnDefinitions="130,*,Auto" ColumnSpacing="8">
-              <TextBlock x:Name="LblPythonExe" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <TextBox x:Name="PythonExePathBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
-              <Button x:Name="BrowsePythonBtn" Grid.Column="2" Classes="subtle" Click="OnBrowsePythonClicked" />
-            </Grid>
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-              <TextBlock x:Name="RuntimeHintText" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
-              <Button x:Name="GenerateStubBtn" Grid.Column="1" Classes="subtle" Click="OnGenerateStubClicked" />
-            </Grid>
+          <!-- Page 2: Python & VapourSynth Runtime -->
+          <StackPanel x:Name="PageRuntime" Spacing="12" IsVisible="False">
+            <TextBlock x:Name="SecRuntimeText" FontWeight="SemiBold" FontSize="15" />
+
+            <Border Classes="studioCard">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="120,*,Auto" ColumnSpacing="8">
+                  <TextBlock x:Name="LblVsLib" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <TextBox x:Name="VsLibPathBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
+                  <Button x:Name="BrowseVsLibBtn" Grid.Column="2" Classes="deckSurface" Height="30" Padding="10,0" Click="OnBrowseVsLibClicked" />
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <Grid ColumnDefinitions="120,*,Auto" ColumnSpacing="8">
+                  <TextBlock x:Name="LblPythonExe" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <TextBox x:Name="PythonExePathBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
+                  <Button x:Name="BrowsePythonBtn" Grid.Column="2" Classes="deckSurface" Height="30" Padding="10,0" Click="OnBrowsePythonClicked" />
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                  <TextBlock x:Name="RuntimeHintText" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                  <Button x:Name="GenerateStubBtn" Grid.Column="1" Classes="accentPill" Click="OnGenerateStubClicked" />
+                </Grid>
+              </StackPanel>
+            </Border>
           </StackPanel>
-        </Border>
 
-        <!-- Windows File Association (.vpy) -->
-        <Border x:Name="FileAssocSectionBorder"
-                Background="{DynamicResource CardBrush}"
-                BorderBrush="{DynamicResource CardBorderBrush}"
-                BorderThickness="{StaticResource AppCardBorderThickness}"
-                CornerRadius="{StaticResource AppCardCornerRadius}"
-                Padding="14,12">
-          <StackPanel Spacing="8">
-            <TextBlock x:Name="SecFileAssocText" FontWeight="SemiBold" FontSize="13.5" />
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-              <TextBlock x:Name="VpyAssocStatusText"
-                         VerticalAlignment="Center"
-                         FontSize="12"
-                         Foreground="{DynamicResource SubtleTextBrush}"
-                         TextWrapping="Wrap" />
-              <Button x:Name="ToggleVpyAssocBtn" Grid.Column="1" Classes="subtle" Click="OnToggleVpyAssocClicked" />
-            </Grid>
+          <!-- Page 3: File Association & External Encoder Integrations -->
+          <StackPanel x:Name="PageIntegrations" Spacing="12" IsVisible="False">
+            <TextBlock x:Name="SecIntegrationsPageTitle" FontWeight="SemiBold" FontSize="15" />
+
+            <Border x:Name="FileAssocSectionBorder" Classes="studioCard">
+              <StackPanel Spacing="10">
+                <TextBlock x:Name="SecFileAssocText" FontWeight="SemiBold" FontSize="13" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock x:Name="VpyAssocStatusText"
+                             VerticalAlignment="Center"
+                             FontSize="12"
+                             Foreground="{DynamicResource SubtleTextBrush}"
+                             TextWrapping="Wrap" />
+                  <Button x:Name="ToggleVpyAssocBtn" Grid.Column="1" Classes="accentPill" Click="OnToggleVpyAssocClicked" />
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <Border x:Name="FeIntegrationCard" Classes="studioCard">
+              <StackPanel Spacing="10">
+                <TextBlock x:Name="SecFeText" FontWeight="SemiBold" FontSize="13" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock x:Name="ShowSendToFeLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <ToggleSwitch x:Name="ShowSendToFeCheck" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Padding="0" HorizontalAlignment="Right" IsCheckedChanged="OnShowSendToFeChanged" />
+                </Grid>
+                <Grid x:Name="FePipeRow" ColumnDefinitions="*,220" ColumnSpacing="12" IsVisible="False">
+                  <TextBlock x:Name="LblFePipe" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <TextBox x:Name="FePipeBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
+                </Grid>
+              </StackPanel>
+            </Border>
           </StackPanel>
-        </Border>
-
-        <!-- External Encoder Integration (Windows-only: FlowEncode) -->
-        <Border x:Name="FeIntegrationCard"
-                Background="{DynamicResource CardBrush}"
-                BorderBrush="{DynamicResource CardBorderBrush}"
-                BorderThickness="{StaticResource AppCardBorderThickness}"
-                CornerRadius="{StaticResource AppCardCornerRadius}"
-                Padding="14,12">
-          <StackPanel Spacing="10">
-            <TextBlock x:Name="SecFeText" FontWeight="SemiBold" FontSize="13.5" />
-            <CheckBox x:Name="ShowSendToFeCheck" Click="OnShowSendToFeChanged" />
-            <Grid x:Name="FePipeRow" ColumnDefinitions="*,236" ColumnSpacing="10" IsVisible="False">
-              <TextBlock x:Name="LblFePipe" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-              <TextBox x:Name="FePipeBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
-            </Grid>
-          </StackPanel>
-        </Border>
-      </StackPanel>
-    </ScrollViewer>
-
-    <!-- Dialog Footer -->
-    <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-      <Button x:Name="ResetBtn" Grid.Column="0" Click="OnResetDefaultsClicked" />
-      <Button x:Name="CancelBtn" Grid.Column="2" MinWidth="82" IsCancel="True" Click="OnCancelClicked" />
-      <Button x:Name="SaveBtn" Grid.Column="3" Classes="accent" MinWidth="88" IsDefault="True" Click="OnSaveClicked" />
+        </StackPanel>
+      </ScrollViewer>
     </Grid>
+
+    <!-- Sticky Dialog Footer -->
+    <Border Grid.Row="1"
+            Background="{DynamicResource CardAltBrush}"
+            BorderBrush="{DynamicResource BorderSubtleBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="16,10">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+        <Button x:Name="ResetBtn" Grid.Column="0" Classes="subtle" Click="OnResetDefaultsClicked" />
+        <Button x:Name="CancelBtn" Grid.Column="2" Classes="subtle" MinWidth="84" IsCancel="True" Click="OnCancelClicked" />
+        <Button x:Name="SaveBtn" Grid.Column="3" Classes="accentPrimary" MinWidth="92" IsDefault="True" Click="OnSaveClicked" />
+      </Grid>
+    </Border>
   </Grid>
 </Window>

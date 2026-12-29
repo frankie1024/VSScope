@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using VSScope.Core;
@@ -25,6 +26,7 @@ public sealed partial class SettingsWindow : Window
         InitializeComponent();
         PlatformWindowHelper.ConfigureWindowSurface(this);
         FileAssocSectionBorder.IsVisible = FileAssociationHelper.IsSupported;
+        NavIntegrationsBtn.IsVisible = FileAssociationHelper.IsSupported || OperatingSystem.IsWindows();
         GenerateStubBtn.IsVisible = generateStubCallback is not null;
         ApplyLocalization();
         LoadValues(_initial);
@@ -35,6 +37,12 @@ public sealed partial class SettingsWindow : Window
     private void ApplyLocalization()
     {
         Title = L.T("设置 — VSScope", "Settings — VSScope");
+        NavTitleText.Text = L.T("设置", "SETTINGS");
+        NavAppearanceLabel.Text = L.T("外观与编辑器", "Appearance");
+        NavPreviewLabel.Text = L.T("预览与渲染", "Preview & GPU");
+        NavRuntimeLabel.Text = L.T("运行时环境", "Runtime");
+        NavIntegrationsLabel.Text = L.T("关联与联动", "Integrations");
+
         SecAppearanceText.Text = L.T("外观与编辑器", "Appearance & Editor");
         LblLanguage.Text = L.T("界面语言", "Language");
         LangSystemItem.Content = L.T("跟随系统", "Follow System");
@@ -43,10 +51,10 @@ public sealed partial class SettingsWindow : Window
         ThemeDarkItem.Content = L.T("深色", "Dark");
         ThemeLightItem.Content = L.T("浅色", "Light");
         LblFontSize.Text = L.T("编辑器字号", "Editor Font Size");
-        LineNumbersCheck.Content = L.T("在编辑器中显示行号", "Show line numbers in script editor");
-        SignatureHelpCheck.Content = L.T("在编辑器底部显示函数参数签名提示", "Show function parameter signature help bar");
-        AutoDiagnosticsCheck.Content = L.T("实时语法与插件诊断", "Live syntax & plugin diagnostics");
-        AutoReloadOnSaveCheck.Content = L.T("保存脚本 (Ctrl+S) 时自动刷新预览", "Auto-reload open preview window on Save (Ctrl+S)");
+        LineNumbersLabel.Text = L.T("在编辑器中显示行号", "Show line numbers in script editor");
+        SignatureHelpLabel.Text = L.T("在编辑器底部显示函数参数签名提示", "Show function parameter signature help bar");
+        AutoDiagnosticsLabel.Text = L.T("实时语法与插件诊断", "Live syntax & plugin diagnostics");
+        AutoReloadOnSaveLabel.Text = L.T("保存脚本 (Ctrl+S) 时自动刷新预览", "Auto-reload open preview window on Save (Ctrl+S)");
 
         SecPreviewText.Text = L.T("预览与渲染", "Preview & Rendering");
         LblDisplayScaling.Text = L.T("显示缩放算法", "Display Scaling Kernel");
@@ -57,7 +65,7 @@ public sealed partial class SettingsWindow : Window
         OutputSyncFrameItem.Content = L.T("按帧号同步", "Sync by Frame #");
         OutputSyncTimeItem.Content = L.T("按时间戳同步", "Sync by Timestamp");
         OutputSyncIndependentItem.Content = L.T("各路独立记住帧号", "Remember per Output");
-        SilentSnapshotCheck.Content = L.T("静默截图（按 S 不弹框，直接按模板保存）", "Silent snapshot (S saves directly using template)");
+        SilentSnapshotLabel.Text = L.T("静默截图（按 S 不弹框，直接按模板保存）", "Silent snapshot (S saves directly using template)");
         LblSnapshotTemplate.Text = L.T("截图命名模板", "Snapshot Template");
         SnapshotTemplateBox.Watermark = SnapshotPathHelper.DefaultTemplate;
         ToolTip.SetTip(SnapshotTemplateBox, L.T("可用变量：{scriptName} {output} {frame} {time} {ext}", "Tokens: {scriptName} {output} {frame} {time} {ext}"));
@@ -72,7 +80,6 @@ public sealed partial class SettingsWindow : Window
         LblTargetNits.Text = L.T("默认 HDR 目标峰值 (nits)", "Default HDR Target Peak (nits)");
         LblCacheBudget.Text = L.T("帧缓存上限 (MB)", "Frame Cache Limit (MB)");
 
-        SecFeText.Text = L.T("外部编码器联动", "External Encoder Integration");
         SecRuntimeText.Text = L.T("Python 与 VapourSynth 运行时", "Python & VapourSynth Runtime");
         LblVsLib.Text = L.T("VSScript 库路径", "VSScript Library");
         var defaultVsLibName = OperatingSystem.IsWindows() ? "vsscript.dll" : "libvapoursynth-script.so";
@@ -86,13 +93,30 @@ public sealed partial class SettingsWindow : Window
         BrowsePythonBtn.Content = L.T("浏览...", "Browse...");
         GenerateStubBtn.Content = L.T("生成 vapoursynth.pyi 类型存根", "Generate vapoursynth.pyi Stub");
         RuntimeHintText.Text = L.T("修改运行时路径并保存后将自动重启预览引擎。", "Changing runtime paths restarts the preview engine on Save.");
+
+        SecIntegrationsPageTitle.Text = L.T("系统关联与外部联动", "System & External Integrations");
         SecFileAssocText.Text = L.T("系统文件关联（当前用户，免管理员权限）", "File Association (Current User, No Admin)");
-        ShowSendToFeCheck.Content = L.T("启用 FlowEncode 联动（在工具栏显示 F9 压制按钮）", "Enable FlowEncode integration (show Encode F9 button)");
+        SecFeText.Text = L.T("外部编码器联动", "External Encoder Integration");
+        ShowSendToFeLabel.Text = L.T("启用 FlowEncode 联动（在工具栏显示 F9 压制按钮）", "Enable FlowEncode integration (show Encode F9 button)");
         LblFePipe.Text = L.T("通信通道名称", "Bridge Channel");
 
         ResetBtn.Content = L.T("恢复默认", "Reset Defaults");
         CancelBtn.Content = L.T("取消", "Cancel");
         SaveBtn.Content = L.T("保存", "Save");
+    }
+
+    private void OnNavTabClicked(object? sender, RoutedEventArgs e)
+    {
+        var tag = (sender as ToggleButton)?.Tag as string ?? "appearance";
+        NavAppearanceBtn.IsChecked = tag == "appearance";
+        NavPreviewBtn.IsChecked = tag == "preview";
+        NavRuntimeBtn.IsChecked = tag == "runtime";
+        NavIntegrationsBtn.IsChecked = tag == "integrations";
+
+        PageAppearance.IsVisible = tag == "appearance";
+        PagePreview.IsVisible = tag == "preview";
+        PageRuntime.IsVisible = tag == "runtime";
+        PageIntegrations.IsVisible = tag == "integrations";
     }
 
     private void LoadValues(AppSettings s)

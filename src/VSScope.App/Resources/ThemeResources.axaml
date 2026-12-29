@@ -8,14 +8,28 @@
 
   <ResourceDictionary.ThemeDictionaries>
     <ResourceDictionary x:Key="Light">
+      <!-- Original Fluent 2 Light Surfaces -->
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{DynamicResource SolidBackgroundFillColorBase}" />
       <SolidColorBrush x:Key="CardBrush" Color="{DynamicResource CardBackgroundFillColorDefault}" />
       <SolidColorBrush x:Key="CardAltBrush" Color="{DynamicResource SubtleFillColorSecondary}" />
       <SolidColorBrush x:Key="CardAltSolidBrush" Color="#FFF7F7F7" />
+      <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#06000000" />
+      <SolidColorBrush x:Key="SurfaceHoverBrush" Color="{DynamicResource SubtleFillColorSecondary}" />
+      <SolidColorBrush x:Key="SurfaceActiveBrush" Color="{DynamicResource SubtleFillColorTertiary}" />
+
+      <!-- Original Fluent 2 Borders -->
       <SolidColorBrush x:Key="CardBorderBrush" Color="{DynamicResource CardStrokeColorDefault}" />
+      <SolidColorBrush x:Key="BorderSubtleBrush" Color="{DynamicResource CardStrokeColorDefault}" />
+      <SolidColorBrush x:Key="BorderControlBrush" Color="{DynamicResource ControlStrokeColorDefault}" />
+
+      <!-- Original Fluent 2 Typography & System Accent -->
       <SolidColorBrush x:Key="SubtleTextBrush" Color="{DynamicResource TextFillColorSecondary}" />
+      <SolidColorBrush x:Key="MutedTextBrush" Color="{DynamicResource TextFillColorTertiary}" />
       <SolidColorBrush x:Key="AppAccentBrush" Color="{DynamicResource SystemAccentColorDark1}" />
       <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemAccentColorDark1}" Opacity="0.11" />
+      <SolidColorBrush x:Key="AppAccentBorderBrush" Color="{DynamicResource SystemAccentColorDark1}" Opacity="0.30" />
+
+      <!-- Original Semantic & Domain Colors -->
       <SolidColorBrush x:Key="AppSuccessBrush" Color="{DynamicResource SystemFillColorSuccess}" />
       <SolidColorBrush x:Key="AppWarningBrush" Color="{DynamicResource SystemFillColorCaution}" />
       <SolidColorBrush x:Key="AppErrorBrush" Color="{DynamicResource SystemFillColorCritical}" />
@@ -28,6 +42,11 @@
       <SolidColorBrush x:Key="SegmentedActiveBrush" Color="#FFFFFFFF" />
       <SolidColorBrush x:Key="HudGlassBrush" Color="#D8121418" />
       <SolidColorBrush x:Key="HudBorderBrush" Color="#26FFFFFF" />
+      <SolidColorBrush x:Key="KbdBgBrush" Color="#0C000000" />
+      <SolidColorBrush x:Key="KbdBorderBrush" Color="#22000000" />
+      <SolidColorBrush x:Key="TimelineTrackBrush" Color="#28000000" />
+      <SolidColorBrush x:Key="TimelineProgressBrush" Color="{DynamicResource SystemAccentColorDark1}" />
+      <SolidColorBrush x:Key="TimelineThumbBrush" Color="#FF222222" />
 
       <!-- Warm-paper editor surface (gradient + glow rendered by DitheredEditorBackdrop) -->
       <SolidColorBrush x:Key="EditorSurfaceBrush" Color="#FFF9F6F2" />
@@ -38,14 +57,28 @@
     </ResourceDictionary>
 
     <ResourceDictionary x:Key="Dark">
+      <!-- Original Fluent 2 Dark Surfaces -->
       <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{DynamicResource SolidBackgroundFillColorBase}" />
       <SolidColorBrush x:Key="CardBrush" Color="{DynamicResource CardBackgroundFillColorDefault}" />
       <SolidColorBrush x:Key="CardAltBrush" Color="{DynamicResource SubtleFillColorSecondary}" />
       <SolidColorBrush x:Key="CardAltSolidBrush" Color="#FF252525" />
+      <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#08FFFFFF" />
+      <SolidColorBrush x:Key="SurfaceHoverBrush" Color="{DynamicResource SubtleFillColorSecondary}" />
+      <SolidColorBrush x:Key="SurfaceActiveBrush" Color="{DynamicResource SubtleFillColorTertiary}" />
+
+      <!-- Original Fluent 2 Borders -->
       <SolidColorBrush x:Key="CardBorderBrush" Color="{DynamicResource CardStrokeColorDefault}" />
+      <SolidColorBrush x:Key="BorderSubtleBrush" Color="{DynamicResource CardStrokeColorDefault}" />
+      <SolidColorBrush x:Key="BorderControlBrush" Color="{DynamicResource ControlStrokeColorDefault}" />
+
+      <!-- Original Fluent 2 Typography & System Accent -->
       <SolidColorBrush x:Key="SubtleTextBrush" Color="{DynamicResource TextFillColorSecondary}" />
+      <SolidColorBrush x:Key="MutedTextBrush" Color="{DynamicResource TextFillColorTertiary}" />
       <SolidColorBrush x:Key="AppAccentBrush" Color="{DynamicResource SystemAccentColorLight2}" />
       <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemAccentColorLight2}" Opacity="0.15" />
+      <SolidColorBrush x:Key="AppAccentBorderBrush" Color="{DynamicResource SystemAccentColorLight2}" Opacity="0.32" />
+
+      <!-- Original Semantic & Domain Colors -->
       <SolidColorBrush x:Key="AppSuccessBrush" Color="{DynamicResource SystemFillColorSuccess}" />
       <SolidColorBrush x:Key="AppWarningBrush" Color="{DynamicResource SystemFillColorCaution}" />
       <SolidColorBrush x:Key="AppErrorBrush" Color="{DynamicResource SystemFillColorCritical}" />
@@ -58,6 +91,11 @@
       <SolidColorBrush x:Key="SegmentedActiveBrush" Color="#FF383838" />
       <SolidColorBrush x:Key="HudGlassBrush" Color="#D8121418" />
       <SolidColorBrush x:Key="HudBorderBrush" Color="#24FFFFFF" />
+      <SolidColorBrush x:Key="KbdBgBrush" Color="#10FFFFFF" />
+      <SolidColorBrush x:Key="KbdBorderBrush" Color="#22FFFFFF" />
+      <SolidColorBrush x:Key="TimelineTrackBrush" Color="#28FFFFFF" />
+      <SolidColorBrush x:Key="TimelineProgressBrush" Color="{DynamicResource SystemAccentColorLight2}" />
+      <SolidColorBrush x:Key="TimelineThumbBrush" Color="#FFF2F2F2" />
 
       <!-- Deep-slate editor surface (gradient + glow rendered by DitheredEditorBackdrop) -->
       <SolidColorBrush x:Key="EditorSurfaceBrush" Color="#FF161C20" />
@@ -72,10 +110,17 @@
       <SolidColorBrush x:Key="CardBrush" Color="{DynamicResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="CardAltBrush" Color="{DynamicResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="CardAltSolidBrush" Color="{DynamicResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="{DynamicResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="SurfaceHoverBrush" Color="{DynamicResource SystemColorHighlightColor}" />
+      <SolidColorBrush x:Key="SurfaceActiveBrush" Color="{DynamicResource SystemColorHighlightColor}" />
       <SolidColorBrush x:Key="CardBorderBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="BorderSubtleBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="BorderControlBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
       <SolidColorBrush x:Key="SubtleTextBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="MutedTextBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
       <SolidColorBrush x:Key="AppAccentBrush" Color="{DynamicResource SystemColorHighlightColor}" />
       <SolidColorBrush x:Key="AppAccentSoftBrush" Color="{DynamicResource SystemColorHighlightColor}" Opacity="0.22" />
+      <SolidColorBrush x:Key="AppAccentBorderBrush" Color="{DynamicResource SystemColorHighlightColor}" />
       <SolidColorBrush x:Key="AppSuccessBrush" Color="#FF00FF00" />
       <SolidColorBrush x:Key="AppWarningBrush" Color="#FFFFFF00" />
       <SolidColorBrush x:Key="AppErrorBrush" Color="#FFFF5555" />
@@ -88,6 +133,11 @@
       <SolidColorBrush x:Key="SegmentedActiveBrush" Color="{DynamicResource SystemColorHighlightColor}" />
       <SolidColorBrush x:Key="HudGlassBrush" Color="{DynamicResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="HudBorderBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="KbdBgBrush" Color="{DynamicResource SystemColorWindowColor}" />
+      <SolidColorBrush x:Key="KbdBorderBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="TimelineTrackBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
+      <SolidColorBrush x:Key="TimelineProgressBrush" Color="{DynamicResource SystemColorHighlightColor}" />
+      <SolidColorBrush x:Key="TimelineThumbBrush" Color="{DynamicResource SystemColorWindowTextColor}" />
 
       <SolidColorBrush x:Key="EditorSurfaceBrush" Color="{DynamicResource SystemColorWindowColor}" />
       <SolidColorBrush x:Key="EditorForegroundBrush" Color="{DynamicResource SystemColorWindowTextColor}" />

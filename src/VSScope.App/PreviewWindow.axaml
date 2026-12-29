@@ -35,65 +35,65 @@
 
         <!-- Temporary Single-Output FrameInfo HUD Overlay (non-destructive, does not mutate script) -->
         <Border x:Name="SingleFrameInfoHudBorder"
+                Classes="hudGlass"
                 HorizontalAlignment="Left"
                 VerticalAlignment="Top"
-                Margin="10"
-                Padding="10,6"
-                Background="{DynamicResource HudGlassBrush}"
-                BorderBrush="{DynamicResource CompareSlotABrush}"
-                BorderThickness="3,1,1,1"
-                CornerRadius="5"
+                Margin="12"
+                Padding="11,7"
                 IsHitTestVisible="False"
                 IsVisible="False">
-          <TextBlock x:Name="SingleFrameInfoHudText"
-                     FontFamily="{StaticResource AppMonoFont}"
-                     FontSize="11.5"
-                     LineHeight="17"
-                     TextWrapping="Wrap"
-                     MaxWidth="420"
-                     Foreground="White" />
+          <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
+            <Border Width="3" CornerRadius="1.5" Background="{DynamicResource AppAccentBrush}" VerticalAlignment="Stretch" />
+            <TextBlock x:Name="SingleFrameInfoHudText"
+                       FontFamily="{StaticResource AppMonoFont}"
+                       FontSize="11.5"
+                       LineHeight="17"
+                       TextWrapping="Wrap"
+                       MaxWidth="420"
+                       Foreground="#FFF2F5FA" />
+          </StackPanel>
         </Border>
 
-        <!-- Compare Overlay: Slot A/B Badges + Draggable Wipe Handle -->
+        <!-- Compare Overlay: Frosted Glass Slot A/B Badges + Vector Draggable Wipe Handle -->
         <Grid x:Name="CompareOverlayLayer" IsVisible="False">
-          <Border HorizontalAlignment="Left"
+          <Border Classes="hudGlass"
+                  HorizontalAlignment="Left"
                   VerticalAlignment="Top"
-                  Margin="10"
-                  Padding="10,5"
-                  Background="{DynamicResource HudGlassBrush}"
-                  BorderBrush="{DynamicResource CompareSlotABrush}"
-                  BorderThickness="3,1,1,1"
-                  CornerRadius="4"
+                  Margin="12"
+                  Padding="10,6"
                   IsHitTestVisible="False">
-            <TextBlock x:Name="CompareBadgeAText"
-                       FontFamily="{StaticResource AppMonoFont}"
-                       FontSize="11.5"
-                       LineHeight="16"
-                       TextWrapping="Wrap"
-                       MaxWidth="280"
-                       Foreground="White" />
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <Border Width="7" Height="7" CornerRadius="3.5" Background="{DynamicResource CompareSlotABrush}" VerticalAlignment="Center" />
+              <TextBlock x:Name="CompareBadgeAText"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="11.5"
+                         LineHeight="16"
+                         TextWrapping="Wrap"
+                         MaxWidth="280"
+                         Foreground="#FFF2F5FA" />
+            </StackPanel>
           </Border>
 
-          <Border HorizontalAlignment="Right"
+          <Border Classes="hudGlass"
+                  HorizontalAlignment="Right"
                   VerticalAlignment="Top"
-                  Margin="10"
-                  Padding="10,5"
-                  Background="{DynamicResource HudGlassBrush}"
-                  BorderBrush="{DynamicResource CompareSlotBBrush}"
-                  BorderThickness="1,1,3,1"
-                  CornerRadius="4"
+                  Margin="12"
+                  Padding="10,6"
                   IsHitTestVisible="False">
-            <TextBlock x:Name="CompareBadgeBText"
-                       FontFamily="{StaticResource AppMonoFont}"
-                       FontSize="11.5"
-                       LineHeight="16"
-                       TextWrapping="Wrap"
-                       MaxWidth="280"
-                       Foreground="White" />
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <TextBlock x:Name="CompareBadgeBText"
+                         FontFamily="{StaticResource AppMonoFont}"
+                         FontSize="11.5"
+                         LineHeight="16"
+                         TextWrapping="Wrap"
+                         MaxWidth="280"
+                         Foreground="#FFF2F5FA" />
+              <Border Width="7" Height="7" CornerRadius="3.5" Background="{DynamicResource CompareSlotBBrush}" VerticalAlignment="Center" />
+            </StackPanel>
           </Border>
 
           <Grid x:Name="WipeDividerHandle"
-                Width="24"
+                Width="28"
                 HorizontalAlignment="Left"
                 VerticalAlignment="Stretch"
                 Background="Transparent"
@@ -104,23 +104,24 @@
                 PointerReleased="OnWipeHandleReleased"
                 PointerCaptureLost="OnWipeHandleCaptureLost"
                 DoubleTapped="OnWipeCenterClicked">
-            <Border Width="3" HorizontalAlignment="Center" Background="#88000000" IsHitTestVisible="False" />
-            <Border Width="1.5" HorizontalAlignment="Center" Background="#F2FFFFFF" IsHitTestVisible="False" />
-            <Border Width="24"
+            <Border Width="3" HorizontalAlignment="Center" Background="#77000000" IsHitTestVisible="False" />
+            <Border Width="1.5" HorizontalAlignment="Center" Background="#F0FFFFFF" IsHitTestVisible="False" />
+            <Border Width="28"
                     Height="28"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
-                    Background="#DD1A1A1A"
-                    BorderBrush="#EEFFFFFF"
+                    Background="#E012161E"
+                    BorderBrush="#DDFFFFFF"
                     BorderThickness="1.5"
-                    CornerRadius="12"
+                    CornerRadius="14"
+                    BoxShadow="0 2 10 0 #88000000"
                     IsHitTestVisible="False">
-              <TextBlock Text="‹›"
-                         HorizontalAlignment="Center"
-                         VerticalAlignment="Center"
-                         FontSize="11"
-                         FontWeight="SemiBold"
-                         Foreground="White" />
+              <PathIcon Data="{StaticResource IconWipeArrows}"
+                        Width="14"
+                        Height="14"
+                        Foreground="White"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center" />
             </Border>
           </Grid>
         </Grid>
@@ -562,8 +563,8 @@
 
           <Button x:Name="CropAutoDetectButton" Classes="subtle" Content="Auto Detect" Click="OnCropAutoDetectClicked" />
           <Button x:Name="CropScanEdgesButton" Classes="subtle" Content="Scan Edges" Click="OnScanDirtyEdgesClicked" />
-          <Button x:Name="CropApplyRepairButton" Classes="accentSubtle" Content="Apply Repair" IsVisible="False" Click="OnApplyDirtyEdgeRepairClicked" />
-          <Button x:Name="CropInsertBtn" Classes="accentSubtle" MinWidth="104" Content="Insert std.Crop" Click="OnInsertCropClicked" />
+          <Button x:Name="CropApplyRepairButton" Classes="accentPill" Content="Apply Repair" IsVisible="False" Click="OnApplyDirtyEdgeRepairClicked" />
+          <Button x:Name="CropInsertBtn" Classes="accentPrimary" MinHeight="28" Padding="11,3" FontSize="12" MinWidth="104" Content="Insert std.Crop" Click="OnInsertCropClicked" />
 
           <DropDownButton x:Name="CropMoreDropDown" Classes="subtle" Content="More">
             <DropDownButton.Flyout>
@@ -631,11 +632,11 @@
                 <StackPanel Width="290" Spacing="10" Margin="4">
                   <TextBlock x:Name="LblAlignHeader" Text="Temporal &amp; Spatial Alignment (Slot B)" FontWeight="SemiBold" FontSize="12.5" />
 
-                  <Grid ColumnDefinitions="72,Auto,*,Auto" ColumnSpacing="4">
+                  <Grid ColumnDefinitions="72,Auto,*,Auto" ColumnSpacing="5">
                     <TextBlock x:Name="CompareDeltaBLabel" Text="Offset ΔB" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" VerticalAlignment="Center" />
-                    <Button x:Name="DeltaBMinusBtn" Grid.Column="1" Classes="subtle" Content="-1" Padding="7,2" Click="OnDeltaBMinusClicked" />
+                    <Button x:Name="DeltaBMinusBtn" Grid.Column="1" Classes="deckSurface" Height="28" MinHeight="28" Width="30" Padding="0" FontFamily="{StaticResource AppMonoFont}" Content="-1" Click="OnDeltaBMinusClicked" />
                     <NumericUpDown x:Name="CompareOffsetBBox" Grid.Column="2" Classes="compact" Minimum="-10000" Maximum="10000" Value="0" Increment="1" FormatString="0" ShowButtonSpinner="False" ValueChanged="OnCompareOffsetChanged" />
-                    <Button x:Name="DeltaBPlusBtn" Grid.Column="3" Classes="subtle" Content="+1" Padding="7,2" Click="OnDeltaBPlusClicked" />
+                    <Button x:Name="DeltaBPlusBtn" Grid.Column="3" Classes="deckSurface" Height="28" MinHeight="28" Width="30" Padding="0" FontFamily="{StaticResource AppMonoFont}" Content="+1" Click="OnDeltaBPlusClicked" />
                   </Grid>
 
                   <Grid ColumnDefinitions="72,Auto,*,Auto,*" ColumnSpacing="4">
@@ -654,9 +655,9 @@
                     </ComboBox>
                   </Grid>
 
-                  <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
-                    <Button x:Name="CompareAlignButton" Content="Auto Align" HorizontalAlignment="Stretch" Click="OnCompareAlignClicked" />
-                    <Button x:Name="CompareResetShiftButton" Grid.Column="1" Content="Reset Shift" HorizontalAlignment="Stretch" IsVisible="False" Click="OnCompareResetShiftClicked" />
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <Button x:Name="CompareAlignButton" Classes="accentPill" Content="Auto Align" HorizontalAlignment="Stretch" Click="OnCompareAlignClicked" />
+                    <Button x:Name="CompareResetShiftButton" Grid.Column="1" Classes="subtle" Content="Reset Shift" Padding="10,4" IsVisible="False" Click="OnCompareResetShiftClicked" />
                   </Grid>
 
                   <Grid x:Name="CompareAlignActionsRow" ColumnDefinitions="*,*" ColumnSpacing="6" IsVisible="False">
@@ -733,10 +734,10 @@
                      MinWidth="92"
                      VerticalAlignment="Center" />
 
-          <!-- Full-Width Timeline Track (Scene spans + Gold chapter ticks + Slider) -->
+          <!-- Full-Width Precision NLE Timeline Track (Scene spans + Gold chapter ticks + Thin Playhead Slider) -->
           <Grid x:Name="TimelineTrackGrid" Grid.Column="2" VerticalAlignment="Center">
-            <controls:ChapterTimelineTrack x:Name="ChapterTrack" Height="22" VerticalAlignment="Center" />
-            <Slider x:Name="FrameSlider" Minimum="0" Maximum="0" Value="0" ValueChanged="OnFrameSliderChanged" VerticalAlignment="Center" />
+            <controls:ChapterTimelineTrack x:Name="ChapterTrack" Height="24" VerticalAlignment="Center" />
+            <Slider x:Name="FrameSlider" Classes="timeline" Minimum="0" Maximum="0" Value="0" ValueChanged="OnFrameSliderChanged" VerticalAlignment="Center" />
           </Grid>
 
           <!-- Integrated Frame Number Jump + Total Frames (MinWidth prevents slider jitter & high-DPI clipping) -->
@@ -766,25 +767,25 @@
           </Button>
         </Grid>
 
-        <!-- Sub-Row 1: Adaptive Uniform 32px Command Deck (Single-Row 3-Zone on wide windows, Balanced 2-Row on narrow/high-DPI windows — zero overlap) -->
+        <!-- Sub-Row 1: De-boxed Precision Studio Command Deck (Zero overlap across all widths & DPIs) -->
         <Border x:Name="PrimaryDeckBorder"
                 Grid.Row="1"
-                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,0"
                 Padding="10,6"
                 ClipToBounds="True">
-          <Grid x:Name="PrimaryDeckGrid" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-            <!-- Left Zone: Transport + Speed + Step + Compact Chapters Menu -->
+          <Grid x:Name="PrimaryDeckGrid" RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+            <!-- Left Zone: Clean Borderless Transport + Speed + Step + Chapters -->
             <StackPanel x:Name="DeckLeftZone" Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-              <Border Classes="segTrack">
-                <StackPanel Orientation="Horizontal" Spacing="1">
+              <Border Classes="deckGroup">
+                <StackPanel Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
                   <Button x:Name="FirstFrameBtn" Classes="deckTool" Width="28" Click="OnFirstFrameClicked">
                     <ui:SymbolIcon Symbol="Previous" FontSize="13" />
                   </Button>
                   <Button x:Name="StepBackBtn" Classes="deckTool" Width="28" Click="OnStepBackClicked">
                     <ui:SymbolIcon Symbol="Back" FontSize="13" />
                   </Button>
-                  <Button x:Name="PlayPauseButton" Classes="deckTool" Width="34" Click="OnPlayPauseClicked">
+                  <Button x:Name="PlayPauseButton" Classes="deckTool" Width="32" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Click="OnPlayPauseClicked">
                     <ui:SymbolIcon x:Name="PlayPauseIcon" Symbol="Play" FontSize="14" />
                   </Button>
                   <Button x:Name="StepForwardBtn" Classes="deckTool" Width="28" Click="OnStepForwardClicked">
@@ -796,11 +797,13 @@
                 </StackPanel>
               </Border>
 
+              <Border Width="1" Height="16" Background="{DynamicResource BorderSubtleBrush}" VerticalAlignment="Center" />
+
               <DropDownButton x:Name="PlaybackSpeedDropDown"
-                              Classes="deckSurface"
+                              Classes="subtle"
                               Content="1×"
-                              Padding="8,0"
-                              MinWidth="54"
+                              Padding="7,0"
+                              MinWidth="48"
                               FontFamily="{StaticResource AppMonoFont}"
                               FontSize="12">
                 <DropDownButton.Flyout>
@@ -816,12 +819,12 @@
               </DropDownButton>
 
               <StackPanel x:Name="DeckStepGroup" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                <NumericUpDown x:Name="StepSizeBox" Classes="compact" Height="32" Width="50" Minimum="1" Maximum="10000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" FontFamily="{StaticResource AppMonoFont}" ValueChanged="OnStepSizeChanged" />
-                <Button x:Name="StepUnitToggleBtn" Classes="deckSurface" Content="f" Padding="0" Width="28" FontFamily="{StaticResource AppMonoFont}" FontSize="12" Click="OnStepUnitToggled" />
+                <NumericUpDown x:Name="StepSizeBox" Classes="compact" Height="30" Width="48" Minimum="1" Maximum="10000" Value="1" Increment="1" FormatString="0" ShowButtonSpinner="False" FontFamily="{StaticResource AppMonoFont}" ValueChanged="OnStepSizeChanged" />
+                <Button x:Name="StepUnitToggleBtn" Classes="subtle" Content="f" Padding="0" Width="26" Height="28" FontFamily="{StaticResource AppMonoFont}" FontSize="12" Click="OnStepUnitToggled" />
               </StackPanel>
 
-              <!-- Compact Chapters Flyout (MinWidth/MaxWidth prevents truncation across ZH/EN & DPI) -->
-              <DropDownButton x:Name="ChaptersDropDownBtn" Classes="deckSurface" MinWidth="68" MaxWidth="112" Padding="8,0">
+              <!-- Compact Chapters Flyout -->
+              <DropDownButton x:Name="ChaptersDropDownBtn" Classes="subtle" MinWidth="64" MaxWidth="112" Padding="7,0">
                 <TextBlock x:Name="ChaptersDropDownLabel" Text="Chapters" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 <DropDownButton.Flyout>
                   <Flyout Placement="TopEdgeAlignedLeft">
@@ -860,50 +863,51 @@
               </DropDownButton>
             </StackPanel>
 
-            <!-- Center Zone: Output Switcher + Segmented Compare + Pin Snapshot -->
-            <StackPanel x:Name="DeckCenterZone" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-              <ComboBox x:Name="OutputSelectorComboBox" Classes="compact" Height="32" Width="156" HorizontalContentAlignment="Left" SelectionChanged="OnOutputSelectionChanged" />
+            <!-- Center Zone: Output Switcher + Sole Focal Segmented Compare + Pin Snapshot -->
+            <StackPanel x:Name="DeckCenterZone" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center" ClipToBounds="True">
+              <ComboBox x:Name="OutputSelectorComboBox" Classes="compact" Height="30" Width="152" HorizontalContentAlignment="Left" SelectionChanged="OnOutputSelectionChanged" />
 
               <Border Classes="segTrack">
                 <StackPanel Orientation="Horizontal" Spacing="1">
-                  <ToggleButton x:Name="SegCompareSingle" Classes="segItem" MinWidth="46" Content="Single" IsChecked="True" Tag="single" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareWipe" Classes="segItem" MinWidth="46" Content="Wipe" Tag="wipe" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareSbs" Classes="segItem" MinWidth="46" Content="SBS" Tag="side_by_side" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareDiff" Classes="segItem" MinWidth="46" Content="Diff" Tag="difference" Click="OnCompareSegmentClicked" />
-                  <ToggleButton x:Name="SegCompareBlink" Classes="segItem" MinWidth="46" Content="Blink" Tag="blink" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareSingle" Classes="segItem" MinWidth="44" Content="Single" IsChecked="True" Tag="single" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareWipe" Classes="segItem" MinWidth="44" Content="Wipe" Tag="wipe" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareSbs" Classes="segItem" MinWidth="44" Content="SBS" Tag="side_by_side" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareDiff" Classes="segItem" MinWidth="44" Content="Diff" Tag="difference" Click="OnCompareSegmentClicked" />
+                  <ToggleButton x:Name="SegCompareBlink" Classes="segItem" MinWidth="44" Content="Blink" Tag="blink" Click="OnCompareSegmentClicked" />
                 </StackPanel>
               </Border>
 
-              <Button x:Name="PinSnapshotButton" Classes="deckSurface" Width="34" Padding="0" Click="OnPinSnapshotClicked">
-                <ui:SymbolIcon Symbol="Pin" FontSize="15" />
+              <Button x:Name="PinSnapshotButton" Classes="deckTool" Width="30" Padding="0" Click="OnPinSnapshotClicked">
+                <ui:SymbolIcon Symbol="Pin" FontSize="14.5" />
               </Button>
             </StackPanel>
 
-            <!-- Right Zone: Grouped 32px Precision Tools + View + Zoom + Export + Window Actions -->
+            <!-- Right Zone: Clean Borderless Precision Tools + View + Zoom + Export + Window Actions -->
             <Grid x:Name="DeckRightZone" Grid.Row="0" Grid.Column="2" ColumnDefinitions="Auto,Auto,Auto" VerticalAlignment="Center">
-              <Border x:Name="DeckToolsTrack" Grid.Column="0" Classes="segTrack" Margin="0,0,6,0">
-                <StackPanel Orientation="Horizontal" Spacing="2">
+              <Border x:Name="DeckToolsTrack" Grid.Column="0" Classes="deckGroup" Margin="0,0,6,0">
+                <StackPanel Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
                   <ToggleButton x:Name="LoupeToggleButton" Classes="deckTool" Click="OnLoupeToggled">
-                    <ui:SymbolIcon Symbol="Zoom" FontSize="15" />
+                    <ui:SymbolIcon Symbol="Zoom" FontSize="14.5" />
                   </ToggleButton>
                   <ToggleButton x:Name="PipetteToggleButton" Classes="deckTool" Click="OnPipetteToggled">
-                    <PathIcon Width="15" Height="15" Data="M20.71,5.63 L18.37,3.29 C17.98,2.9 17.35,2.9 16.96,3.29 L13.84,6.41 L11.91,4.5 L10.5,5.91 L11.92,7.33 L3,16.25 V21 H7.75 L16.67,12.08 L18.09,13.5 L19.5,12.09 L17.58,10.17 L20.71,7.04 C21.1,6.65 21.1,6.02 20.71,5.63 Z M6.92,19 L5,17.08 L13.06,9.02 L14.98,10.94 L6.92,19 Z" />
+                    <PathIcon Width="14.5" Height="14.5" Data="{StaticResource IconPipette}" />
                   </ToggleButton>
                   <ToggleButton x:Name="CropToggleButton" Classes="deckTool" Click="OnCropToggled">
-                    <ui:SymbolIcon Symbol="Cut" FontSize="15" />
+                    <ui:SymbolIcon Symbol="Cut" FontSize="14.5" />
                   </ToggleButton>
                   <ToggleButton x:Name="PropsToggleButton" Classes="deckTool" Click="OnPropsToggled">
-                    <ui:SymbolIcon Symbol="List" FontSize="15" />
+                    <ui:SymbolIcon Symbol="List" FontSize="14.5" />
                   </ToggleButton>
                   <ToggleButton x:Name="FrameInfoHudToggleButton" Classes="deckTool" Click="OnFrameInfoHudToggled">
-                    <PathIcon Width="15" Height="15" Data="M12,2.5 C6.75,2.5 2.5,6.75 2.5,12 C2.5,17.25 6.75,21.5 12,21.5 C17.25,21.5 21.5,17.25 21.5,12 C21.5,6.75 17.25,2.5 12,2.5 Z M12,20.2 C7.47,20.2 3.8,16.53 3.8,12 C3.8,7.47 7.47,3.8 12,3.8 C16.53,3.8 20.2,7.47 20.2,12 C20.2,16.53 16.53,20.2 12,20.2 Z M11.35,7.3 H12.65 V8.7 H11.35 Z M11.35,10.4 H12.65 V16.7 H11.35 Z" />
+                    <PathIcon Width="14.5" Height="14.5" Data="{StaticResource IconInfoCircle}" />
                   </ToggleButton>
                 </StackPanel>
               </Border>
 
-              <StackPanel x:Name="DeckUtilityGroup" Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-              <DropDownButton x:Name="ViewMenuDropDown" Classes="deckSurface" MinWidth="68" Padding="9,0">
-                <StackPanel Orientation="Horizontal" Spacing="4">
+              <StackPanel x:Name="DeckUtilityGroup" Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+              <Border Width="1" Height="16" Background="{DynamicResource BorderSubtleBrush}" VerticalAlignment="Center" Margin="0,0,1,0" />
+              <DropDownButton x:Name="ViewMenuDropDown" Classes="subtle" MinWidth="62" Padding="8,0">
+                <StackPanel Orientation="Horizontal" Spacing="5">
                   <Ellipse x:Name="ViewActiveDot" Width="6" Height="6" Fill="{DynamicResource AppWarningBrush}" IsVisible="False" VerticalAlignment="Center" />
                   <TextBlock x:Name="ViewMenuLabel" Text="View" FontSize="12" VerticalAlignment="Center" />
                 </StackPanel>
@@ -989,7 +993,7 @@
                 </DropDownButton.Flyout>
               </DropDownButton>
 
-              <DropDownButton x:Name="ZoomDropDownButton" Classes="deckSurface" MinWidth="104" Padding="9,0" FontFamily="{StaticResource AppMonoFont}" FontSize="12">
+              <DropDownButton x:Name="ZoomDropDownButton" Classes="subtle" MinWidth="98" Padding="8,0" FontFamily="{StaticResource AppMonoFont}" FontSize="12">
                 <TextBlock x:Name="ZoomDropDownLabel" Text="Fit" VerticalAlignment="Center" />
                 <DropDownButton.Flyout>
                   <Flyout Placement="TopEdgeAlignedRight" Opening="OnZoomFlyoutOpening">
@@ -1032,16 +1036,16 @@
                 </SplitButton.Flyout>
               </SplitButton>
 
-              <Border x:Name="DeckWindowTrack" Classes="segTrack">
-                <StackPanel Orientation="Horizontal" Spacing="2">
+              <Border x:Name="DeckWindowTrack" Classes="deckGroup">
+                <StackPanel Orientation="Horizontal" Spacing="1" VerticalAlignment="Center">
                   <Button x:Name="ReloadScriptBtn" Classes="deckTool" Click="OnReloadRequestedClicked">
-                    <ui:SymbolIcon Symbol="Refresh" FontSize="15" />
+                    <ui:SymbolIcon Symbol="Refresh" FontSize="14.5" />
                   </Button>
                   <Button x:Name="FullscreenBtn" Classes="deckTool" Click="OnToggleFullscreenClicked">
-                    <ui:SymbolIcon Symbol="FullScreen" FontSize="15" />
+                    <ui:SymbolIcon Symbol="FullScreen" FontSize="14.5" />
                   </Button>
                   <Button x:Name="CollapseDeckBtn" Classes="deckTool" Click="OnCollapseDeckClicked">
-                    <ui:SymbolIcon Symbol="ChevronDown" FontSize="14" />
+                    <ui:SymbolIcon Symbol="ChevronDown" FontSize="13.5" />
                   </Button>
                 </StackPanel>
               </Border>

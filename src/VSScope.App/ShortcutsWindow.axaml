@@ -2,8 +2,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="VSScope.App.ShortcutsWindow"
         Title="Keyboard Shortcuts"
-        Width="700"
-        Height="580"
+        Icon="avares://VSScope/Assets/AppIcon.png"
+        Width="720"
+        Height="600"
         MinWidth="560"
         MinHeight="440"
         CanResize="True"
@@ -11,12 +12,32 @@
         TransparencyLevelHint="Mica,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
         Background="Transparent">
-  <Grid RowDefinitions="*,Auto" Margin="16" RowSpacing="12">
-    <ScrollViewer>
+  <Grid RowDefinitions="Auto,*,Auto">
+    <!-- Top Search Filter Strip -->
+    <Border Grid.Row="0"
+            Background="{DynamicResource CardAltBrush}"
+            BorderBrush="{DynamicResource BorderSubtleBrush}"
+            BorderThickness="0,0,0,1"
+            Padding="16,10">
+      <TextBox x:Name="SearchBox"
+               FontSize="12.5"
+               Watermark="Filter shortcuts..."
+               TextChanged="OnSearchTextChanged" />
+    </Border>
+
+    <ScrollViewer Grid.Row="1" Classes="dialogScroll" Margin="16,14,6,12">
       <StackPanel x:Name="ContentPanel" Spacing="12" />
     </ScrollViewer>
-    <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right">
-      <Button x:Name="CloseBtn" Classes="accent" Content="Close" MinWidth="88" IsDefault="True" IsCancel="True" Click="OnCloseClicked" />
-    </StackPanel>
+
+    <!-- Sticky Footer -->
+    <Border Grid.Row="2"
+            Background="{DynamicResource CardAltBrush}"
+            BorderBrush="{DynamicResource BorderSubtleBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="16,10">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button x:Name="CloseBtn" Classes="accentPrimary" Content="Close" MinWidth="88" IsDefault="True" IsCancel="True" Click="OnCloseClicked" />
+      </StackPanel>
+    </Border>
   </Grid>
 </Window>

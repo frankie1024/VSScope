@@ -3,82 +3,97 @@
         xmlns:ui="using:FluentAvalonia.UI.Controls"
         x:Class="VSScope.App.SmartSampleWindow"
         Icon="avares://VSScope/Assets/AppIcon.png"
-        Width="520"
-        Height="530"
-        MinWidth="460"
-        MinHeight="440"
+        Width="540"
+        Height="560"
+        MinWidth="470"
+        MinHeight="460"
         CanResize="True"
         WindowStartupLocation="CenterOwner"
         TransparencyLevelHint="Mica,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
         Background="Transparent">
-  <Border Margin="12"
-          Background="{DynamicResource CardBrush}"
-          BorderBrush="{DynamicResource CardBorderBrush}"
-          BorderThickness="{StaticResource AppCardBorderThickness}"
-          CornerRadius="{StaticResource AppCardCornerRadius}"
-          Padding="14,12">
-    <Grid RowDefinitions="*,Auto" RowSpacing="12">
-      <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
-        <StackPanel Spacing="10">
-          <TextBlock x:Name="HeadingText" FontWeight="SemiBold" FontSize="13.5" TextWrapping="Wrap" />
+  <Grid RowDefinitions="*,Auto">
+    <ScrollViewer Grid.Row="0" Classes="dialogScroll" Margin="16,14,6,12">
+      <StackPanel Spacing="12">
+        <TextBlock x:Name="HeadingText" FontWeight="SemiBold" FontSize="14.5" TextWrapping="Wrap" />
 
-          <Grid ColumnDefinitions="Auto,*,12,Auto,*" ColumnSpacing="8">
-            <TextBlock x:Name="LblStart" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
-            <NumericUpDown x:Name="StartFrameBox" Grid.Column="1" Minimum="0" Increment="10" FormatString="0" ShowButtonSpinner="False" />
-            <TextBlock x:Name="LblEnd" Grid.Column="3" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
-            <NumericUpDown x:Name="EndFrameBox" Grid.Column="4" Minimum="0" Increment="10" FormatString="0" ShowButtonSpinner="False" />
-          </Grid>
+        <!-- Frame Range & Luminance Quotas -->
+        <Border Classes="studioCard">
+          <StackPanel Spacing="10">
+            <Grid ColumnDefinitions="Auto,*,12,Auto,*" ColumnSpacing="8">
+              <TextBlock x:Name="LblStart" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <NumericUpDown x:Name="StartFrameBox" Grid.Column="1" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Increment="10" FormatString="0" ShowButtonSpinner="False" />
+              <TextBlock x:Name="LblEnd" Grid.Column="3" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
+              <NumericUpDown x:Name="EndFrameBox" Grid.Column="4" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Increment="10" FormatString="0" ShowButtonSpinner="False" />
+            </Grid>
 
-          <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
-            <StackPanel Spacing="4">
-              <TextBlock x:Name="LblNormal" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-              <NumericUpDown x:Name="NormalCountBox" Minimum="0" Maximum="60" Value="6" Increment="1" FormatString="0" />
-            </StackPanel>
-            <StackPanel Grid.Column="1" Spacing="4">
-              <TextBlock x:Name="LblDark" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-              <NumericUpDown x:Name="DarkCountBox" Minimum="0" Maximum="60" Value="2" Increment="1" FormatString="0" />
-            </StackPanel>
-            <StackPanel Grid.Column="2" Spacing="4">
-              <TextBlock x:Name="LblLight" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-              <NumericUpDown x:Name="LightCountBox" Minimum="0" Maximum="60" Value="2" Increment="1" FormatString="0" />
-            </StackPanel>
-          </Grid>
+            <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
-          <!-- Minimum Frame Spacing & Deterministic Seed -->
-          <Grid ColumnDefinitions="*,120" ColumnSpacing="8">
-            <TextBlock x:Name="LblMinSpacing" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-            <NumericUpDown x:Name="MinSpacingBox" Grid.Column="1" Minimum="0" Maximum="5000" Value="24" Increment="12" FormatString="0" ShowButtonSpinner="False" />
-          </Grid>
-          <Grid ColumnDefinitions="Auto,120,Auto,*" ColumnSpacing="8">
-            <CheckBox x:Name="UseSeedCheck" Classes="compact" IsChecked="True" VerticalAlignment="Center" />
-            <NumericUpDown x:Name="SeedBox" Grid.Column="1" Minimum="0" Maximum="99999999" Value="42" Increment="1" FormatString="0" ShowButtonSpinner="False" />
-            <Button x:Name="RandomizeSeedBtn" Grid.Column="2" Classes="iconBtn" Width="30" Height="30" Click="OnRandomizeSeedClicked">
-              <ui:SymbolIcon Symbol="Refresh" FontSize="13" />
-            </Button>
-          </Grid>
+            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="10">
+              <StackPanel Spacing="4">
+                <TextBlock x:Name="LblNormal" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+                <NumericUpDown x:Name="NormalCountBox" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Maximum="60" Value="6" Increment="1" FormatString="0" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="4">
+                <TextBlock x:Name="LblDark" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+                <NumericUpDown x:Name="DarkCountBox" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Maximum="60" Value="2" Increment="1" FormatString="0" />
+              </StackPanel>
+              <StackPanel Grid.Column="2" Spacing="4">
+                <TextBlock x:Name="LblLight" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+                <NumericUpDown x:Name="LightCountBox" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Maximum="60" Value="2" Increment="1" FormatString="0" />
+              </StackPanel>
+            </Grid>
 
-          <StackPanel Spacing="4">
-            <TextBlock x:Name="LblPictTypes" FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-            <StackPanel Orientation="Horizontal" Spacing="16">
+            <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+            <Grid ColumnDefinitions="*,124" ColumnSpacing="8">
+              <TextBlock x:Name="LblMinSpacing" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource SubtleTextBrush}" />
+              <NumericUpDown x:Name="MinSpacingBox" Grid.Column="1" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Maximum="5000" Value="24" Increment="12" FormatString="0" ShowButtonSpinner="False" />
+            </Grid>
+
+            <Grid ColumnDefinitions="Auto,124,Auto,*" ColumnSpacing="8">
+              <CheckBox x:Name="UseSeedCheck" Classes="compact" IsChecked="True" VerticalAlignment="Center" />
+              <NumericUpDown x:Name="SeedBox" Grid.Column="1" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Maximum="99999999" Value="42" Increment="1" FormatString="0" ShowButtonSpinner="False" />
+              <Button x:Name="RandomizeSeedBtn" Grid.Column="2" Classes="iconBtn" Width="28" Height="28" Click="OnRandomizeSeedClicked">
+                <ui:SymbolIcon Symbol="Refresh" FontSize="13" />
+              </Button>
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <!-- Filtering Rules -->
+        <Border Classes="studioCard">
+          <StackPanel Spacing="8">
+            <TextBlock x:Name="LblPictTypes" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+            <StackPanel Orientation="Horizontal" Spacing="18">
               <CheckBox x:Name="PictICheck" Classes="compact" Content="I-Frame" />
               <CheckBox x:Name="PictPCheck" Classes="compact" Content="P-Frame" />
               <CheckBox x:Name="PictBCheck" Classes="compact" Content="B-Frame" />
             </StackPanel>
+
+            <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
+
+            <CheckBox x:Name="RequireSamePictCheck" Classes="compact" IsChecked="True" />
+            <CheckBox x:Name="SkipCombedCheck" Classes="compact" />
+            <CheckBox x:Name="ExcludeBasketCheck" Classes="compact" IsChecked="True" />
+            <CheckBox x:Name="TimeSyncCheck" Classes="compact" />
           </StackPanel>
+        </Border>
 
-          <CheckBox x:Name="RequireSamePictCheck" IsChecked="True" />
-          <CheckBox x:Name="SkipCombedCheck" />
-          <CheckBox x:Name="ExcludeBasketCheck" IsChecked="True" />
-          <CheckBox x:Name="TimeSyncCheck" />
-          <TextBlock x:Name="ValidationText" FontSize="11.5" Foreground="{DynamicResource AppWarningBrush}" IsVisible="False" TextWrapping="Wrap" />
-        </StackPanel>
-      </ScrollViewer>
+        <TextBlock x:Name="ValidationText" FontSize="11.5" Foreground="{DynamicResource AppWarningBrush}" IsVisible="False" TextWrapping="Wrap" />
+      </StackPanel>
+    </ScrollViewer>
 
-      <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-        <Button x:Name="CancelBtn" Grid.Column="1" MinWidth="80" IsCancel="True" Click="OnCancelClicked" />
-        <Button x:Name="ConfirmBtn" Grid.Column="2" Classes="accent" MinWidth="96" IsDefault="True" Click="OnConfirmClicked" />
+    <!-- Sticky Dialog Footer -->
+    <Border Grid.Row="1"
+            Background="{DynamicResource CardAltBrush}"
+            BorderBrush="{DynamicResource BorderSubtleBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="16,10">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+        <Button x:Name="CancelBtn" Grid.Column="1" Classes="subtle" MinWidth="84" IsCancel="True" Click="OnCancelClicked" />
+        <Button x:Name="ConfirmBtn" Grid.Column="2" Classes="accentPrimary" MinWidth="104" IsDefault="True" Click="OnConfirmClicked" />
       </Grid>
-    </Grid>
-  </Border>
+    </Border>
+  </Grid>
 </Window>

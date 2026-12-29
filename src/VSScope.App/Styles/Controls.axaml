@@ -1,0 +1,148 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ae="clr-namespace:AvaloniaEdit;assembly=AvaloniaEdit"
+        xmlns:aeEdit="clr-namespace:AvaloniaEdit.Editing;assembly=AvaloniaEdit">
+  <!-- Compact numeric & combo inputs for preview/crop/compare bars (DPI-safe, no clipped text) -->
+  <Style Selector="NumericUpDown.compact">
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="Padding" Value="6,2" />
+    <Setter Property="FontSize" Value="11.5" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="NumericUpDown.compact /template/ TextBox#PART_TextBox">
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Padding" Value="6,2" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="ComboBox.compact">
+    <Setter Property="MinHeight" Value="28" />
+    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="TextBlock.TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+
+  <!-- Compact inline CheckBox (overrides FluentAvalonia's 120px WinUI default MinWidth) -->
+  <Style Selector="CheckBox.compact">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="Padding" Value="6,0,0,0" />
+  </Style>
+
+  <!-- Refined Flyout & Menu surfaces -->
+  <Style Selector="FlyoutPresenter">
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="12" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderControlBrush}" />
+  </Style>
+
+  <!-- Clean AvaloniaEdit Gutter (removes harsh dotted divider & adds comfortable breathing room) -->
+  <Style Selector="ae|TextEditor">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="aeEdit|LineNumberMargin">
+    <Setter Property="Margin" Value="0,0,14,0" />
+  </Style>
+
+  <!-- Dialog ScrollViewer breathing room so scrollbar never overlaps form labels/controls -->
+  <Style Selector="ScrollViewer.dialogScroll">
+    <Setter Property="Padding" Value="0,0,12,0" />
+    <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+    <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+  </Style>
+
+  <!-- Precision NLE Timeline Slider (DaVinci Resolve / Linear style thin rail + sharp playhead needle) -->
+  <Style Selector="Slider.timeline">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Grid Background="Transparent" VerticalAlignment="Stretch">
+          <Track Name="PART_Track"
+                 Orientation="Horizontal"
+                 Minimum="{TemplateBinding Minimum}"
+                 Maximum="{TemplateBinding Maximum}"
+                 Value="{TemplateBinding Value, Mode=TwoWay}"
+                 IsDirectionReversed="{TemplateBinding IsDirectionReversed}">
+            <Track.DecreaseButton>
+              <RepeatButton Name="PART_DecreaseButton"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="0"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch">
+                <RepeatButton.Template>
+                  <ControlTemplate>
+                    <Grid Background="Transparent" Height="24">
+                      <Border Height="4"
+                              CornerRadius="2,0,0,2"
+                              Background="{DynamicResource TimelineProgressBrush}"
+                              VerticalAlignment="Center" />
+                    </Grid>
+                  </ControlTemplate>
+                </RepeatButton.Template>
+              </RepeatButton>
+            </Track.DecreaseButton>
+            <Track.IncreaseButton>
+              <RepeatButton Name="PART_IncreaseButton"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="0"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch">
+                <RepeatButton.Template>
+                  <ControlTemplate>
+                    <Grid Background="Transparent" Height="24">
+                      <Border Height="4"
+                              CornerRadius="0,2,2,0"
+                              Background="{DynamicResource TimelineTrackBrush}"
+                              VerticalAlignment="Center" />
+                    </Grid>
+                  </ControlTemplate>
+                </RepeatButton.Template>
+              </RepeatButton>
+            </Track.IncreaseButton>
+            <Track.Thumb>
+              <!-- Width=20 matches ChapterTimelineTrack.HorizontalInset=10 for pixel-accurate chapter/scene alignment -->
+              <Thumb Name="thumb"
+                     Width="20"
+                     Height="24"
+                     Margin="0"
+                     Padding="0"
+                     Background="Transparent">
+                <Thumb.Template>
+                  <ControlTemplate>
+                    <Grid Background="Transparent" Width="20" Height="24">
+                      <!-- Crisp vertical playhead needle -->
+                      <Border Width="2.5"
+                              Height="16"
+                              CornerRadius="1.25"
+                              Background="{DynamicResource TimelineThumbBrush}"
+                              BorderBrush="{DynamicResource AppAccentBrush}"
+                              BorderThickness="0.5"
+                              BoxShadow="0 1 6 0 #99000000"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center" />
+                      <!-- Top accent cap -->
+                      <Border Width="8"
+                              Height="5"
+                              CornerRadius="2"
+                              Background="{DynamicResource AppAccentBrush}"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Top"
+                              Margin="0,1,0,0" />
+                    </Grid>
+                  </ControlTemplate>
+                </Thumb.Template>
+              </Thumb>
+            </Track.Thumb>
+          </Track>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</Styles>

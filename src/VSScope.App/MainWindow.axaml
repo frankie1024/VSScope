@@ -181,25 +181,31 @@
           </StackPanel>
 
           <!-- Right: Primary Borderless Accent Actions (Encode hidden unless external encoder connected/enabled) -->
-          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-            <Button x:Name="SendToFeButton" Classes="accentSubtle" Click="OnSendToFeClicked" IsVisible="False">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <ui:SymbolIcon Symbol="Video" FontSize="14" />
-                <TextBlock x:Name="EncodeBtnLabel" Text="Encode (F9)" FontSize="12.5" VerticalAlignment="Center" />
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <Button x:Name="SendToFeButton" Classes="accentPill" Click="OnSendToFeClicked" IsVisible="False">
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <ui:SymbolIcon Symbol="Video" FontSize="13.5" />
+                <TextBlock x:Name="EncodeBtnLabel" Text="Encode" FontSize="12" VerticalAlignment="Center" />
+                <Border Classes="kbd">
+                  <TextBlock Text="F9" />
+                </Border>
               </StackPanel>
             </Button>
 
             <Button x:Name="CancelEvalButton" Classes="subtle" Click="OnCancelEvalClicked" IsVisible="False">
-              <StackPanel Orientation="Horizontal" Spacing="5">
+              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                 <ui:SymbolIcon Symbol="Stop" FontSize="13" Foreground="{DynamicResource AppWarningBrush}" />
                 <TextBlock x:Name="CancelEvalBtnLabel" Text="Stop" FontSize="12" Foreground="{DynamicResource AppWarningBrush}" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
 
-            <Button x:Name="EvalPreviewButton" Classes="accentSubtle" Click="OnEvalClicked">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <ui:SymbolIcon Symbol="Play" FontSize="14" />
+            <Button x:Name="EvalPreviewButton" Classes="accentPrimary" Click="OnEvalClicked">
+              <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                <PathIcon Data="{StaticResource IconPlay}" Width="11" Height="11" VerticalAlignment="Center" />
                 <TextBlock x:Name="PreviewBtnLabel" Text="Preview" FontSize="12.5" VerticalAlignment="Center" />
+                <Border Classes="kbdOnAccent">
+                  <TextBlock Text="F5" />
+                </Border>
               </StackPanel>
             </Button>
           </StackPanel>
@@ -217,19 +223,20 @@
         <!-- Card Row 2: Compact Filter-Chain Node Flow Strip -->
         <Border x:Name="PipelineStripBorder"
                 Grid.Row="2"
-                Padding="12,4,10,4"
+                Padding="12,5,12,5"
                 Background="{DynamicResource CardAltBrush}"
-                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,1"
                 IsVisible="False">
-          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
             <TextBlock x:Name="NodesLabelText"
                        Text="Nodes"
-                       FontSize="11.5"
-                       Foreground="{DynamicResource SubtleTextBrush}"
+                       FontSize="11"
+                       FontWeight="Medium"
+                       Foreground="{DynamicResource MutedTextBrush}"
                        VerticalAlignment="Center" />
             <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-              <StackPanel x:Name="PipelineNodesPanel" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center" />
+              <StackPanel x:Name="PipelineNodesPanel" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
             </ScrollViewer>
             <Button x:Name="PreviewNodeCursorBtn"
                     Grid.Column="2"
@@ -237,10 +244,14 @@
                     MinHeight="24"
                     Padding="8,2"
                     FontSize="11.5"
+                    HorizontalAlignment="Right"
                     Click="OnPreviewNodeAtCursorClicked">
-              <StackPanel Orientation="Horizontal" Spacing="5">
-                <ui:SymbolIcon Symbol="Play" FontSize="12" />
-                <TextBlock x:Name="NodePreviewBtnLabel" Text="Node (Shift+F5)" VerticalAlignment="Center" />
+              <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <PathIcon Data="{StaticResource IconPlay}" Width="10" Height="10" Foreground="{DynamicResource AppAccentBrush}" VerticalAlignment="Center" />
+                <TextBlock x:Name="NodePreviewBtnLabel" Text="Node" VerticalAlignment="Center" />
+                <Border Classes="kbd">
+                  <TextBlock Text="⇧F5" />
+                </Border>
               </StackPanel>
             </Button>
           </Grid>
@@ -336,7 +347,7 @@
                                FontFamily="{StaticResource AppMonoFont}"
                                FontSize="13"
                                Background="Transparent"
-                               Padding="10,8" />
+                               Padding="14,10" />
               </Grid>
 
               <GridSplitter x:Name="EditorInnerSplitter" Grid.Column="1" Background="{DynamicResource CardBorderBrush}" IsVisible="False" />
@@ -365,7 +376,7 @@
                                FontFamily="{StaticResource AppMonoFont}"
                                FontSize="13"
                                Background="Transparent"
-                               Padding="10,8" />
+                               Padding="14,10" />
               </Grid>
             </Grid>
           </Grid>
@@ -436,12 +447,12 @@
           </Grid>
         </Border>
 
-        <!-- Card Row 6: Unified Slim Status Bar (Document Path + Status + Diagnostics/Log + Cursor + Preview) -->
+        <!-- Card Row 6: Unified Slim Studio Status Bar -->
         <Border Grid.Row="6"
                 Background="{DynamicResource CardAltBrush}"
-                BorderBrush="{DynamicResource CardBorderBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
                 BorderThickness="0,1,0,0"
-                Padding="12,3"
+                Padding="12,4"
                 ClipToBounds="True">
           <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10">
             <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6" ClipToBounds="True" VerticalAlignment="Center">
@@ -450,9 +461,9 @@
                          FontSize="11"
                          Foreground="{DynamicResource SubtleTextBrush}"
                          TextTrimming="CharacterEllipsis"
-                         MaxWidth="360"
+                         MaxWidth="340"
                          VerticalAlignment="Center" />
-              <TextBlock Grid.Column="1" Text="·" FontSize="11" Foreground="{DynamicResource SubtleTextBrush}" Opacity="0.5" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="·" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
               <TextBlock x:Name="StatusText"
                          Grid.Column="2"
                          FontSize="11"
@@ -465,9 +476,9 @@
                        Grid.Column="1"
                        FontFamily="{StaticResource AppMonoFont}"
                        FontSize="11"
-                       Foreground="{DynamicResource SubtleTextBrush}"
+                       Foreground="{DynamicResource MutedTextBrush}"
                        TextTrimming="CharacterEllipsis"
-                       MaxWidth="240"
+                       MaxWidth="220"
                        VerticalAlignment="Center" />
 
             <Button x:Name="DiagnosticsBadgeButton"
@@ -475,7 +486,7 @@
                     Classes="subtle"
                     MinHeight="22"
                     MinWidth="72"
-                    Padding="6,1"
+                    Padding="8,1"
                     Content="OK"
                     FontFamily="{StaticResource AppMonoFont}"
                     FontSize="11"
@@ -486,7 +497,7 @@
                           Classes="subtle"
                           MinHeight="22"
                           MinWidth="46"
-                          Padding="6,1"
+                          Padding="8,1"
                           FontSize="11"
                           Click="OnLogToggleClicked" />
 
@@ -504,7 +515,8 @@
                        Grid.Column="5"
                        FontFamily="{StaticResource AppMonoFont}"
                        FontSize="11"
-                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                       FontWeight="Medium"
+                       Foreground="{DynamicResource AppAccentBrush}"
                        MinWidth="72"
                        TextAlignment="Right"
                        Cursor="Hand"

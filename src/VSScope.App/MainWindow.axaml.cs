@@ -217,8 +217,9 @@ public sealed partial class MainWindow : AppWindow
         ApplyEditorThemeHighlighting();
         ActualThemeVariantChanged += (_, _) =>
         {
-            ApplyEditorThemeHighlighting();
+            ApplyEditorThemeHighlighting(force: true);
             RebuildTabStrip();
+            RebuildPipelineNodes(force: true);
         };
 
         _activeDoc = RestoreWorkspaceSessionOrCreateDefault();
@@ -372,6 +373,20 @@ public sealed partial class MainWindow : AppWindow
         editor.Options.IndentationSize = 4;
         editor.Options.HighlightCurrentLine = true;
         DragDrop.SetAllowDrop(editor.TextArea, true);
+
+        // Replace AvaloniaEdit's harsh dotted vertical gutter line with generous breathing room.
+        for (var i = editor.TextArea.LeftMargins.Count - 1; i >= 0; i--)
+        {
+            var m = editor.TextArea.LeftMargins[i];
+            if (m is Avalonia.Controls.Shapes.Line)
+            {
+                editor.TextArea.LeftMargins.RemoveAt(i);
+            }
+            else if (m is AvaloniaEdit.Editing.LineNumberMargin lnm)
+            {
+                lnm.Margin = new Thickness(0, 0, 14, 0);
+            }
+        }
     }
 
     private ScriptDocument RestoreWorkspaceSessionOrCreateDefault()
@@ -715,7 +730,7 @@ public sealed partial class MainWindow : AppWindow
         ToolTip.SetTip(SplitEditorToggle, L.T("切换双栏对比编辑 (Ctrl+\\)", "Toggle side-by-side split editor (Ctrl+\\)"));
         ToolTip.SetTip(CloseSplitBtn, L.T("关闭双栏分屏 (Ctrl+\\)", "Close split view (Ctrl+\\)"));
         ToolTip.SetTip(SettingsIconButton, L.T("设置 (Ctrl+,)", "Settings (Ctrl+,)"));
-        EncodeBtnLabel.Text = L.T("压制 (F9)", "Encode (F9)");
+        EncodeBtnLabel.Text = L.T("压制", "Encode");
         ToolTip.SetTip(SendToFeButton, L.T("清理预览代码并发送到 FlowEncode (F9)", "Clean preview helpers and send script to FlowEncode (F9)"));
         PreviewBtnLabel.Text = L.T("预览", "Preview");
         CancelEvalBtnLabel.Text = L.T("停止", "Stop");
@@ -725,7 +740,7 @@ public sealed partial class MainWindow : AppWindow
         ToolTip.SetTip(DiagnosticsBadgeButton, L.T("点击查看并跳转到第一条诊断", "Click to view and jump to first diagnostic"));
 
         NodesLabelText.Text = L.T("节点", "Nodes");
-        NodePreviewBtnLabel.Text = L.T("光标节点 (Shift+F5)", "Node (Shift+F5)");
+        NodePreviewBtnLabel.Text = L.T("光标节点", "Node");
         ToolTip.SetTip(PreviewNodeCursorBtn, L.T("预览光标所在行的滤镜节点 (Shift+F5)", "Preview filter node at cursor line (Shift+F5)"));
 
         FindLbl.Text = L.T("查找", "Find");
@@ -1520,15 +1535,21 @@ public sealed partial class MainWindow : AppWindow
 
             if (showClose)
             {
+                var closeIcon = new PathIcon
+                {
+                    Data = this.FindResource("IconDismiss") as StreamGeometry,
+                    Width = 8.5,
+                    Height = 8.5
+                };
                 var closeBtn = new Button
                 {
-                    Content = new FluentAvalonia.UI.Controls.SymbolIcon { Symbol = FluentAvalonia.UI.Controls.Symbol.Dismiss, FontSize = 9 },
+                    Content = closeIcon,
                     Width = 18,
                     Height = 18,
                     MinWidth = 18,
                     MinHeight = 18,
                     Padding = new Thickness(0),
-                    CornerRadius = new CornerRadius(9),
+                    CornerRadius = new CornerRadius(5),
                     Background = Brushes.Transparent,
                     BorderThickness = new Thickness(0),
                     HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center,
@@ -1554,7 +1575,7 @@ public sealed partial class MainWindow : AppWindow
                 {
                     Height = 2,
                     CornerRadius = new CornerRadius(1),
-                    Margin = new Thickness(6, 0, 6, 0)
+                    Margin = new Thickness(12, 0, 12, 0)
                 };
                 _tabStripSubscriptions.Add(indicator.Bind(Border.BackgroundProperty, this.GetResourceObservable("AppAccentBrush")));
                 Grid.SetRow(indicator, 1);
@@ -1571,14 +1592,14 @@ public sealed partial class MainWindow : AppWindow
                 Padding = new Thickness(10, 2, showClose ? 5 : 10, 0),
                 HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
                 VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Stretch,
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(7),
                 BorderThickness = isSelected || isCompanion ? new Thickness(1) : new Thickness(0),
                 BorderBrush = Brushes.Transparent,
                 Background = Brushes.Transparent
             };
             if (isSelected || isCompanion)
             {
-                _tabStripSubscriptions.Add(tabBtn.Bind(Button.BorderBrushProperty, this.GetResourceObservable("CardBorderBrush")));
+                _tabStripSubscriptions.Add(tabBtn.Bind(Button.BorderBrushProperty, this.GetResourceObservable(isSelected ? "BorderControlBrush" : "BorderSubtleBrush")));
                 _tabStripSubscriptions.Add(tabBtn.Bind(Button.BackgroundProperty, this.GetResourceObservable(isSelected ? "CardBrush" : "CardAltBrush")));
             }
             tabBtn.Click += (_, _) => SwitchDocument(capturedDoc);
@@ -1731,19 +1752,39 @@ public sealed partial class MainWindow : AppWindow
         {
             if (i > 0)
             {
-                var sep = new TextBlock
+                var sep = new PathIcon
                 {
-                    Text = "›",
-                    FontSize = 12,
+                    Data = this.FindResource("IconChevronRight") as StreamGeometry,
+                    Width = 9,
+                    Height = 9,
+                    Opacity = 0.55,
                     VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                     Margin = new Thickness(1, 0)
                 };
-                _pipelineSubscriptions.Add(sep.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("SubtleTextBrush")));
+                _pipelineSubscriptions.Add(sep.Bind(PathIcon.ForegroundProperty, this.GetResourceObservable("MutedTextBrush")));
                 PipelineNodesPanel.Children.Add(sep);
             }
 
             var captured = nodes[i];
             var activeIdx = captured.IsBypassed ? -1 : activeNodes.IndexOf(captured);
+            var chipInner = new StackPanel
+            {
+                Orientation = Avalonia.Layout.Orientation.Horizontal,
+                Spacing = 5,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+            };
+            if (captured.IsOutputTarget && !captured.IsBypassed)
+            {
+                var dot = new Border
+                {
+                    Width = 5,
+                    Height = 5,
+                    CornerRadius = new CornerRadius(2.5),
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+                };
+                _pipelineSubscriptions.Add(dot.Bind(Border.BackgroundProperty, this.GetResourceObservable("AppAccentBrush")));
+                chipInner.Children.Add(dot);
+            }
             var labelBlock = new TextBlock
             {
                 Text = captured.Name,
@@ -1757,9 +1798,14 @@ public sealed partial class MainWindow : AppWindow
             {
                 _pipelineSubscriptions.Add(labelBlock.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("AppAccentBrush")));
             }
+            chipInner.Children.Add(labelBlock);
 
-            var chip = new Button { Content = labelBlock };
+            var chip = new Button { Content = chipInner };
             chip.Classes.Add("chip");
+            if (captured.IsOutputTarget && !captured.IsBypassed)
+            {
+                _pipelineSubscriptions.Add(chip.Bind(Button.BorderBrushProperty, this.GetResourceObservable("AppAccentBorderBrush")));
+            }
             ToolTip.SetTip(chip, captured.IsBypassed
                 ? L.T(
                     $"第 {captured.LineNumber} 行（已旁路禁用）· {captured.Summary}\n左键：跳转行 · 右键：恢复启用或查看选项",

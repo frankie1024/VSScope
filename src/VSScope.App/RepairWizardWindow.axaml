@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="VSScope.App.RepairWizardWindow"
         Icon="avares://VSScope/Assets/AppIcon.png"
-        Width="560"
+        Width="580"
         Height="560"
         MinWidth="480"
         MinHeight="460"
@@ -11,79 +11,98 @@
         TransparencyLevelHint="Mica,None"
         TransparencyBackgroundFallback="{DynamicResource WindowBackgroundBrush}"
         Background="Transparent">
-  <Border Margin="12"
-          Background="{DynamicResource CardBrush}"
-          BorderBrush="{DynamicResource CardBorderBrush}"
-          BorderThickness="{StaticResource AppCardBorderThickness}"
-          CornerRadius="{StaticResource AppCardCornerRadius}"
-          Padding="14,12">
-    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
-      <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
-        <StackPanel Spacing="2">
-          <TextBlock x:Name="TitleText" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
+  <Grid RowDefinitions="Auto,*,Auto">
+    <!-- Top Summary Banner -->
+    <Border Grid.Row="0"
+            Background="{DynamicResource CardAltBrush}"
+            BorderBrush="{DynamicResource BorderSubtleBrush}"
+            BorderThickness="0,0,0,1"
+            Padding="16,12">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+        <StackPanel Spacing="3">
+          <TextBlock x:Name="TitleText" FontWeight="SemiBold" FontSize="14.5" TextWrapping="Wrap" />
           <TextBlock x:Name="EdgeSummaryText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" TextWrapping="Wrap" />
         </StackPanel>
-        <Button x:Name="DeepScanBtn" Grid.Column="1" Classes="subtle" VerticalAlignment="Top" Click="OnDeepScanClicked" />
+        <Button x:Name="DeepScanBtn" Grid.Column="1" Classes="accentPill" VerticalAlignment="Center" Click="OnDeepScanClicked" />
       </Grid>
+    </Border>
 
-      <ScrollViewer Grid.Row="1">
-        <StackPanel Spacing="10">
-          <Grid ColumnDefinitions="130,*" ColumnSpacing="8">
-            <TextBlock x:Name="LblEdgeMode" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-            <ComboBox x:Name="EdgeModeComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
-              <ComboBoxItem x:Name="BbmodItem" Tag="bbmod" />
-              <ComboBoxItem x:Name="EdgeFixerItem" Tag="edgefixer" />
-              <ComboBoxItem x:Name="FillBordersItem" Tag="fillborders" />
-              <ComboBoxItem x:Name="CropOnlyItem" Tag="croponly" />
-            </ComboBox>
-          </Grid>
+    <ScrollViewer Grid.Row="1" Classes="dialogScroll" Margin="16,14,6,12">
+      <StackPanel Spacing="12">
+        <Border Classes="studioCard">
+          <StackPanel Spacing="10">
+            <Grid ColumnDefinitions="132,*" ColumnSpacing="10">
+              <TextBlock x:Name="LblEdgeMode" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+              <ComboBox x:Name="EdgeModeComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
+                <ComboBoxItem x:Name="BbmodItem" Tag="bbmod" />
+                <ComboBoxItem x:Name="EdgeFixerItem" Tag="edgefixer" />
+                <ComboBoxItem x:Name="FillBordersItem" Tag="fillborders" />
+                <ComboBoxItem x:Name="CropOnlyItem" Tag="croponly" />
+              </ComboBox>
+            </Grid>
 
-          <Grid ColumnDefinitions="130,*" ColumnSpacing="8">
-            <TextBlock x:Name="LblDeinterlace" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-            <ComboBox x:Name="DeinterlaceComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
-              <ComboBoxItem x:Name="DeintNoneItem" Tag="none" />
-              <ComboBoxItem x:Name="DeintVivtcItem" Tag="vivtc" />
-              <ComboBoxItem x:Name="DeintBwdifItem" Tag="bwdif" />
-              <ComboBoxItem x:Name="DeintQtgmcItem" Tag="qtgmc" />
-            </ComboBox>
-          </Grid>
+            <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
-          <Grid ColumnDefinitions="130,*" ColumnSpacing="8">
-            <TextBlock x:Name="LblAa" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-            <ComboBox x:Name="AaComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
-              <ComboBoxItem x:Name="AaNoneItem" Tag="none" />
-              <ComboBoxItem x:Name="AaEedi3Item" Tag="eedi3" />
-              <ComboBoxItem x:Name="AaNnedi3Item" Tag="nnedi3" />
-            </ComboBox>
-          </Grid>
+            <Grid ColumnDefinitions="132,*" ColumnSpacing="10">
+              <TextBlock x:Name="LblDeinterlace" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+              <ComboBox x:Name="DeinterlaceComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
+                <ComboBoxItem x:Name="DeintNoneItem" Tag="none" />
+                <ComboBoxItem x:Name="DeintVivtcItem" Tag="vivtc" />
+                <ComboBoxItem x:Name="DeintBwdifItem" Tag="bwdif" />
+                <ComboBoxItem x:Name="DeintQtgmcItem" Tag="qtgmc" />
+              </ComboBox>
+            </Grid>
 
-          <Grid ColumnDefinitions="130,*" ColumnSpacing="8">
-            <TextBlock x:Name="LblDeband" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
-            <ComboBox x:Name="DebandComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
-              <ComboBoxItem x:Name="DebandNoneItem" Tag="none" />
-              <ComboBoxItem x:Name="DebandF3kdbItem" Tag="f3k_deband" />
-              <ComboBoxItem x:Name="DebandPlaceboItem" Tag="placebo" />
-            </ComboBox>
-          </Grid>
+            <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
-          <StackPanel Spacing="4">
-            <TextBlock x:Name="LblPreview" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+            <Grid ColumnDefinitions="132,*" ColumnSpacing="10">
+              <TextBlock x:Name="LblAa" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+              <ComboBox x:Name="AaComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
+                <ComboBoxItem x:Name="AaNoneItem" Tag="none" />
+                <ComboBoxItem x:Name="AaEedi3Item" Tag="eedi3" />
+                <ComboBoxItem x:Name="AaNnedi3Item" Tag="nnedi3" />
+              </ComboBox>
+            </Grid>
+
+            <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+            <Grid ColumnDefinitions="132,*" ColumnSpacing="10">
+              <TextBlock x:Name="LblDeband" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+              <ComboBox x:Name="DebandComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnOptionChanged">
+                <ComboBoxItem x:Name="DebandNoneItem" Tag="none" />
+                <ComboBoxItem x:Name="DebandF3kdbItem" Tag="f3k_deband" />
+                <ComboBoxItem x:Name="DebandPlaceboItem" Tag="placebo" />
+              </ComboBox>
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <Border Classes="studioCard">
+          <StackPanel Spacing="6">
+            <TextBlock x:Name="LblPreview" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource SubtleTextBrush}" />
             <TextBox x:Name="PreviewCodeBox"
                      IsReadOnly="True"
                      AcceptsReturn="True"
                      FontFamily="{StaticResource AppMonoFont}"
                      FontSize="11.5"
-                     MinHeight="130"
-                     MaxHeight="200"
+                     MinHeight="132"
+                     MaxHeight="210"
                      TextWrapping="Wrap" />
           </StackPanel>
-        </StackPanel>
-      </ScrollViewer>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
 
-      <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-        <Button x:Name="CancelBtn" Grid.Column="1" MinWidth="84" IsCancel="True" Click="OnCancelClicked" />
-        <Button x:Name="ApplyBtn" Grid.Column="2" Classes="accent" MinWidth="120" IsDefault="True" Click="OnApplyClicked" />
+    <!-- Sticky Dialog Footer -->
+    <Border Grid.Row="2"
+            Background="{DynamicResource CardAltBrush}"
+            BorderBrush="{DynamicResource BorderSubtleBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="16,10">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+        <Button x:Name="CancelBtn" Grid.Column="1" Classes="subtle" MinWidth="84" IsCancel="True" Click="OnCancelClicked" />
+        <Button x:Name="ApplyBtn" Grid.Column="2" Classes="accentPrimary" MinWidth="124" IsDefault="True" Click="OnApplyClicked" />
       </Grid>
-    </Grid>
-  </Border>
+    </Border>
+  </Grid>
 </Window>
