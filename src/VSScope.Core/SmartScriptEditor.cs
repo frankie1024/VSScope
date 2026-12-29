@@ -881,11 +881,7 @@ public static partial class SmartScriptEditor
         var target = ResolveOutputTarget(currentScript, outputIndex);
         var usesInputVar = rawLines.Any(static l => l.Contains("{var}", StringComparison.Ordinal));
         var appendOutput = false;
-        if (usesInputVar)
-        {
-            addedImport |= EnsureBaseClipIfMissing(lines, ref target, out appendOutput);
-        }
-        else if (!target.FoundSetOutput)
+        if (!target.FoundSetOutput)
         {
             while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[^1]))
             {
@@ -2021,7 +2017,17 @@ public static partial class SmartScriptEditor
         var added = false;
         if (lines.Count == 1 && string.IsNullOrWhiteSpace(lines[0])) lines.Clear();
 
-        var hasCore = lines.Any(static l => Regex.IsMatch(l, @"^core\s*="));
+        var hasCore = lines.Any(static l =>
+            Regex.IsMatch(l, @"^[ \t]*core\s*=")
+            || (FromImportRegex().Match(l) is { Success: true } fm
+                && fm.Groups["names"].Value
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Any(static item =>
+                    {
+                        var asIdx = item.IndexOf(" as ", StringComparison.Ordinal);
+                        var bound = asIdx >= 0 ? item[(asIdx + 4)..].Trim() : item;
+                        return string.Equals(bound, "core", StringComparison.Ordinal);
+                    })));
         var hasVs = false;
         foreach (var line in lines)
         {

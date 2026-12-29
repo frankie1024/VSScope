@@ -3221,7 +3221,7 @@ public sealed partial class MainWindow : AppWindow
     private void ApplySnippetToActiveScript(UserSnippet snippet)
     {
         var caretLine = ActiveEditor.TextArea.Caret.Line;
-        var res = UserLibraryStore.ApplySnippet(_activeDoc.Content, snippet, insertAtLineNumber: caretLine, isChinese: L.IsZh, includeGuideComment: true);
+        var res = UserLibraryStore.ApplySnippet(_activeDoc.Content, snippet, insertAtLineNumber: caretLine, isChinese: L.IsZh, includeGuideComment: false);
         var displayName = L.IsZh && !string.IsNullOrWhiteSpace(snippet.NameZh) ? snippet.NameZh : snippet.Name;
         var isSourceSnippet = string.Equals(snippet.Category, "Source", StringComparison.OrdinalIgnoreCase)
             || SmartScriptEditor.IsSourceLoaderTemplate(snippet.Code);

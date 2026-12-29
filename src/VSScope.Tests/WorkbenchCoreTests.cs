@@ -2191,6 +2191,25 @@ public sealed class WorkbenchCoreTests
         Assert.Equal("src", switchedLit.ResolvedVariableName);
         Assert.Contains("src = core.lsmas.LWLibavSource(file)", switchedLit.UpdatedScript);
 
+        // 4. Cleanliness: inserting filters onto a blank script or a `from vstools import core` JET script
+        // must NEVER inject dummy BlankClip or conflicting `import vapoursynth as vs` / `core = vs.core`
+        var nlmSnippet = UserLibraryStore.BuiltInSnippets.Single(static s => s.Id == "builtin-denoise-nlm-light");
+        var nlmOnBlank = UserLibraryStore.ApplySnippet(string.Empty, nlmSnippet, insertAtLineNumber: 1, includeGuideComment: false);
+        Assert.DoesNotContain("BlankClip", nlmOnBlank.UpdatedScript);
+        Assert.DoesNotContain("import vapoursynth", nlmOnBlank.UpdatedScript);
+        Assert.DoesNotContain("core = vs.core", nlmOnBlank.UpdatedScript);
+        Assert.Contains("from vsdenoise import nl_means", nlmOnBlank.UpdatedScript);
+        Assert.Contains("nr16 = nl_means(clip, h=0.8, tr=1)", nlmOnBlank.UpdatedScript);
+
+        var cropSnippet = UserLibraryStore.BuiltInSnippets.Single(static s => s.Id == "builtin-crop");
+        const string jetCoreScript = "from vstools import core\nfrom vssource import BestSource\n\nsrc = BestSource.source(r\"a.mkv\", bits=16)\nsrc.set_output()\n";
+        var cropOnJet = UserLibraryStore.ApplySnippet(jetCoreScript, cropSnippet, insertAtLineNumber: 5, includeGuideComment: false);
+        Assert.DoesNotContain("BlankClip", cropOnJet.UpdatedScript);
+        Assert.DoesNotContain("import vapoursynth", cropOnJet.UpdatedScript);
+        Assert.DoesNotContain("core = vs.core", cropOnJet.UpdatedScript);
+        Assert.Contains("cropped = core.std.Crop(src, top=0, bottom=0, left=0, right=0)", cropOnJet.UpdatedScript);
+        Assert.Contains("cropped.set_output()", cropOnJet.UpdatedScript);
+
         // IndexProgressParser handles BestSource, L-SMASH, and FFMS2 progress lines without capturing normal logs
         Assert.True(IndexProgressParser.TryParse("__VSSCOPE_PROGRESS__|42|VideoSource track #0 index progress 42%", out var bsPct, out var bsDetail));
         Assert.Equal(42, bsPct);
