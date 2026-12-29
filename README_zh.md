@@ -23,21 +23,21 @@
 
 ---
 
-**VSScope** 是一款专为 **VapourSynth 滤镜开发、BDRip / 动漫压制、HDR 调校与逐帧画质验收** 打造的独立桌面工作台。它将现代化多标签 `.vpy` 编辑器、严格直出 **Vulkan 1.3+** 硬件预览管线，以及完整的 **A/B 画质对比与诊断工具集**（`PSNR` / `SSIM` / `CAMBI` 色带扫描、自动对齐、黑边与脏边诊断、分段 Scening、`slow.pics` 一键上传）融为一体，开箱即用。
+**VSScope** 是一款面向 VapourSynth 滤镜开发、BDRip / 动漫压制、HDR 调校与逐帧画质验收的独立桌面工作台。它整合了多标签 `.vpy` 编辑器、严格直出 Vulkan 1.3+ 硬件预览管线，以及 A/B 画质对比与诊断工具集（`PSNR` / `SSIM` / `CAMBI` 色带扫描、自动对齐、黑边与脏边诊断、分段 Scening 与 `slow.pics` 一键上传）。
 
 ---
 
 ## ✨ 为什么选择 VSScope？
 
-传统 VapourSynth 压制流程往往需要在老旧编辑器（`vsedit`）、独立 Python/Qt 预览器（`vspreview` / `vsview`）以及各种手动截图/对齐/上传脚本之间反复切换。**VSScope** 用一套原生高性能工作台解决全部痛点：
+传统 VapourSynth 压制流程往往需要在老旧编辑器（`vsedit`）、独立 Python/Qt 预览器（`vspreview` / `vsview`）以及各种手动截图/对齐/上传脚本之间反复切换。**VSScope** 将这些环节整合到同一套原生桌面工具中：
 
 | 常见痛点 | VSScope 的解决方案 |
 | --- | --- |
-| **滤镜崩溃连带编辑器闪退、脚本丢失** | **双进程完全隔离架构**：原生 UI（.NET 10 Avalonia）与独立 Rust `VSCore` Worker（`VSScript4` / `VSAPI 4.3` / `VSVulkan4`）分离运行。滤镜崩溃或重计算绝不卡死界面，关闭标签页即干净中止求值。 |
+| **滤镜崩溃连带编辑器闪退、脚本丢失** | **双进程隔离架构**：原生 UI（.NET 10 Avalonia）与独立 Rust `VSCore` Worker（`VSScript4` / `VSAPI 4.3` / `VSVulkan4`）分离运行。滤镜崩溃或重计算不会卡死界面，关闭标签页即干净中止求值。 |
 | **色彩映射不准、HDR 预览发灰** | **Vulkan 1.3+ 严格直出管线**：逐帧解析 `_Matrix` / `_Range` / `_Transfer` / `_Primaries` / `_ChromaLocation` / `_SAR`，内置 HDR10 PQ/HLG 色调映射（`BT.2390` / `Mobius` / `Reinhard` / `Clip` / `Nit Map`）与 Dolby Vision RPU/P5 检测。 |
 | **A/B 对比繁琐、不同步、对齐费时** | **GPU 卷帘 / 并排 / 差异（绝对值、有符号、热力图）/ 闪烁对比**，支持显存帧定格（Snapshot Pin）、按住 `Tab` 瞬切、按住 `Z` 双画面像素放大镜，以及时空 **Auto-Align 自动对齐**（`ΔB` 帧偏移 + 亚像素位移，一键写入脚本）。 |
 | **找烂帧、查色带、切段、传 `slow.pics` 麻烦** | 内置 **`PSNR` / `SSIM` / `CAMBI`** 烂帧与色带扫描、36 帧**黑边/可变边/脏边/交错/锯齿自动诊断**、多格式 **Scening 分段**（`qpfile` / Aegisub / `replace_ranges` / x264 / x265 / Av1an Zones），以及一键导出 **离线 HTML 对比页 / PNG 对比包 / `slow.pics`**。 |
-| **Qt / .NET / Python 依赖地狱** | **自包含 PyPI Wheel**（`pip install vsscope`）与**免安装桌面绿色包**均内置运行时，零冗余重依赖，自动继承当前 `venv` / `uv` 虚拟环境。 |
+| **Qt / .NET / Python 依赖地狱** | **自包含 PyPI Wheel**（`pip install vsscope`）与**免安装桌面绿色包**均内置运行时，无重型 Python 依赖，自动继承当前 `venv` / `uv` 虚拟环境。 |
 
 ---
 
@@ -66,7 +66,7 @@ uv tool install vsscope
 ### VapourSynth 运行时与现代滤镜生态 (`vsjetpack`)
 
 - **必需运行时**：[VapourSynth](https://www.vapoursynth.com/) R65+（推荐使用 `pip install vapoursynth` 安装 **R74–R82+** 以支持 `VSVulkan4`）。
-- **推荐现代滤镜与源滤镜栈**：现代 VapourSynth 生态已通过 PyPI 上的 **`vsjetpack`** 分发（替代旧版 `vsrepo`）：
+- **推荐滤镜与源滤镜栈**：现代 VapourSynth 生态已通过 PyPI 上的 `vsjetpack` 分发（替代旧版 `vsrepo`）：
 
 ```bash
 pip install "vsscope[jet]"          # 安装 VSScope + 核心 vsjetpack
@@ -81,32 +81,32 @@ pip install "vsjetpack[full]"       # 安装完整 JET 滤镜套件（降噪/去
 ## 🔥 核心特性
 
 ### ⚡ 进程隔离引擎与 Vulkan 1.3+ 直出预览
-- **跨厂商 GPU 加速**：兼容 NVIDIA / AMD / Intel 显卡，零拷贝外部表面直出呈现，异常环境下自动无缝回退共享内存管线。
-- **像素级检视工具**：可选缩放核（`Auto` / `Nearest Neighbor` / `Bilinear`）、自定义缩放百分比、按住 `Z` 呼出高精度**像素放大镜**（对比模式下支持 `M` 切换双画面 `A|B` 放大镜）、`8×8`–`64×64` 宏块/CTU 网格叠加，以及无损临时 `FrameInfo` HUD 浮层。
-- **原生位深平面与直方图**：动态分离检视 YUV / RGB 单平面、**2×2 GPU 四分平面视图**，以及实时**原生位深直方图 HUD**（亮度 / 全平面、线性 / 对数刻度、TV Range 溢出统计）。
+- **跨厂商 GPU 加速**：兼容 NVIDIA / AMD / Intel 显卡，零拷贝外部表面直出呈现，异常环境下自动回退至共享内存管线。
+- **像素级检视工具**：可选缩放核（`Auto` / `Nearest Neighbor` / `Bilinear`）、自定义缩放百分比、按住 `Z` 呼出高精度像素放大镜（对比模式下支持 `M` 切换双画面 `A|B` 放大镜）、`8×8`–`64×64` 宏块/CTU 网格叠加，以及无损临时 `FrameInfo` HUD 浮层。
+- **原生位深平面与直方图**：动态分离检视 YUV / RGB 单平面、2×2 GPU 四分平面视图，以及实时原生位深直方图 HUD（亮度 / 全平面、线性 / 对数刻度、TV Range 溢出统计）。
 
 ### 🎨 精准色彩管理、HDR 与 Alpha 通道
 - **完整色度元数据支持**：覆盖 SD BT.601、1080p SDR BT.709 与 UHD 4K HDR10 PQ/HLG，按帧读取 H.273 / VSAPI 4 帧属性。
-- **交互式 HDR 色调映射**：实时切换 `BT.2390` / `Mobius` / `Reinhard` / `Clip` / **`Nit Map`（亮度热图）**，自动识别 **Dolby Vision RPU / Profile 5**。
-- **暗部与瑕疵辅助检视**：可调增益的 `ShadowBoost`（暗部提亮）与 `EdgeHighlight`（边缘增强），以及 **4 模式 GPU Alpha 通道**检视。
+- **交互式 HDR 色调映射**：实时切换 `BT.2390` / `Mobius` / `Reinhard` / `Clip` / `Nit Map`（亮度热图），自动识别 Dolby Vision RPU / Profile 5。
+- **暗部与瑕疵辅助检视**：可调增益的 `ShadowBoost`（暗部提亮）与 `EdgeHighlight`（边缘增强），以及 4 模式 GPU Alpha 通道检视。
 
 ### 🔍 专业 A/B 对比、画质指标与智能诊断
-- **实时 GPU 对比模式**：**卷帘（Wipe）**、**并排（Side-by-Side）**、**差异（绝对值 / 有符号 / 热力图）**、**闪烁（Blink）**，支持显存快照定格（Pin）、按住 `Tab` 瞬切以及多输出同步模式（按帧 / 按时间 / 独立）。
+- **实时 GPU 对比模式**：卷帘（Wipe）、并排（Side-by-Side）、差异（绝对值 / 有符号 / 热力图）、闪烁（Blink），支持显存快照定格（Pin）、按住 `Tab` 瞬切以及多输出同步模式（按帧 / 按时间 / 独立）。
 - **时空自动对齐（Auto-Align）**：自动计算两路视频的帧偏移（`ΔB`）与亚像素空间位移，支持一键应用到脚本或复制代码片段。
-- **烂帧与色带扫描**：内置 **`PSNR` / `SSIM`**（支持 A vs B 或直接选取外部成品视频）及 Netflix **`CAMBI`** 色带扫描（可配置 `30f`–`240f` 采样数），快速定位画质最差帧。
+- **烂帧与色带扫描**：内置 `PSNR` / `SSIM`（支持 A vs B 或直接选取外部成品视频）及 Netflix `CAMBI` 色带扫描（可配置 `30f`–`240f` 采样数），快速定位画质最差帧。
 - **交互裁边与 36 帧自动诊断**：支持四边拖拽裁切（自动生成 `std.Crop` / `std.CropAbs` 并智能合并上游裁边），内置 36 帧全自动诊断：检测黑边、可变黑边、Y/U/V 脏边、交错/拉丝（给出 `vivtc`/`bwdif` 建议）与斜线锯齿（给出 AA 抗锯齿建议）。
 
 ### 🎬 章节、帧属性、分段 Scening 与对比图导出
 - **语义化 FrameProps 面板**：按类别结构化解析 H.273 / VSAPI 4 帧属性，自动高亮拉丝（Combing）与场景切点标记。
 - **章节与原盘拼接点**：支持 OGM 章节导入/导出、自动提取 MKV/MP4 内嵌章节（`ffprobe`），以及蓝光原盘 `.mpls` PlayItem 拼接点检测。
-- **带标签分段 Scening**：快捷键 `I` / `O` 快速打点，支持多格式导入导出：**`qpfile`**、**Aegisub Keyframes**、**`replace_ranges`**、**x264/x265 Zones** 与 **Av1an Zones**。
-- **对比篮与 `slow.pics` 导出**：跨重启持久保存书签帧（连拖拽的视频和未保存草稿也保留），支持智能抽帧、自定义命名模板、静默截图（`S` / `Ctrl+S`），以及一键导出**离线交互 HTML 对比包**、**PNG 对比图集**或直传 **`slow.pics`**。
+- **带标签分段 Scening**：快捷键 `I` / `O` 快速打点，支持多格式导入导出：`qpfile`、Aegisub Keyframes、`replace_ranges`、x264/x265 Zones 与 Av1an Zones。
+- **对比篮与 `slow.pics` 导出**：跨重启持久保存书签帧（连拖拽的视频和未保存草稿也保留），支持智能抽帧、自定义命名模板、静默截图（`S` / `Ctrl+S`），以及一键导出离线交互 HTML 对比包、PNG 对比图集或直传 `slow.pics`。
 
 ### ✍️ 高效压制脚本 IDE（兼容 `vsview` / `vspreview`）
-- **无缝兼容现有脚本**：内置 `vsview` / `vspreview` 兼容层（按数字键 `0`–`9` 瞬切多路输出），老脚本无需改写即可直接预览。
+- **兼容现有脚本**：内置 `vsview` / `vspreview` 兼容层（按数字键 `0`–`9` 瞬切多路输出），老脚本无需改写即可直接预览。
 - **滤镜链节点条**：按下 `Shift+F5` 即可粘性预览滤镜链中任意中间节点，一键对比滤镜处理前后效果。
-- **丝滑编辑体验**：Chrome 风格多标签栏、左右分屏对比编辑（自动换行）、拖入媒体或裸流（`.mkv`, `.mp4`, `.m2ts`, `.avc`, `.hevc`, `.264`, `.265`, `.dgi`, `.d2v`, `.mpls` 及图片）自动生成极简可压制 `.vpy` 草稿（`lsmas` → `bs` → `ffms2`）。
-- **智能补全与生态联动**：实时 `VSAPI` + Python 语法诊断、可选参数签名提示条、第三方 Python 包补全 / 悬停文档 / `F12` 跳转定义（支持 Jedi 或标准库反射）、分类 JET 3.0 代码片段与用户模板库、中英双语界面，以及 Windows 端 `F9` 压制前检查 + **FlowEncode** 一键联调。
+- **多标签编辑与拖放**：Chrome 风格多标签栏、左右分屏对比编辑（自动换行）、拖入媒体或裸流（`.mkv`, `.mp4`, `.m2ts`, `.avc`, `.hevc`, `.264`, `.265`, `.dgi`, `.d2v`, `.mpls` 及图片）自动生成可直接压制的 `.vpy` 草稿（`lsmas` → `bs` → `ffms2`）。
+- **智能补全与生态联动**：实时 `VSAPI` + Python 语法诊断、可选参数签名提示条、第三方 Python 包补全 / 悬停文档 / `F12` 跳转定义（支持 Jedi 或标准库反射）、分类 JET 3.0 代码片段与用户模板库、中英双语界面，以及 Windows 端 `F9` 压制前检查 + FlowEncode 一键联调。
 
 ---
 

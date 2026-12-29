@@ -23,13 +23,13 @@
 
 ---
 
-**VSScope** is a standalone, high-performance workbench built for **VapourSynth** filtering, **BDRip / anime / HDR encoding**, and **frame-accurate video quality inspection**. It unifies a modern multi-tab `.vpy` script IDE, a strict direct-output **Vulkan 1.3+** previewer, and a full **A/B comparison & diagnostics suite** (`PSNR`, `SSIM`, `CAMBI`, auto-align, border/artifact diagnosis, scening, and `slow.pics` export) into one fast, zero-dependency-hell desktop app.
+**VSScope** is a standalone desktop workbench for VapourSynth filtering, BDRip / anime / HDR encoding, and frame-accurate video quality inspection. It combines a multi-tab `.vpy` script IDE, a strict direct-output Vulkan 1.3+ previewer, and an A/B comparison and diagnostics suite (`PSNR`, `SSIM`, `CAMBI`, auto-align, border/artifact diagnosis, scening, and `slow.pics` export) in one self-contained app.
 
 ---
 
 ## ✨ Why VSScope?
 
-Traditional VapourSynth workflows often require juggling a legacy script editor (`vsedit`), a separate Python/Qt previewer (`vspreview` / `vsview`), and external scripts for alignment, metrics, and `slow.pics` uploads. **VSScope** replaces the entire stack with a unified native pipeline:
+Traditional VapourSynth workflows often require juggling a legacy script editor (`vsedit`), a separate Python/Qt previewer (`vspreview` / `vsview`), and external scripts for alignment, metrics, and `slow.pics` uploads. **VSScope** replaces that stack with a single native pipeline:
 
 | Pain Point | How VSScope Solves It |
 | --- | --- |
@@ -37,7 +37,7 @@ Traditional VapourSynth workflows often require juggling a legacy script editor 
 | **Inaccurate color / washed-out HDR preview** | **Direct-output Vulkan 1.3+ GPU pipeline** with per-frame `_Matrix` / `_Range` / `_Transfer` / `_Primaries` / `_ChromaLocation` / `_SAR` handling, HDR10 PQ/HLG tone mapping (`BT.2390`, `Mobius`, `Reinhard`, `Clip`, `Nit Map`), and Dolby Vision RPU/P5 detection. |
 | **Slow, manual A/B comparison & frame alignment** | **GPU-accelerated Wipe, Side-by-Side, Difference (Abs / Signed / Heatmap) & Blink** modes, VRAM Snapshot Pin, hold-`Tab` instant flip, hold-`Z` Dual A\|B pixel loupe, and spatiotemporal **Auto-Align** (`ΔB` + subpixel shift). |
 | **Tedious QA, scening & `slow.pics` prep** | Built-in **PSNR / SSIM / CAMBI** worst-frame & banding scanner, 36-frame **border / dirty-edge / combing / aliasing auto-diagnosis**, multi-format **Scening** (`qpfile`, Aegisub, `replace_ranges`, x264/x265/Av1an Zones), and one-click **offline HTML / PNG pack / `slow.pics`** export. |
-| **Qt / .NET / Python environment conflicts** | Self-contained **PyPI wheel** (`pip install vsscope`) and portable **Desktop archives** bundle the runtime with zero heavy Python dependencies and auto-inherit your active `venv` / `uv` environment. |
+| **Qt / .NET / Python environment conflicts** | Self-contained **PyPI wheel** (`pip install vsscope`) and portable **Desktop archives** bundle the runtime with no heavy Python dependencies and auto-inherit your active `venv` / `uv` environment. |
 
 ---
 
@@ -53,7 +53,7 @@ pip install vsscope
 uv tool install vsscope
 ```
 
-Run `vsscope` directly from your terminal. The wheel bundles all native binaries — **no .NET SDK or Qt install required** — and automatically inherits your active virtual environment.
+Run `vsscope` directly from your terminal. The wheel bundles all native binaries (no .NET SDK or Qt install required) and automatically inherits your active virtual environment.
 
 ### Option 2 — Portable Desktop Package *(Recommended for Windows Explorer & FlowEncode)*
 
@@ -66,7 +66,7 @@ Run `vsscope` directly from your terminal. The wheel bundles all native binaries
 ### VapourSynth & Modern Filter Stack (`vsjetpack`)
 
 - **Required runtime**: [VapourSynth](https://www.vapoursynth.com/) R65+ (**R74–R82+** via `pip install vapoursynth` recommended for `VSVulkan4`).
-- **Recommended modern filter & source stack**: Modern VapourSynth source indexers and filter suites are distributed on PyPI via **`vsjetpack`** *(replacing legacy `vsrepo`)*:
+- **Recommended filter & source stack**: Modern VapourSynth source indexers and filter suites are distributed on PyPI via `vsjetpack` *(replacing legacy `vsrepo`)*:
 
 ```bash
 pip install "vsscope[jet]"          # VSScope + core vsjetpack
@@ -82,31 +82,31 @@ Standalone C/C++ plugins not bundled by `vsjetpack` can be placed in your Vapour
 
 ### ⚡ Isolated Engine & Vulkan 1.3+ Direct-Output Preview
 - **Cross-Vendor GPU Pipeline**: Works across NVIDIA, AMD, and Intel GPUs with zero-copy external surface presentation and automatic shared-memory fallback.
-- **Pixel-Exact Inspection**: Configurable scaling kernel (`Auto` / `Nearest Neighbor` / `Bilinear`), custom zoom `%`, hold-`Z` precision **Pixel Loupe** (with Dual `A|B` split loupe), `8×8`–`64×64` macroblock/CTU grid overlay, and a non-destructive `FrameInfo` HUD overlay.
-- **Native-Bit-Depth Plane & Histogram Analysis**: Dynamic YUV/RGB plane isolation, **2×2 GPU Split Planes**, and real-time **Histogram HUD** (Luma / All-Planes, Linear / Log, TV-range clipping statistics).
+- **Pixel-Exact Inspection**: Configurable scaling kernel (`Auto` / `Nearest Neighbor` / `Bilinear`), custom zoom `%`, hold-`Z` precision Pixel Loupe (with Dual `A|B` split loupe), `8×8`–`64×64` macroblock/CTU grid overlay, and a non-destructive `FrameInfo` HUD overlay.
+- **Native-Bit-Depth Plane & Histogram Analysis**: Dynamic YUV/RGB plane isolation, 2×2 GPU Split Planes, and real-time Histogram HUD (Luma / All-Planes, Linear / Log, TV-range clipping statistics).
 
 ### 🎨 Color-Accurate HDR, Dolby Vision & Alpha
 - **Full Colorimetry Compliance**: Per-frame H.273 / VapourSynth API 4 metadata decoding across SD BT.601, 1080p SDR BT.709, and UHD 4K HDR10 PQ/HLG.
-- **Interactive HDR Tone Mapping**: Switch instantly between `BT.2390`, `Mobius`, `Reinhard`, `Clip`, and **`Nit Map`** visualization, with automatic **Dolby Vision RPU / Profile 5** detection.
-- **Visual Artifact Helpers**: Adjustable `ShadowBoost` and `EdgeHighlight` gain for exposing dark-scene banding/blocking, plus **4-mode GPU Alpha** inspection.
+- **Interactive HDR Tone Mapping**: Switch instantly between `BT.2390`, `Mobius`, `Reinhard`, `Clip`, and `Nit Map` visualization, with automatic Dolby Vision RPU / Profile 5 detection.
+- **Visual Artifact Helpers**: Adjustable `ShadowBoost` and `EdgeHighlight` gain for exposing dark-scene banding/blocking, plus 4-mode GPU Alpha inspection.
 
 ### 🔍 Pro A/B Comparison, Metrics & Auto-Diagnosis
-- **Real-Time GPU Comparison**: **Wipe** (draggable divider), **Side-by-Side**, **Difference** (`Absolute` / `Signed` / `Heatmap`), **Blink**, VRAM **Snapshot Pin**, instant hold-`Tab` A/B flip, and flexible output sync modes (`Frame` / `Time` / `Independent`).
-- **Spatiotemporal Auto-Align**: Automatically detects frame offset (`ΔB`) and subpixel spatial shift — apply directly to your script or copy the snippet in one click.
-- **Worst-Frame & Banding Scanner**: Run `PSNR` / `SSIM` (A vs B, or against any external video file) and Netflix **`CAMBI`** banding scans with configurable sampling (`30f`–`240f`) to jump straight to problem frames.
+- **Real-Time GPU Comparison**: Wipe (draggable divider), Side-by-Side, Difference (`Absolute` / `Signed` / `Heatmap`), Blink, VRAM Snapshot Pin, instant hold-`Tab` A/B flip, and output sync modes (`Frame` / `Time` / `Independent`).
+- **Spatiotemporal Auto-Align**: Automatically detects frame offset (`ΔB`) and subpixel spatial shift, with one-click script apply or snippet copy.
+- **Worst-Frame & Banding Scanner**: Run `PSNR` / `SSIM` (A vs B, or against any external video file) and Netflix `CAMBI` banding scans with configurable sampling (`30f`–`240f`) to jump straight to problem frames.
 - **Interactive Crop & 36-Frame Auto-Diagnosis**: Draggable 4-edge crop (`std.Crop` / `std.CropAbs` with smart upstream crop accumulation) + automatic detection of black bars, variable borders, Y/U/V dirty edge lines, interlacing/combing (`vivtc`/`bwdif` hints), and diagonal aliasing (AA hints).
 
 ### 🎬 Chapters, FrameProps, Scening & Comparison Export
 - **Semantic FrameProps**: Categorized H.273 / VSAPI 4 frame property viewer with combing and scene-cut highlights.
 - **Chapters & Blu-ray Seams**: OGM chapter import/export, automatic MKV/MP4 embedded chapter extraction (`ffprobe`), and Blu-ray `.mpls` PlayItem seam detection.
-- **Labeled Scening**: Mark In/Out ranges (`I` / `O`) and import/export directly to **`qpfile`**, **Aegisub keyframes**, **`replace_ranges`**, **x264/x265 Zones**, and **Av1an Zones**.
-- **Comparison Basket & `slow.pics`**: Bookmark frames persistently across restarts (even for dragged media or unsaved drafts), auto-sample representative frames, customize naming templates, capture silent PNG snapshots (`S` / `Ctrl+S`), and export to **Offline HTML Comparator**, **PNG Pack**, or **`slow.pics`** directly.
+- **Labeled Scening**: Mark In/Out ranges (`I` / `O`) and import/export directly to `qpfile`, Aegisub keyframes, `replace_ranges`, x264/x265 Zones, and Av1an Zones.
+- **Comparison Basket & `slow.pics`**: Bookmark frames persistently across restarts (even for dragged media or unsaved drafts), auto-sample representative frames, customize naming templates, capture silent PNG snapshots (`S` / `Ctrl+S`), and export to Offline HTML Comparator, PNG Pack, or `slow.pics` directly.
 
 ### ✍️ Fast Encoding IDE (`vsview` / `vspreview` Compatible)
-- **Drop-In Compatibility**: Built-in `vsview` / `vspreview` shims (`0`–`9` instant output switching) — open existing scripts with zero modification.
+- **Drop-In Compatibility**: Built-in `vsview` / `vspreview` shims (`0`–`9` instant output switching) so existing scripts open without modification.
 - **Filter-Chain Node Strip**: Press `Shift+F5` for sticky intermediate node preview and instant before/after A/B comparison at any stage of your filter chain.
-- **Smart Authoring**: Chrome-style multi-tab bar, side-by-side split editor with auto word-wrap, drag-and-drop media/raw streams (`.mkv`, `.mp4`, `.m2ts`, `.avc`, `.hevc`, `.264`, `.265`, `.dgi`, `.d2v`, `.mpls`, images) generating clean encode-ready `.vpy` drafts (`lsmas` → `bs` → `ffms2`).
-- **IntelliSense & Ecosystem**: Live `VSAPI` + Python diagnostics, toggleable parameter signature help, third-party package completion / hover docs / `F12` Go to Definition (Jedi or stdlib `importlib`/`inspect`), categorized JET 3.0 snippets & user template library, bilingual **EN / 中文** UI, and Windows `F9` encode preflight + **FlowEncode** handoff.
+- **Multi-Tab Editor & Drag-and-Drop**: Chrome-style multi-tab bar, side-by-side split editor with auto word-wrap, drag-and-drop media/raw streams (`.mkv`, `.mp4`, `.m2ts`, `.avc`, `.hevc`, `.264`, `.265`, `.dgi`, `.d2v`, `.mpls`, images) generating encode-ready `.vpy` drafts (`lsmas` → `bs` → `ffms2`).
+- **IntelliSense & Ecosystem**: Live `VSAPI` + Python diagnostics, toggleable parameter signature help, third-party package completion / hover docs / `F12` Go to Definition (Jedi or stdlib `importlib`/`inspect`), categorized JET 3.0 snippets & user template library, bilingual EN / 中文 UI, and Windows `F9` encode preflight + FlowEncode handoff.
 
 ---
 
