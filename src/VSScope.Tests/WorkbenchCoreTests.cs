@@ -2178,11 +2178,18 @@ public sealed class WorkbenchCoreTests
         Assert.Contains("from vssource import BestSource", customOnBlank.UpdatedScript);
         Assert.Contains("src = BestSource.source(r\"video.mkv\", bits=16)", customOnBlank.UpdatedScript);
 
-        var customStandalone = new UserSnippet("custom-gen", "ColorBars", "{target} = core.std.BlankClip(width=320, height=180)", "bars");
+        var customStandalone = new UserSnippet("custom-gen", "ColorBars", "bars = core.std.BlankClip(width=320, height=180)");
         var standaloneOnBlank = UserLibraryStore.ApplySnippet(string.Empty, customStandalone, insertAtLineNumber: 1);
         Assert.DoesNotContain("width=1920", standaloneOnBlank.UpdatedScript);
         Assert.Contains("bars = core.std.BlankClip(width=320, height=180)", standaloneOnBlank.UpdatedScript);
         Assert.Contains("bars.set_output()", standaloneOnBlank.UpdatedScript);
+
+        // Literal-LHS custom source snippet (without {target}) still preserves existing variable name on in-place switch
+        var literalSrcSnippet = new UserSnippet("custom-lit-src", "Raw LSMAS", "vid = core.lsmas.LWLibavSource(r\"video.mkv\")");
+        var switchedLit = UserLibraryStore.ApplySnippet(singleSrcScript, literalSrcSnippet, insertAtLineNumber: 5);
+        Assert.True(switchedLit.UpdatedInPlace);
+        Assert.Equal("src", switchedLit.ResolvedVariableName);
+        Assert.Contains("src = core.lsmas.LWLibavSource(file)", switchedLit.UpdatedScript);
 
         // IndexProgressParser handles BestSource, L-SMASH, and FFMS2 progress lines without capturing normal logs
         Assert.True(IndexProgressParser.TryParse("__VSSCOPE_PROGRESS__|42|VideoSource track #0 index progress 42%", out var bsPct, out var bsDetail));

@@ -3223,7 +3223,9 @@ public sealed partial class MainWindow : AppWindow
         var caretLine = ActiveEditor.TextArea.Caret.Line;
         var res = UserLibraryStore.ApplySnippet(_activeDoc.Content, snippet, insertAtLineNumber: caretLine, isChinese: L.IsZh, includeGuideComment: true);
         var displayName = L.IsZh && !string.IsNullOrWhiteSpace(snippet.NameZh) ? snippet.NameZh : snippet.Name;
-        var msg = res.UpdatedInPlace && string.Equals(snippet.Category, "Source", StringComparison.OrdinalIgnoreCase)
+        var isSourceSnippet = string.Equals(snippet.Category, "Source", StringComparison.OrdinalIgnoreCase)
+            || SmartScriptEditor.IsSourceLoaderTemplate(snippet.Code);
+        var msg = res.UpdatedInPlace && isSourceSnippet
             ? L.T($"已将源滤镜切换为 '{displayName}' → '{res.ResolvedVariableName}'。", $"Switched source loader to '{displayName}' → '{res.ResolvedVariableName}'.")
             : L.T($"已插入片段 '{displayName}' → '{res.ResolvedVariableName}'。", $"Inserted snippet '{displayName}' → '{res.ResolvedVariableName}'.");
         ApplySmartEditResult(res, msg);

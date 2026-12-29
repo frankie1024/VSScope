@@ -925,6 +925,19 @@ public static partial class SmartScriptEditor
         var boundNames = CollectBoundIdentifiers(lines, oldVar);
         var targetVar = cleanDerived is not null ? ResolveUniqueVariableName(cleanDerived, boundNames) : oldVar;
 
+        if (!usesInputVar && cleanDerived is null && !rawLines.Any(static l => l.Contains("{target}", StringComparison.Ordinal)))
+        {
+            var lastAssignIdx = rawLines.FindLastIndex(static l => !string.IsNullOrWhiteSpace(l) && !l.TrimStart().StartsWith('#'));
+            if (lastAssignIdx >= 0)
+            {
+                var assign = AssignmentRegex().Match(rawLines[lastAssignIdx]);
+                if (assign.Success)
+                {
+                    targetVar = assign.Groups["var"].Value;
+                }
+            }
+        }
+
         if (cleanDerived is not null && !rawLines.Any(static l => l.Contains("{target}", StringComparison.Ordinal)))
         {
             var lastCodeIdx = rawLines.FindLastIndex(static l => !string.IsNullOrWhiteSpace(l) && !l.TrimStart().StartsWith('#'));
@@ -1000,6 +1013,26 @@ public static partial class SmartScriptEditor
         {
             var noop = ResolveOutputTarget(script ?? string.Empty, 0);
             return new SmartScriptEditResult(script ?? string.Empty, Math.Max(1, noop.SetOutputLineIndex), noop.VariableName, false, false);
+        }
+
+        // Normalize custom source snippets written with a literal LHS (e.g. `vid = core.bs.VideoSource(...)`)
+        // to `{target} = ...` so in-place replacement preserves the existing variable name cleanly.
+        if (!rawLines.Any(static l => l.Contains("{target}", StringComparison.Ordinal)))
+        {
+            var lastCodeIdx = rawLines.FindLastIndex(static l => !string.IsNullOrWhiteSpace(l) && !l.TrimStart().StartsWith('#'));
+            if (lastCodeIdx >= 0)
+            {
+                var assign = AssignmentRegex().Match(rawLines[lastCodeIdx]);
+                if (assign.Success)
+                {
+                    if (!IsValidIdentifier(derivedVar)) derivedVar = assign.Groups["var"].Value;
+                    rawLines[lastCodeIdx] = $"{assign.Groups["indent"].Value}{{target}} = {assign.Groups["rhs"].Value}";
+                }
+                else if (rawLines[lastCodeIdx].Length == rawLines[lastCodeIdx].TrimStart().Length)
+                {
+                    rawLines[lastCodeIdx] = "{target} = " + rawLines[lastCodeIdx];
+                }
+            }
         }
 
         var lineCountBefore = lines.Count;
