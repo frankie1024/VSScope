@@ -154,6 +154,9 @@ public sealed partial class PreviewWindow : Window
     private string _outputSyncMode = "frame";
     private bool _silentSnapshot;
     private string _snapshotTemplate = SnapshotPathHelper.DefaultTemplate;
+    private string _exportPngBitDepth = "auto";
+    private string _exportChromaKernel = "bicubic";
+    private bool _exportErrorDiffusionDither = true;
     private readonly Dictionary<int, uint> _outputLastFrames = [];
     private string _documentTitle = "script.vpy";
     private ComparisonNamingOptions _namingOptions = new(ComparisonNamingRule.DefaultTemplate);
@@ -184,7 +187,9 @@ public sealed partial class PreviewWindow : Window
     public event Action<int, RepairWizardOptions>? SmartRepairWizardRequested;
     public event Action<int, IReadOnlyList<SceneRange>>? SmartRangesRequested;
     public event Action<int, int, float, float>? SmartAlignmentRequested;
+    public event Action<int, uint, uint>? SmartUpscaleAlignRequested;
     public event Action<ComparisonNamingOptions>? NamingOptionsChanged;
+    public event Action<string, string, bool>? ExportOptionsChanged;
     public event Action<IReadOnlyList<string>>? FilesDropRequested;
     public event Action<string, string>? ErrorReported;
     public event Action<uint>? CurrentFrameChanged;
@@ -567,6 +572,8 @@ public sealed partial class PreviewWindow : Window
         CompareAlignUniformItem.Content = L.T("等比适应", "Fit Aspect");
         CompareAlignCenterItem.Content = L.T("1:1 居中", "1:1 Center");
         ToolTip.SetTip(CompareSizeAlignComboBox, L.T("不同分辨率/宽高比对齐方式", "Resolution mismatch alignment mode"));
+        CompareUpscaleAlignButton.Content = L.T("向上对齐 (EwaLanczosSharp)", "Upscale Align (EwaLanczosSharp)");
+        ToolTip.SetTip(CompareUpscaleAlignButton, L.T("将较低分辨率那一路通过 EwaLanczosSharp 向上对齐至高分辨率并写回脚本（避免下采样丢失细节）", "Insert EwaLanczosSharp upscale on the lower-resolution output in script to align without downscaling"));
         CompareAlignButton.Content = L.T("自动对齐", "Auto Align");
         ToolTip.SetTip(CompareAlignButton, L.T("自动检测时间偏移 ΔB 与亚像素位移", "Auto-detect temporal ΔB and subpixel spatial shift"));
         CompareApplyShiftButton.Content = L.T("写入脚本", "Apply to Script");
@@ -702,6 +709,9 @@ public sealed partial class PreviewWindow : Window
         _outputSyncMode = settings.OutputSyncMode;
         _silentSnapshot = settings.SilentSnapshot;
         _snapshotTemplate = settings.SnapshotTemplate;
+        _exportPngBitDepth = settings.ExportPngBitDepth;
+        _exportChromaKernel = settings.ExportChromaKernel;
+        _exportErrorDiffusionDither = settings.ExportErrorDiffusionDither;
         PreviewHost.SetDisplayScalingMode(settings.DisplayScalingMode);
         _namingOptions = new ComparisonNamingOptions(
             settings.ComparisonNameTemplate,
@@ -3409,7 +3419,10 @@ public sealed partial class PreviewWindow : Window
                 opts.MinSpacing,
                 excludeFrames,
                 opts.TimeSync,
-                cts.Token);
+                cts.Token,
+                opts.PictTypeScope,
+                opts.MotionCount,
+                opts.MaxIFramePct);
             if (_isClosing) return;
 
             _basketTimeSync = opts.TimeSync;
@@ -3458,21 +3471,39 @@ public sealed partial class PreviewWindow : Window
 
         var sourceName = _outputs.Count > 0 ? _outputs[0].Name : null;
         var encodeName = _outputs.Count > 1 ? _outputs[1].Name : null;
-        var dlg = new ComparisonExportWindow(_namingOptions, _documentTitle, sourceName, encodeName, _outputs, initialTimeSync: _basketTimeSync);
+        var dlg = new ComparisonExportWindow(
+            _namingOptions,
+            _documentTitle,
+            sourceName,
+            encodeName,
+            _outputs,
+            initialTimeSync: _basketTimeSync,
+            initialPngBitDepth: _exportPngBitDepth,
+            initialChromaKernel: _exportChromaKernel,
+            initialErrorDiffusionDither: _exportErrorDiffusionDither);
         await dlg.ShowDialog(this);
         if (dlg.Result is not { } req) return;
 
         _basketTimeSync = req.TimeSync;
         _namingOptions = req.Naming;
         NamingOptionsChanged?.Invoke(_namingOptions);
+        if (_exportPngBitDepth != req.PngBitDepth
+            || _exportChromaKernel != req.ExportChromaKernel
+            || _exportErrorDiffusionDither != req.ErrorDiffusionDither)
+        {
+            _exportPngBitDepth = req.PngBitDepth;
+            _exportChromaKernel = req.ExportChromaKernel;
+            _exportErrorDiffusionDither = req.ErrorDiffusionDither;
+            ExportOptionsChanged?.Invoke(_exportPngBitDepth, _exportChromaKernel, _exportErrorDiffusionDither);
+        }
 
         switch (req.Action)
         {
             case ComparisonExportAction.ExportPngPack:
-                await ExportBasketPngPackAsync(req.Naming, req.SelectedOutputIndices, req.ApplyCurrentView, req.BurnFrameInfo);
+                await ExportBasketPngPackAsync(req.Naming, req.SelectedOutputIndices, req.ApplyCurrentView, req.BurnFrameInfo, req.PngBitDepth, req.ExportChromaKernel, req.ErrorDiffusionDither);
                 break;
             case ComparisonExportAction.ExportOfflineHtml:
-                await ExportBasketOfflineHtmlAsync(req.Naming, req.HtmlMode, req.CollectionName, req.SelectedOutputIndices, req.ApplyCurrentView, req.BurnFrameInfo);
+                await ExportBasketOfflineHtmlAsync(req.Naming, req.HtmlMode, req.CollectionName, req.SelectedOutputIndices, req.ApplyCurrentView, req.BurnFrameInfo, req.PngBitDepth, req.ExportChromaKernel, req.ErrorDiffusionDither);
                 break;
             case ComparisonExportAction.UploadSlowPics:
                 await UploadBasketToSlowPicsAsync(req);
@@ -3523,7 +3554,7 @@ public sealed partial class PreviewWindow : Window
             AllowMultiple = false,
             FileTypeFilter =
             [
-                new FilePickerFileType(L.T("视频文件", "Video Files")) { Patterns = ["*.mkv", "*.mp4", "*.mov", "*.m2ts", "*.ts", "*.avi", "*.ivf", "*.webm", "*.hevc", "*.h264", "*.avc", "*.265", "*.264", "*.vpy"] },
+                new FilePickerFileType(L.T("视频文件", "Video Files")) { Patterns = [.. MediaFormatCatalog.VideoPickerPatterns, "*.vpy"] },
                 FilePickerFileTypes.All
             ]
         });
@@ -3797,7 +3828,7 @@ public sealed partial class PreviewWindow : Window
         try
         {
             CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
-            var res = await _worker.ExportPngAsync(_activeOutput.Index, _currentFrame, tmpPath, crop);
+            var res = await _worker.ExportPngAsync(_activeOutput.Index, _currentFrame, tmpPath, crop, bitDepth: "bit8", chromaKernel: _exportChromaKernel, errorDiffusionDither: _exportErrorDiffusionDither);
             var bytes = await File.ReadAllBytesAsync(tmpPath);
             if (await ClipboardImageHelper.TryCopyPngBytesAsync(bytes))
             {
@@ -3863,10 +3894,12 @@ public sealed partial class PreviewWindow : Window
         try
         {
             CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
-            var res = await _worker.ExportPngAsync(_activeOutput.Index, _currentFrame, path, crop);
+            var res = await _worker.ExportPngAsync(_activeOutput.Index, _currentFrame, path, crop, bitDepth: _exportPngBitDepth, chromaKernel: _exportChromaKernel, errorDiffusionDither: _exportErrorDiffusionDither);
+            var depthTag = res.BitDepth == 16 ? " · 16b" : string.Empty;
+            var warnTag = string.IsNullOrWhiteSpace(res.ColorWarning) ? string.Empty : $" ⚠ {res.ColorWarning}";
             StatusText.Text = allowSilent && _silentSnapshot
-                ? L.T($"已快速保存 PNG ({res.Width}×{res.Height}，{res.ElapsedMs:F1} ms) → {res.Path}", $"Saved PNG ({res.Width}×{res.Height}, {res.ElapsedMs:F1} ms) → {res.Path}")
-                : L.T($"已保存无损 PNG ({res.Width}×{res.Height}，{res.ElapsedMs:F1} ms) → {res.Path}", $"Saved lossless PNG ({res.Width}×{res.Height}) in {res.ElapsedMs:F1} ms → {res.Path}");
+                ? L.T($"已快速保存 PNG ({res.Width}×{res.Height}{depthTag}，{res.ElapsedMs:F1} ms) → {res.Path}{warnTag}", $"Saved PNG ({res.Width}×{res.Height}{depthTag}, {res.ElapsedMs:F1} ms) → {res.Path}{warnTag}")
+                : L.T($"已保存无损 PNG ({res.Width}×{res.Height}{depthTag}，{res.ElapsedMs:F1} ms) → {res.Path}{warnTag}", $"Saved lossless PNG ({res.Width}×{res.Height}{depthTag}) in {res.ElapsedMs:F1} ms → {res.Path}{warnTag}");
         }
         catch (Exception ex)
         {
@@ -3929,7 +3962,7 @@ public sealed partial class PreviewWindow : Window
                 var frameNum = (uint)Math.Clamp(baseFrame + delta, 0, o.NumFrames - 1);
                 var validCrop = crop is not null && crop.Left + crop.Right < o.Width && crop.Top + crop.Bottom < o.Height ? crop : null;
                 var fileName = $"{o.Index:00}_{SanitizeFileName(o.Name)}_f{frameNum:000000}.png";
-                await _worker.ExportPngAsync(o.Index, frameNum, Path.Combine(dir, fileName), validCrop, ct: cts.Token);
+                await _worker.ExportPngAsync(o.Index, frameNum, Path.Combine(dir, fileName), validCrop, ct: cts.Token, bitDepth: _exportPngBitDepth, chromaKernel: _exportChromaKernel, errorDiffusionDither: _exportErrorDiffusionDither);
                 exported++;
             }
             StatusText.Text = L.T(
@@ -3957,7 +3990,10 @@ public sealed partial class PreviewWindow : Window
         ComparisonNamingOptions naming,
         IReadOnlyList<int>? selectedOutputIndices,
         bool applyCurrentView,
-        bool burnFrameInfo)
+        bool burnFrameInfo,
+        string pngBitDepth = "auto",
+        string chromaKernel = "bicubic",
+        bool errorDiffusionDither = true)
     {
         if (_activeOutput is null || !_worker.IsRunning || _basket.Items.Count == 0)
         {
@@ -3975,8 +4011,9 @@ public sealed partial class PreviewWindow : Window
         var cts = BeginOperation();
         try
         {
-            var exported = await RenderBasketPngsToDirectoryAsync(dir, naming, selectedOutputIndices: selectedOutputIndices, applyCurrentView: applyCurrentView, burnFrameInfo: burnFrameInfo, ct: cts.Token);
-            BasketStatusText.Text = L.T($"已导出 {exported.TotalCount} 张 PNG 到 {dir}", $"Exported {exported.TotalCount} PNG(s) to {dir}");
+            var exported = await RenderBasketPngsToDirectoryAsync(dir, naming, selectedOutputIndices: selectedOutputIndices, applyCurrentView: applyCurrentView, burnFrameInfo: burnFrameInfo, pngBitDepth: pngBitDepth, chromaKernel: chromaKernel, errorDiffusionDither: errorDiffusionDither, ct: cts.Token);
+            var warnNote = string.IsNullOrWhiteSpace(exported.ColorWarning) ? string.Empty : $" ⚠ {exported.ColorWarning}";
+            BasketStatusText.Text = L.T($"已导出 {exported.TotalCount} 张 PNG 到 {dir}{warnNote}", $"Exported {exported.TotalCount} PNG(s) to {dir}{warnNote}");
             StatusText.Text = BasketStatusText.Text;
         }
         catch (OperationCanceledException)
@@ -4000,7 +4037,10 @@ public sealed partial class PreviewWindow : Window
         string title,
         IReadOnlyList<int>? selectedOutputIndices,
         bool applyCurrentView,
-        bool burnFrameInfo)
+        bool burnFrameInfo,
+        string pngBitDepth = "auto",
+        string chromaKernel = "bicubic",
+        bool errorDiffusionDither = true)
     {
         if (_activeOutput is null || !_worker.IsRunning || _basket.Items.Count == 0) return;
 
@@ -4025,9 +4065,10 @@ public sealed partial class PreviewWindow : Window
             try
             {
                 BasketStatusText.Text = L.T("正在渲染 PNG 并生成内嵌离线 HTML...", "Rendering PNGs & embedding offline HTML...");
-                var rendered = await RenderBasketPngsToDirectoryAsync(tmpDir, naming, selectedOutputIndices: selectedOutputIndices, applyCurrentView: applyCurrentView, burnFrameInfo: burnFrameInfo, ct: cts.Token);
+                var rendered = await RenderBasketPngsToDirectoryAsync(tmpDir, naming, selectedOutputIndices: selectedOutputIndices, applyCurrentView: applyCurrentView, burnFrameInfo: burnFrameInfo, pngBitDepth: pngBitDepth, chromaKernel: chromaKernel, errorDiffusionDither: errorDiffusionDither, ct: cts.Token);
                 await OfflineHtmlExporter.WriteAsync(htmlPath, defaultTitle, rendered.HtmlGroups, embedImages: true, isChinese: L.IsZh, cts.Token);
-                BasketStatusText.Text = L.T($"已导出内嵌 HTML ({rendered.TotalCount} 张图) → {htmlPath}", $"Exported embedded HTML ({rendered.TotalCount} images) → {htmlPath}");
+                var htmlWarn = string.IsNullOrWhiteSpace(rendered.ColorWarning) ? string.Empty : $" ⚠ {rendered.ColorWarning}";
+                BasketStatusText.Text = L.T($"已导出内嵌 HTML ({rendered.TotalCount} 张图) → {htmlPath}{htmlWarn}", $"Exported embedded HTML ({rendered.TotalCount} images) → {htmlPath}{htmlWarn}");
                 StatusText.Text = BasketStatusText.Text;
             }
             catch (OperationCanceledException)
@@ -4061,10 +4102,11 @@ public sealed partial class PreviewWindow : Window
                 BasketStatusText.Text = L.T("正在渲染外链 images/ 与 index.html...", "Rendering linked images/ & index.html...");
                 var imgDir = Path.Combine(dir, "images");
                 Directory.CreateDirectory(imgDir);
-                var rendered = await RenderBasketPngsToDirectoryAsync(imgDir, naming, relativePrefix: "images/", selectedOutputIndices: selectedOutputIndices, applyCurrentView: applyCurrentView, burnFrameInfo: burnFrameInfo, ct: cts.Token);
+                var rendered = await RenderBasketPngsToDirectoryAsync(imgDir, naming, relativePrefix: "images/", selectedOutputIndices: selectedOutputIndices, applyCurrentView: applyCurrentView, burnFrameInfo: burnFrameInfo, pngBitDepth: pngBitDepth, chromaKernel: chromaKernel, errorDiffusionDither: errorDiffusionDither, ct: cts.Token);
                 var htmlPath = Path.Combine(dir, "index.html");
                 await OfflineHtmlExporter.WriteAsync(htmlPath, defaultTitle, rendered.HtmlGroups, embedImages: false, isChinese: L.IsZh, cts.Token);
-                BasketStatusText.Text = L.T($"已导出外链 HTML ({rendered.TotalCount} 张图) → {htmlPath}", $"Exported linked HTML ({rendered.TotalCount} images) → {htmlPath}");
+                var htmlWarn = string.IsNullOrWhiteSpace(rendered.ColorWarning) ? string.Empty : $" ⚠ {rendered.ColorWarning}";
+                BasketStatusText.Text = L.T($"已导出外链 HTML ({rendered.TotalCount} 张图) → {htmlPath}{htmlWarn}", $"Exported linked HTML ({rendered.TotalCount} images) → {htmlPath}{htmlWarn}");
                 StatusText.Text = BasketStatusText.Text;
             }
             catch (OperationCanceledException)
@@ -4100,6 +4142,9 @@ public sealed partial class PreviewWindow : Window
                 selectedOutputIndices: req.SelectedOutputIndices,
                 applyCurrentView: req.ApplyCurrentView,
                 burnFrameInfo: req.BurnFrameInfo,
+                pngBitDepth: req.PngBitDepth,
+                chromaKernel: req.ExportChromaKernel,
+                errorDiffusionDither: req.ErrorDiffusionDither,
                 ct: cts.Token);
             if (rendered.SlowPicsSources.Count == 0)
             {
@@ -4138,7 +4183,8 @@ public sealed partial class PreviewWindow : Window
             var result = await uploader.UploadAsync(uploadReq, progress, cts.Token);
             _lastSlowPicsUrl = result.CollectionUrl;
             SlowPicsResultPanel.IsVisible = true;
-            BasketStatusText.Text = L.T($"已上传 {result.UploadedCount} 张 ({result.SkippedCount} 复用): {result.CollectionUrl}", $"Uploaded {result.UploadedCount} ({result.SkippedCount} reused): {result.CollectionUrl}");
+            var spWarn = string.IsNullOrWhiteSpace(rendered.ColorWarning) ? string.Empty : $" ⚠ {rendered.ColorWarning}";
+            BasketStatusText.Text = L.T($"已上传 {result.UploadedCount} 张 ({result.SkippedCount} 复用): {result.CollectionUrl}{spWarn}", $"Uploaded {result.UploadedCount} ({result.SkippedCount} reused): {result.CollectionUrl}{spWarn}");
             StatusText.Text = $"slow.pics: {result.CollectionUrl}";
         }
         catch (OperationCanceledException)
@@ -4161,7 +4207,8 @@ public sealed partial class PreviewWindow : Window
     private readonly record struct BasketRenderPack(
         int TotalCount,
         IReadOnlyList<ComparisonHtmlGroup> HtmlGroups,
-        IReadOnlyList<SlowPicsSourceGroup> SlowPicsSources);
+        IReadOnlyList<SlowPicsSourceGroup> SlowPicsSources,
+        string? ColorWarning = null);
 
     private async Task<BasketRenderPack> RenderBasketPngsToDirectoryAsync(
         string directory,
@@ -4170,6 +4217,9 @@ public sealed partial class PreviewWindow : Window
         IReadOnlyList<int>? selectedOutputIndices = null,
         bool applyCurrentView = false,
         bool burnFrameInfo = false,
+        string pngBitDepth = "auto",
+        string chromaKernel = "bicubic",
+        bool errorDiffusionDither = true,
         CancellationToken ct = default)
     {
         CropRect? crop = CropToggleButton.IsChecked == true && !CurrentCropRect().IsEmpty ? CurrentCropRect() : null;
@@ -4193,6 +4243,7 @@ public sealed partial class PreviewWindow : Window
         var htmlGroups = new List<ComparisonHtmlGroup>(_basket.Items.Count);
         var perSource = targetOutputs.Select(_ => new List<SlowPicsImageItem>(_basket.Items.Count)).ToArray();
         var total = 0;
+        string? firstColorWarning = null;
 
         foreach (var item in _basket.Items)
         {
@@ -4225,14 +4276,41 @@ public sealed partial class PreviewWindow : Window
                     }
                 }
 
-                var fileName = rule.BuildFileName(item.FrameNumber, output.Index, targetFrame, roles[oi], output.Name);
-                var fullPath = Path.Combine(directory, fileName);
-                await _worker.ExportPngAsync(output.Index, targetFrame, fullPath, outputCrop, perOutputView, burnFrameInfo, frameInfoLabel: null, ct);
+                string fileName;
+                string fullPath;
+                PngExportResult exportRes;
+                if (rule.UsesPictType)
+                {
+                    var tmpPath = Path.Combine(directory, $".vsscope_tmp_{Guid.NewGuid():N}.png");
+                    try
+                    {
+                        exportRes = await _worker.ExportPngAsync(output.Index, targetFrame, tmpPath, outputCrop, perOutputView, burnFrameInfo, frameInfoLabel: null, ct, pngBitDepth, chromaKernel, errorDiffusionDither);
+                        fileName = rule.BuildFileName(item.FrameNumber, output.Index, targetFrame, roles[oi], output.Name, item.Timecode, exportRes.PictType);
+                        fullPath = Path.Combine(directory, fileName);
+                        File.Move(tmpPath, fullPath, overwrite: true);
+                    }
+                    catch
+                    {
+                        try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+                        throw;
+                    }
+                }
+                else
+                {
+                    fileName = rule.BuildFileName(item.FrameNumber, output.Index, targetFrame, roles[oi], output.Name, item.Timecode, null);
+                    fullPath = Path.Combine(directory, fileName);
+                    exportRes = await _worker.ExportPngAsync(output.Index, targetFrame, fullPath, outputCrop, perOutputView, burnFrameInfo, frameInfoLabel: null, ct, pngBitDepth, chromaKernel, errorDiffusionDither);
+                }
+
+                if (firstColorWarning is null && !string.IsNullOrWhiteSpace(exportRes.ColorWarning))
+                {
+                    firstColorWarning = exportRes.ColorWarning;
+                }
                 total++;
 
                 var href = relativePrefix is null ? fileName : relativePrefix + fileName;
                 groupImages.Add(new ComparisonHtmlImage(output.Name, fullPath, href));
-                perSource[oi].Add(new SlowPicsImageItem(fullPath, targetFrame, item.Timecode, item.Label));
+                perSource[oi].Add(new SlowPicsImageItem(fullPath, targetFrame, item.Timecode, item.Label, exportRes.PictType));
             }
             htmlGroups.Add(new ComparisonHtmlGroup(item.Label, item.FrameNumber, groupImages));
         }
@@ -4245,7 +4323,7 @@ public sealed partial class PreviewWindow : Window
                 slowPicsSources.Add(new SlowPicsSourceGroup(targetOutputs[oi].Name, perSource[oi]));
             }
         }
-        return new BasketRenderPack(total, htmlGroups, slowPicsSources);
+        return new BasketRenderPack(total, htmlGroups, slowPicsSources, firstColorWarning);
     }
 
     private long MapExportFrameForOutput(uint primaryFrame, OutputDescriptor target, OutputDescriptor? primary)
@@ -5224,6 +5302,31 @@ public sealed partial class PreviewWindow : Window
             $"Applied alignment (ΔB={offsetB}, shift={sx:0.##},{sy:0.##}) to output [{outBIdx}] and reset live offset.");
     }
 
+    private void OnCompareUpscaleAlignClicked(object? sender, RoutedEventArgs e)
+    {
+        if ((CompareOutputAComboBox.SelectedItem as ComboBoxItem)?.Tag is not int outAIdx
+            || (CompareOutputBComboBox.SelectedItem as ComboBoxItem)?.Tag is not int outBIdx
+            || outAIdx == outBIdx)
+        {
+            return;
+        }
+        var outA = _outputs.FirstOrDefault(o => o.Index == outAIdx);
+        var outB = _outputs.FirstOrDefault(o => o.Index == outBIdx);
+        if (outA is null || outB is null || outA.Width == 0 || outB.Width == 0) return;
+        if (outA.Width == outB.Width && outA.Height == outB.Height) return;
+
+        var areaA = (ulong)outA.Width * outA.Height;
+        var areaB = (ulong)outB.Width * outB.Height;
+        var lower = areaA <= areaB ? outA : outB;
+        var targetW = Math.Max(outA.Width, outB.Width);
+        var targetH = Math.Max(outA.Height, outB.Height);
+
+        SmartUpscaleAlignRequested?.Invoke(lower.Index, targetW, targetH);
+        StatusText.Text = L.T(
+            $"已请求将输出 [{lower.Index}] ({lower.Width}×{lower.Height}) 向上对齐至 {targetW}×{targetH} (EwaLanczosSharp)。",
+            $"Requested EwaLanczosSharp upscale alignment of output [{lower.Index}] ({lower.Width}×{lower.Height}) to {targetW}×{targetH}.");
+    }
+
     private void OnCompareCopyShiftClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
     {
         var offsetB = CompareOffsetBBox.Value is { } ob ? (int)ob : 0;
@@ -5245,7 +5348,7 @@ public sealed partial class PreviewWindow : Window
         {
             lines.Add(string.Create(
                 System.Globalization.CultureInfo.InvariantCulture,
-                $"aligned = {cur}.resize.Spline36(src_left={sx:0.###}, src_top={sy:0.###})"));
+                $"aligned = {cur}.resize.Bicubic(src_left={sx:0.###}, src_top={sy:0.###})"));
         }
         if (lines.Count == 0 || Clipboard is null) return;
         var snippet = string.Join(Environment.NewLine, lines);
@@ -5471,9 +5574,11 @@ public sealed partial class PreviewWindow : Window
         var aH = slotAPinned ? _pinnedHeight : (outA?.Height ?? 0);
         var bW = outB?.Width ?? 0;
         var bH = outB?.Height ?? 0;
-        CompareSizeAlignRow.IsVisible = comparing && aW > 0 && bW > 0 && (aW != bW || aH != bH);
+        var resMismatch = comparing && aW > 0 && bW > 0 && (aW != bW || aH != bH);
+        CompareSizeAlignRow.IsVisible = resMismatch;
 
         var canAutoAlign = comparing && !slotAPinned && hasMultiOutputs && outA is not null && outB is not null && outA.Index != outB.Index;
+        CompareUpscaleAlignButton.IsVisible = resMismatch && canAutoAlign;
         if (_opCts is null)
         {
             CompareAlignButton.IsEnabled = canAutoAlign;

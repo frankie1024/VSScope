@@ -654,6 +654,7 @@
                       <ComboBoxItem x:Name="CompareAlignCenterItem" Content="1:1 Center" Tag="center_1to1" />
                     </ComboBox>
                   </Grid>
+                  <Button x:Name="CompareUpscaleAlignButton" Classes="deckSurface" HorizontalAlignment="Stretch" IsVisible="False" Click="OnCompareUpscaleAlignClicked" />
 
                   <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                     <Button x:Name="CompareAlignButton" Classes="accentPill" Content="Auto Align" HorizontalAlignment="Stretch" Click="OnCompareAlignClicked" />
@@ -984,9 +985,9 @@
                         </ComboBox>
                       </Grid>
 
-                      <CheckBox x:Name="SarToggleButton" Content="Apply SAR display aspect ratio" Click="OnSarToggled" />
-                      <CheckBox x:Name="FieldsToggleButton" Content="Separate interlaced fields" Click="OnViewOptionClicked" />
-                      <CheckBox x:Name="HistogramToggleButton" Content="Histogram overlay" Click="OnHistogramToggled" />
+                      <CheckBox x:Name="SarToggleButton" Classes="compact" Content="Apply SAR display aspect ratio" Click="OnSarToggled" />
+                      <CheckBox x:Name="FieldsToggleButton" Classes="compact" Content="Separate interlaced fields" Click="OnViewOptionClicked" />
+                      <CheckBox x:Name="HistogramToggleButton" Classes="compact" Content="Histogram overlay" Click="OnHistogramToggled" />
                       <Button x:Name="ResetWysiwygFlyoutBtn" Classes="subtle" Content="Reset View" HorizontalAlignment="Stretch" Click="OnResetWysiwygClicked" />
                     </StackPanel>
                   </Flyout>

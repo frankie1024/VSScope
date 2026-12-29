@@ -63,7 +63,7 @@
         <TextBox x:Name="SnippetCodeBox"
                  Grid.Row="3"
                  AcceptsReturn="True"
-                 TextWrapping="NoWrap"
+                 TextWrapping="Wrap"
                  FontFamily="{StaticResource AppMonoFont}"
                  FontSize="12.5"
                  Watermark="{}{target} = core.std.BoxBlur({var}, hradius=1, vradius=1)" />
@@ -95,7 +95,7 @@
         <TextBox x:Name="TemplateContentBox"
                  Grid.Row="1"
                  AcceptsReturn="True"
-                 TextWrapping="NoWrap"
+                 TextWrapping="Wrap"
                  FontFamily="{StaticResource AppMonoFont}"
                  FontSize="12.5" />
         <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">

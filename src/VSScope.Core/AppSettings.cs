@@ -6,97 +6,115 @@ namespace VSScope.Core;
 public sealed record AppSettings
 {
     [JsonPropertyName("theme")]
-    public string Theme { get; init; } = "system";
+    public string Theme { get; set; } = "system";
 
     [JsonPropertyName("language")]
-    public string Language { get; init; } = "system";
+    public string Language { get; set; } = "system";
 
     [JsonPropertyName("editor_font_size")]
-    public double EditorFontSize { get; init; } = 13.0;
+    public double EditorFontSize { get; set; } = 13.0;
 
     [JsonPropertyName("show_line_numbers")]
-    public bool ShowLineNumbers { get; init; } = true;
+    public bool ShowLineNumbers { get; set; } = true;
+
+    [JsonPropertyName("word_wrap")]
+    public bool WordWrap { get; set; } = true;
+
+    [JsonPropertyName("startup_behavior")]
+    public string StartupBehavior { get; set; } = "new_tab";
 
     [JsonPropertyName("show_signature_help")]
-    public bool ShowSignatureHelp { get; init; }
+    public bool ShowSignatureHelp { get; set; }
 
     [JsonPropertyName("auto_diagnostics")]
-    public bool AutoDiagnostics { get; init; } = true;
+    public bool AutoDiagnostics { get; set; } = true;
 
     [JsonPropertyName("auto_reload_preview_on_save")]
-    public bool AutoReloadPreviewOnSave { get; init; } = true;
+    public bool AutoReloadPreviewOnSave { get; set; } = true;
 
     [JsonPropertyName("display_scaling_mode")]
-    public string DisplayScalingMode { get; init; } = "auto";
+    public string DisplayScalingMode { get; set; } = "auto";
 
     [JsonPropertyName("output_sync_mode")]
-    public string OutputSyncMode { get; init; } = "frame";
+    public string OutputSyncMode { get; set; } = "frame";
 
     [JsonPropertyName("silent_snapshot")]
-    public bool SilentSnapshot { get; init; }
+    public bool SilentSnapshot { get; set; }
 
     [JsonPropertyName("snapshot_template")]
-    public string SnapshotTemplate { get; init; } = SnapshotPathHelper.DefaultTemplate;
+    public string SnapshotTemplate { get; set; } = SnapshotPathHelper.DefaultTemplate;
+
+    [JsonPropertyName("export_png_bit_depth")]
+    public string ExportPngBitDepth { get; set; } = "auto";
+
+    [JsonPropertyName("export_chroma_kernel")]
+    public string ExportChromaKernel { get; set; } = "bicubic";
+
+    [JsonPropertyName("export_error_diffusion_dither")]
+    public bool ExportErrorDiffusionDither { get; set; } = true;
 
     [JsonPropertyName("chroma_kernel")]
-    public string ChromaKernel { get; init; } = "bicubic";
+    public string ChromaKernel { get; set; } = "bicubic";
 
     [JsonPropertyName("dither_mode")]
-    public string DitherMode { get; init; } = "ordered";
+    public string DitherMode { get; set; } = "ordered";
 
     [JsonPropertyName("default_target_peak_nits")]
-    public float DefaultTargetPeakNits { get; init; } = 203.0f;
+    public float DefaultTargetPeakNits { get; set; } = 203.0f;
 
     [JsonPropertyName("cache_budget_mb")]
-    public int CacheBudgetMb { get; init; } = 1024;
+    public int CacheBudgetMb { get; set; } = 1024;
 
     [JsonPropertyName("vs_script_lib_path")]
-    public string VsScriptLibPath { get; init; } = string.Empty;
+    public string VsScriptLibPath { get; set; } = string.Empty;
 
     [JsonPropertyName("python_executable_path")]
-    public string PythonExecutablePath { get; init; } = string.Empty;
+    public string PythonExecutablePath { get; set; } = string.Empty;
 
     [JsonPropertyName("show_send_to_fe")]
-    public bool ShowSendToFe { get; init; }
+    public bool ShowSendToFe { get; set; }
+
+    [JsonPropertyName("auto_check_updates")]
+    public bool AutoCheckUpdates { get; set; } = true;
 
     [JsonPropertyName("fe_pipe_name")]
-    public string FePipeName { get; init; } = FeBridgeClient.DefaultPipeName;
+    public string FePipeName { get; set; } = FeBridgeClient.DefaultPipeName;
 
     [JsonPropertyName("comparison_name_template")]
-    public string ComparisonNameTemplate { get; init; } = ComparisonNamingRule.DefaultTemplate;
+    public string ComparisonNameTemplate { get; set; } = ComparisonNamingRule.DefaultTemplate;
 
     [JsonPropertyName("comparison_name_pattern")]
-    public string ComparisonNamePattern { get; init; } = string.Empty;
+    public string ComparisonNamePattern { get; set; } = string.Empty;
 
     [JsonPropertyName("comparison_name_params")]
-    public string ComparisonNameParams { get; init; } = string.Empty;
+    public string ComparisonNameParams { get; set; } = string.Empty;
 
     [JsonPropertyName("recent_files")]
-    public IReadOnlyList<string> RecentFiles { get; init; } = [];
+    public IReadOnlyList<string> RecentFiles { get; set; } = [];
 
     [JsonPropertyName("editor_width")]
-    public double? EditorWidth { get; init; }
+    public double? EditorWidth { get; set; }
 
     [JsonPropertyName("editor_height")]
-    public double? EditorHeight { get; init; }
+    public double? EditorHeight { get; set; }
 
     [JsonPropertyName("editor_x")]
-    public int? EditorX { get; init; }
+    public int? EditorX { get; set; }
 
     [JsonPropertyName("editor_y")]
-    public int? EditorY { get; init; }
+    public int? EditorY { get; set; }
 
     [JsonPropertyName("preview_width")]
-    public double? PreviewWidth { get; init; }
+    public double? PreviewWidth { get; set; }
 
     [JsonPropertyName("preview_height")]
-    public double? PreviewHeight { get; init; }
+    public double? PreviewHeight { get; set; }
 
     [JsonPropertyName("preview_x")]
-    public int? PreviewX { get; init; }
+    public int? PreviewX { get; set; }
 
     [JsonPropertyName("preview_y")]
-    public int? PreviewY { get; init; }
+    public int? PreviewY { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true)]
@@ -172,9 +190,12 @@ public static class AppSettingsStore
         Theme = s.Theme is "dark" or "light" or "system" ? s.Theme : "system",
         Language = s.Language is "zh" or "en" or "system" ? s.Language : "system",
         EditorFontSize = double.IsFinite(s.EditorFontSize) ? Math.Clamp(s.EditorFontSize, 10.0, 24.0) : 13.0,
+        StartupBehavior = s.StartupBehavior is "new_tab" or "restore_session" ? s.StartupBehavior : "new_tab",
         DisplayScalingMode = s.DisplayScalingMode is "auto" or "nearest" or "bilinear" ? s.DisplayScalingMode : "auto",
         OutputSyncMode = s.OutputSyncMode is "frame" or "time" or "independent" ? s.OutputSyncMode : "frame",
         SnapshotTemplate = string.IsNullOrWhiteSpace(s.SnapshotTemplate) ? SnapshotPathHelper.DefaultTemplate : s.SnapshotTemplate.Trim(),
+        ExportPngBitDepth = s.ExportPngBitDepth is "auto" or "bit8" or "bit16" ? s.ExportPngBitDepth : "auto",
+        ExportChromaKernel = s.ExportChromaKernel is "bicubic" or "lanczos" ? s.ExportChromaKernel : "bicubic",
         ChromaKernel = s.ChromaKernel is "point" or "bilinear" or "bicubic" or "spline36" ? s.ChromaKernel : "bicubic",
         DitherMode = s.DitherMode is "ordered" or "none" ? s.DitherMode : "ordered",
         DefaultTargetPeakNits = float.IsFinite(s.DefaultTargetPeakNits) ? Math.Clamp(s.DefaultTargetPeakNits, 50.0f, 1000.0f) : 203.0f,

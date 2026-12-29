@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use libloading::Library;
 use thiserror::Error;
 use vsscope_proto::{
-    FrameColorProps, FramePropertyEntry, OutputDescriptor, PixelSample, PlaneSample,
+    ExportChromaKernel, FrameColorProps, FramePropertyEntry, OutputDescriptor, PixelSample,
+    PlaneSample, PngBitDepth,
 };
 
 use ffi::*;
@@ -404,6 +405,49 @@ def __vsscope_install_shims():
     return _captured_names
 __vsscope_output_names__ = __vsscope_install_shims()
 del __vsscope_install_shims
+
+def __vsscope_exec_with_log_hook(code_str, filename_str, ns):
+    import re as _re, sys as _sys, vapoursynth as _vs
+    _pct_re = _re.compile(r"(\d{1,3})%")
+    _last_pct = [-1]
+    def _log_cb(msg_type, msg):
+        if not msg:
+            return
+        s = str(msg).strip()
+        if not s:
+            return
+        low = s.lower()
+        if "index" in low and "%" in s:
+            m = _pct_re.search(s)
+            if m:
+                pct = max(0, min(100, int(m.group(1))))
+                if pct != _last_pct[0]:
+                    _last_pct[0] = pct
+                    try:
+                        _sys.stderr.write(f"__VSSCOPE_PROGRESS__|{pct}|{s}\n")
+                        _sys.stderr.flush()
+                    except Exception:
+                        pass
+            return
+        if int(msg_type) >= 2:
+            try:
+                _sys.stderr.write(f"[VS] {s}\n")
+                _sys.stderr.flush()
+            except Exception:
+                pass
+    _log_h = None
+    try:
+        _log_h = _vs.core.add_log_handler(_log_cb)
+    except Exception:
+        _log_h = None
+    try:
+        exec(compile(code_str, filename_str, "exec"), ns)
+    finally:
+        if _log_h is not None:
+            try:
+                _vs.core.remove_log_handler(_log_h)
+            except Exception:
+                pass
 "#;
 
 struct VsScriptHandle {
@@ -447,6 +491,37 @@ struct OutputSlot {
     node: *mut VSNode,
     alpha: Option<*mut VSNode>,
     descriptor: OutputDescriptor,
+}
+
+pub struct ReferenceRgbFrame {
+    pub frame: VsFrameRef,
+    pub source_color: FrameColorProps,
+    pub source_bits: u8,
+    pub is_16bit: bool,
+    pub color_warning: Option<String>,
+}
+
+fn check_missing_color_props(color_family: i32, color: &FrameColorProps) -> Option<String> {
+    let mut missing: Vec<&'static str> = Vec::new();
+    if color_family == CF_YUV && matches!(color.matrix, None | Some(2)) {
+        missing.push("_Matrix");
+    }
+    if (color_family == CF_YUV || color_family == CF_RGB) && matches!(color.transfer, None | Some(2))
+    {
+        missing.push("_Transfer");
+    }
+    if (color_family == CF_YUV || color_family == CF_RGB) && matches!(color.primaries, None | Some(2))
+    {
+        missing.push("_Primaries");
+    }
+    if missing.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "Missing or unspecified color props ({}); inferred defaults used",
+            missing.join(", ")
+        ))
+    }
 }
 
 impl VsScriptSession {
@@ -561,7 +636,7 @@ impl VsScriptSession {
 import json as __vs_json, vapoursynth as __vs_mod\n\
 __vs_mod.clear_outputs()\n\
 __vsscope_ns = {{\"__name__\": \"__vsscope__\", \"__file__\": {filename_json}, \"__package__\": None}}\n\
-exec(compile({content_json}, {filename_json}, \"exec\"), __vsscope_ns)\n\
+__vsscope_exec_with_log_hook({content_json}, {filename_json}, __vsscope_ns)\n\
 __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
         );
 
@@ -785,12 +860,33 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
     }
 
     /// Deterministic CPU reference RGB24 frame via VapourSynth's built-in zimg (`resize.Bicubic`),
-    /// or direct passthrough for RGB24 clips (0 GPU driver variance for PNG / slow.pics exports).
+    /// or direct passthrough for RGB24 clips (0 GPU driver variance for CPU preview fallback).
     pub fn get_reference_rgb24_frame(
         &self,
         output_index: i32,
         frame_number: u32,
     ) -> Result<VsFrameRef, VsError> {
+        self.get_reference_rgb_frame(
+            output_index,
+            frame_number,
+            PngBitDepth::Bit8,
+            ExportChromaKernel::Bicubic,
+            false,
+        )
+        .map(|r| r.frame)
+    }
+
+    /// Deterministic CPU reference RGB24 (8-bit) or RGB48 (16-bit) frame via VapourSynth's zimg.
+    /// Subsampled YUV is upsampled to YUV444P16 using `chroma_kernel` before matrix conversion to RGB,
+    /// with optional error-diffusion dithering when targeting 8-bit RGB24.
+    pub fn get_reference_rgb_frame(
+        &self,
+        output_index: i32,
+        frame_number: u32,
+        bit_depth: PngBitDepth,
+        chroma_kernel: ExportChromaKernel,
+        error_diffusion_dither: bool,
+    ) -> Result<ReferenceRgbFrame, VsError> {
         let frame_c = frame_number_to_c_int(frame_number)?;
         let slot = self
             .outputs
@@ -800,8 +896,28 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
 
         let raw = self.get_frame(output_index, frame_number)?;
         let fmt = raw.format();
-        if fmt.colorFamily == CF_RGB && fmt.sampleType == ST_INTEGER && fmt.bitsPerSample == 8 {
-            return Ok(raw);
+        let color = raw.color_props();
+        let w = raw.width(0);
+        let h = raw.height(0);
+        let source_bits = fmt.bitsPerSample.clamp(8, 16) as u8;
+        let color_warning = check_missing_color_props(fmt.colorFamily, &color);
+        let out16 = match bit_depth {
+            PngBitDepth::Bit16 => true,
+            PngBitDepth::Bit8 => false,
+            PngBitDepth::Auto => color.is_hdr(),
+        };
+
+        if fmt.colorFamily == CF_RGB
+            && fmt.sampleType == ST_INTEGER
+            && ((out16 && fmt.bitsPerSample == 16) || (!out16 && fmt.bitsPerSample == 8))
+        {
+            return Ok(ReferenceRgbFrame {
+                frame: raw,
+                source_color: color,
+                source_bits,
+                is_16bit: out16,
+                color_warning,
+            });
         }
 
         let script = self.script.as_ref().ok_or_else(|| VsError::FrameFailed {
@@ -824,24 +940,100 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             });
         }
 
-        let rgb24_id = unsafe {
-            (vsapi_fn!(&self.runtime, queryVideoFormatID))(CF_RGB, ST_INTEGER, 8, 0, 0, core)
+        let invoke_resize = |func: &CStr, args: *mut VSMap| -> Result<*mut VSNode, VsError> {
+            let ret = unsafe { (vsapi_fn!(&self.runtime, invoke))(resize_plugin, func.as_ptr(), args) };
+            unsafe { (vsapi_fn!(&self.runtime, freeMap))(args) };
+            if ret.is_null() {
+                return Err(VsError::FrameFailed {
+                    frame: frame_number,
+                    message: format!("resize.{} returned null map", func.to_string_lossy()),
+                });
+            }
+            let err_ptr = unsafe { (vsapi_fn!(&self.runtime, mapGetError))(ret) };
+            if !err_ptr.is_null() {
+                let msg = unsafe { CStr::from_ptr(err_ptr) }.to_string_lossy().into_owned();
+                unsafe { (vsapi_fn!(&self.runtime, freeMap))(ret) };
+                return Err(VsError::FrameFailed {
+                    frame: frame_number,
+                    message: msg,
+                });
+            }
+            let mut map_err: c_int = 0;
+            let node = unsafe { (vsapi_fn!(&self.runtime, mapGetNode))(ret, c"clip".as_ptr(), 0, &mut map_err) };
+            unsafe { (vsapi_fn!(&self.runtime, freeMap))(ret) };
+            if node.is_null() || map_err != PE_SUCCESS {
+                return Err(VsError::FrameFailed {
+                    frame: frame_number,
+                    message: format!("resize.{} did not return a clip node", func.to_string_lossy()),
+                });
+            }
+            Ok(node)
         };
-        let color = raw.color_props();
-        let w = raw.width(0);
-        let h = raw.height(0);
+
+        let target_bits = if out16 { 16 } else { 8 };
+        let target_rgb_id = unsafe {
+            (vsapi_fn!(&self.runtime, queryVideoFormatID))(CF_RGB, ST_INTEGER, target_bits, 0, 0, core)
+        };
         let is_yuv = fmt.colorFamily == CF_YUV;
 
+        // Step 1 (YUV): promote / upsample chroma to YUV444P16 with the requested kernel.
+        let mut owned_intermediate: *mut VSNode = ptr::null_mut();
+        let src_for_rgb: *mut VSNode = if is_yuv
+            && (fmt.subSamplingW > 0
+                || fmt.subSamplingH > 0
+                || fmt.sampleType != ST_INTEGER
+                || fmt.bitsPerSample < 16)
+        {
+            let yuv444p16_id = unsafe {
+                (vsapi_fn!(&self.runtime, queryVideoFormatID))(CF_YUV, ST_INTEGER, 16, 0, 0, core)
+            };
+            let up_args = unsafe { (vsapi_fn!(&self.runtime, createMap))() };
+            if up_args.is_null() {
+                return Err(VsError::FrameFailed {
+                    frame: frame_number,
+                    message: "Failed to allocate VapourSynth argument map".into(),
+                });
+            }
+            unsafe {
+                (vsapi_fn!(&self.runtime, mapSetNode))(up_args, c"clip".as_ptr(), slot.node, 0);
+                (vsapi_fn!(&self.runtime, mapSetInt))(up_args, c"format".as_ptr(), yuv444p16_id as i64, 0);
+                if fmt.subSamplingW > 0 || fmt.subSamplingH > 0 {
+                    (vsapi_fn!(&self.runtime, mapSetInt))(
+                        up_args,
+                        c"chromaloc_in".as_ptr(),
+                        color.effective_chroma_location(w, h) as i64,
+                        0,
+                    );
+                }
+            }
+            let up_func = if fmt.subSamplingW > 0 || fmt.subSamplingH > 0 {
+                match chroma_kernel {
+                    ExportChromaKernel::Bicubic => c"Bicubic",
+                    ExportChromaKernel::Lanczos => c"Lanczos",
+                }
+            } else {
+                c"Point"
+            };
+            owned_intermediate = invoke_resize(up_func, up_args)?;
+            owned_intermediate
+        } else {
+            slot.node
+        };
+
+        // Step 2: matrix / bit-depth convert to RGB48 or dithered RGB24 via Point.
         let args = unsafe { (vsapi_fn!(&self.runtime, createMap))() };
         if args.is_null() {
+            if !owned_intermediate.is_null() {
+                unsafe { (vsapi_fn!(&self.runtime, freeNode))(owned_intermediate) };
+            }
             return Err(VsError::FrameFailed {
                 frame: frame_number,
                 message: "Failed to allocate VapourSynth argument map".into(),
             });
         }
         unsafe {
-            (vsapi_fn!(&self.runtime, mapSetNode))(args, c"clip".as_ptr(), slot.node, 0);
-            (vsapi_fn!(&self.runtime, mapSetInt))(args, c"format".as_ptr(), rgb24_id as i64, 0);
+            (vsapi_fn!(&self.runtime, mapSetNode))(args, c"clip".as_ptr(), src_for_rgb, 0);
+            (vsapi_fn!(&self.runtime, mapSetInt))(args, c"format".as_ptr(), target_rgb_id as i64, 0);
             if is_yuv {
                 (vsapi_fn!(&self.runtime, mapSetInt))(
                     args,
@@ -855,13 +1047,15 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
                     i64::from(color.effective_full_range(false)),
                     0,
                 );
-                if fmt.subSamplingW > 0 || fmt.subSamplingH > 0 {
-                    (vsapi_fn!(&self.runtime, mapSetInt))(
-                        args,
-                        c"chromaloc_in".as_ptr(),
-                        color.effective_chroma_location(w, h) as i64,
-                        0,
-                    );
+                if let Some(t) = color.transfer
+                    && t != 2
+                {
+                    (vsapi_fn!(&self.runtime, mapSetInt))(args, c"transfer_in".as_ptr(), t as i64, 0);
+                }
+                if let Some(p) = color.primaries
+                    && p != 2
+                {
+                    (vsapi_fn!(&self.runtime, mapSetInt))(args, c"primaries_in".as_ptr(), p as i64, 0);
                 }
             } else if fmt.colorFamily == CF_GRAY {
                 (vsapi_fn!(&self.runtime, mapSetInt))(
@@ -871,36 +1065,28 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
                     0,
                 );
             }
+            if !out16 && error_diffusion_dither {
+                let d = b"error_diffusion";
+                (vsapi_fn!(&self.runtime, mapSetData))(
+                    args,
+                    c"dither_type".as_ptr(),
+                    d.as_ptr() as *const c_char,
+                    d.len() as c_int,
+                    DT_UTF8,
+                    0,
+                );
+            }
         }
 
-        let ret = unsafe { (vsapi_fn!(&self.runtime, invoke))(resize_plugin, c"Bicubic".as_ptr(), args) };
-        unsafe { (vsapi_fn!(&self.runtime, freeMap))(args) };
-        if ret.is_null() {
-            return Err(VsError::FrameFailed {
-                frame: frame_number,
-                message: "resize.Bicubic returned null map".into(),
-            });
-        }
-
-        let err_ptr = unsafe { (vsapi_fn!(&self.runtime, mapGetError))(ret) };
-        if !err_ptr.is_null() {
-            let msg = unsafe { CStr::from_ptr(err_ptr) }.to_string_lossy().into_owned();
-            unsafe { (vsapi_fn!(&self.runtime, freeMap))(ret) };
-            return Err(VsError::FrameFailed {
-                frame: frame_number,
-                message: msg,
-            });
-        }
-
-        let mut map_err: c_int = 0;
-        let rgb_node = unsafe { (vsapi_fn!(&self.runtime, mapGetNode))(ret, c"clip".as_ptr(), 0, &mut map_err) };
-        unsafe { (vsapi_fn!(&self.runtime, freeMap))(ret) };
-        if rgb_node.is_null() || map_err != PE_SUCCESS {
-            return Err(VsError::FrameFailed {
-                frame: frame_number,
-                message: "resize.Bicubic did not return a clip node".into(),
-            });
-        }
+        let rgb_node = match invoke_resize(c"Point", args) {
+            Ok(n) => n,
+            Err(e) => {
+                if !owned_intermediate.is_null() {
+                    unsafe { (vsapi_fn!(&self.runtime, freeNode))(owned_intermediate) };
+                }
+                return Err(e);
+            }
+        };
 
         let mut err_buf = [0 as c_char; 1024];
         let f = unsafe {
@@ -912,6 +1098,9 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
             )
         };
         unsafe { (vsapi_fn!(&self.runtime, freeNode))(rgb_node) };
+        if !owned_intermediate.is_null() {
+            unsafe { (vsapi_fn!(&self.runtime, freeNode))(owned_intermediate) };
+        }
         if f.is_null() {
             let msg = c_char_buf_to_string(&err_buf);
             return Err(VsError::FrameFailed {
@@ -919,9 +1108,15 @@ __vsscope_output_names_json__ = __vs_json.dumps(__vsscope_output_names__)\n"
                 message: msg,
             });
         }
-        Ok(VsFrameRef {
-            script: Arc::clone(script),
-            ptr: f,
+        Ok(ReferenceRgbFrame {
+            frame: VsFrameRef {
+                script: Arc::clone(script),
+                ptr: f,
+            },
+            source_color: color,
+            source_bits,
+            is_16bit: out16,
+            color_warning,
         })
     }
 

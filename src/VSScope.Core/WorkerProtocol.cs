@@ -83,7 +83,14 @@ public sealed record ComparePatchesResult(
     byte[] CenterA,
     byte[] CenterB);
 
-public sealed record PngExportResult(string Path, uint Width, uint Height, double ElapsedMs);
+public sealed record PngExportResult(
+    string Path,
+    uint Width,
+    uint Height,
+    double ElapsedMs,
+    string? PictType = null,
+    byte BitDepth = 8,
+    string? ColorWarning = null);
 
 public sealed record AutoCropResult(CropRect Crop, uint SampledFrames, double ElapsedMs);
 
@@ -324,7 +331,10 @@ internal sealed record WorkerExportPngRequest(
     [property: JsonPropertyName("crop")] CropRect? Crop,
     [property: JsonPropertyName("view")] RenderViewParams? View = null,
     [property: JsonPropertyName("burn_frame_info")] bool BurnFrameInfo = false,
-    [property: JsonPropertyName("frame_info_label")] string? FrameInfoLabel = null);
+    [property: JsonPropertyName("frame_info_label")] string? FrameInfoLabel = null,
+    [property: JsonPropertyName("bit_depth")] string BitDepth = "auto",
+    [property: JsonPropertyName("chroma_kernel")] string ChromaKernel = "bicubic",
+    [property: JsonPropertyName("error_diffusion_dither")] bool ErrorDiffusionDither = true);
 
 internal sealed record WorkerExportCompositePngRequest(
     [property: JsonPropertyName("cmd")] string Cmd,
@@ -374,7 +384,10 @@ internal sealed record WorkerSampleComparisonFramesRequest(
     [property: JsonPropertyName("seed")] ulong? Seed = null,
     [property: JsonPropertyName("min_spacing")] uint MinSpacing = 0,
     [property: JsonPropertyName("exclude_frames")] uint[]? ExcludeFrames = null,
-    [property: JsonPropertyName("time_sync")] bool TimeSync = false);
+    [property: JsonPropertyName("time_sync")] bool TimeSync = false,
+    [property: JsonPropertyName("pict_type_scope")] string PictTypeScope = "primary",
+    [property: JsonPropertyName("motion_count")] uint MotionCount = 0,
+    [property: JsonPropertyName("max_i_frame_pct")] byte? MaxIFramePct = null);
 
 internal sealed record WorkerScanDirtyEdgesRequest(
     [property: JsonPropertyName("cmd")] string Cmd,

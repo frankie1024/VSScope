@@ -344,6 +344,7 @@
                                x:Name="ScriptEditor"
                                DragDrop.AllowDrop="True"
                                ShowLineNumbers="True"
+                               WordWrap="True"
                                FontFamily="{StaticResource AppMonoFont}"
                                FontSize="13"
                                Background="Transparent"
@@ -373,6 +374,7 @@
                                x:Name="SecondaryEditor"
                                DragDrop.AllowDrop="True"
                                ShowLineNumbers="True"
+                               WordWrap="True"
                                FontFamily="{StaticResource AppMonoFont}"
                                FontSize="13"
                                Background="Transparent"
@@ -454,7 +456,7 @@
                 BorderThickness="0,1,0,0"
                 Padding="12,4"
                 ClipToBounds="True">
-          <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10">
+          <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="10">
             <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6" ClipToBounds="True" VerticalAlignment="Center">
               <TextBlock x:Name="DocumentPathText"
                          FontFamily="{StaticResource AppMonoFont}"
@@ -472,17 +474,8 @@
                          VerticalAlignment="Center" />
             </Grid>
 
-            <TextBlock x:Name="RuntimeBadge"
-                       Grid.Column="1"
-                       FontFamily="{StaticResource AppMonoFont}"
-                       FontSize="11"
-                       Foreground="{DynamicResource MutedTextBrush}"
-                       TextTrimming="CharacterEllipsis"
-                       MaxWidth="220"
-                       VerticalAlignment="Center" />
-
             <Button x:Name="DiagnosticsBadgeButton"
-                    Grid.Column="2"
+                    Grid.Column="1"
                     Classes="subtle"
                     MinHeight="22"
                     MinWidth="72"
@@ -493,7 +486,7 @@
                     Click="OnDiagnosticsBadgeClicked" />
 
             <ToggleButton x:Name="LogToggleButton"
-                          Grid.Column="3"
+                          Grid.Column="2"
                           Classes="subtle"
                           MinHeight="22"
                           MinWidth="46"
@@ -502,7 +495,7 @@
                           Click="OnLogToggleClicked" />
 
             <TextBlock x:Name="CursorPosText"
-                       Grid.Column="4"
+                       Grid.Column="3"
                        FontFamily="{StaticResource AppMonoFont}"
                        FontSize="11"
                        Foreground="{DynamicResource SubtleTextBrush}"
@@ -512,7 +505,7 @@
                        Text="Ln 1, Col 1" />
 
             <TextBlock x:Name="PreviewStateText"
-                       Grid.Column="5"
+                       Grid.Column="4"
                        FontFamily="{StaticResource AppMonoFont}"
                        FontSize="11"
                        FontWeight="Medium"

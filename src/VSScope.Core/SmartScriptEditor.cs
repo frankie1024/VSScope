@@ -113,6 +113,9 @@ public static partial class SmartScriptEditor
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$")]
     private static partial Regex ValidIdentifierRegex();
 
+    [GeneratedRegex(@"^(?<indent>[ \t]*)(?<var>[A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(?:(?:core\.)?(?:bs\.VideoSource|lsmas\.LWLibavSource|lsmas\.LibavSMASHSource|ffms2\.Source|d2v\.Source|dgdecodenv\.DGSource|imwri\.Read)|(?:BestSource|FFMS2|LSMAS|DGIndex|D2V|DGIndexNV)\.source)\s*\(")]
+    private static partial Regex SourceLoaderAssignmentRegex();
+
     public static bool IsValidIdentifier(string? value) =>
         !string.IsNullOrWhiteSpace(value) && ValidIdentifierRegex().IsMatch(value.Trim()) && !PythonKeywords.Contains(value.Trim());
 
@@ -743,7 +746,7 @@ public static partial class SmartScriptEditor
         {
             statements.Add(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{targetVar} = {current}.resize.Spline36(src_left={shiftX:0.###}, src_top={shiftY:0.###})"));
+                $"{targetVar} = {current}.resize.Bicubic(src_left={shiftX:0.###}, src_top={shiftY:0.###})"));
         }
 
         var outputIndent = target.FoundSetOutput ? GetLineIndent(lines, target.SetOutputLineIndex) : string.Empty;
@@ -759,6 +762,33 @@ public static partial class SmartScriptEditor
         FinalizeOutputLine(lines, target, insertAt, statements.Count, oldVar, targetVar, appendOutput);
 
         return new SmartScriptEditResult(string.Join(newline, lines), insertAt + 1, targetVar, false, addedImport);
+    }
+
+    /// <summary>
+    /// Inserts a high-quality EwaLanczosSharp upscale step on the lower-resolution output branch
+    /// so cross-resolution comparisons align cleanly to the higher resolution without downscaling detail.
+    /// </summary>
+    public static SmartScriptEditResult ApplyUpscaleAlign(
+        string script,
+        int outputIndex,
+        uint targetWidth,
+        uint targetHeight)
+    {
+        if (targetWidth == 0 || targetHeight == 0)
+        {
+            var noop = ResolveOutputTarget(script ?? string.Empty, outputIndex);
+            return new SmartScriptEditResult(script ?? string.Empty, Math.Max(1, noop.SetOutputLineIndex), noop.VariableName, false, false);
+        }
+
+        var template = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{{target}} = EwaLanczosSharp().scale({{var}}, {targetWidth}, {targetHeight}, antiring=0.6, sigmoid=True)");
+        return ApplyFilterTemplate(
+            script ?? string.Empty,
+            outputIndex,
+            template,
+            importLine: "from vskernels import EwaLanczosSharp",
+            derivedVar: "upscaled");
     }
 
     public static SmartScriptEditResult ApplyReplaceRanges(
@@ -915,6 +945,260 @@ public static partial class SmartScriptEditor
         }
 
         return new SmartScriptEditResult(string.Join(newline, lines), insertAt + 1, targetVar, false, addedImport);
+    }
+
+    private sealed record SourceLoaderStatement(
+        int StartLine,
+        int EndLine,
+        string Indent,
+        string VarName,
+        string? FirstArg);
+
+    /// <summary>
+    /// Context-aware source loader insertion:
+    /// - If the cursor sits on an existing source loader (or its preceding comment), OR the script has
+    ///   exactly one source loader, replaces that source loader in-place while preserving its variable name,
+    ///   source path expression, downstream filter chain, and set_output() calls.
+    /// - If the script has no source loader yet, inserts cleanly without creating a dummy BlankClip.
+    /// - If the script already has 2+ source loaders and cursor is elsewhere, appends a new source variable
+    ///   without hijacking existing set_output() calls.
+    /// </summary>
+    public static SmartScriptEditResult ApplySourceTemplate(
+        string script,
+        string templateCode,
+        string? importLine = null,
+        string? derivedVar = null,
+        int? insertAtLineNumber = null)
+    {
+        var lines = SplitLines(script ?? string.Empty, out var newline);
+        var normalizedTemplate = (templateCode ?? string.Empty).ReplaceLineEndings("\n").Trim('\n');
+        var rawLines = normalizedTemplate.Split('\n').ToList();
+        if (rawLines.Count == 0 || rawLines.All(string.IsNullOrWhiteSpace))
+        {
+            var noop = ResolveOutputTarget(script ?? string.Empty, 0);
+            return new SmartScriptEditResult(script ?? string.Empty, Math.Max(1, noop.SetOutputLineIndex), noop.VariableName, false, false);
+        }
+
+        var lineCountBefore = lines.Count;
+        var needsCore = rawLines.Any(static l => l.Contains("core.", StringComparison.Ordinal));
+        var needsVs = rawLines.Any(static l => Regex.IsMatch(l, @"\bvs\.[A-Za-z_]\w*"));
+        var addedImport = EnsureVapourSynthRuntime(lines, needsCore, needsVs, out _);
+
+        string resolvedAlias = string.Empty;
+        var hasModuleAlias = false;
+        if (!string.IsNullOrWhiteSpace(importLine))
+        {
+            foreach (var rawImp in importLine.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                addedImport |= EnsureImportLine(lines, rawImp, out var alias, out var isModuleAlias);
+                if (!string.IsNullOrEmpty(alias))
+                {
+                    if (isModuleAlias && !hasModuleAlias)
+                    {
+                        resolvedAlias = alias;
+                        hasModuleAlias = true;
+                    }
+                    else if (string.IsNullOrEmpty(resolvedAlias))
+                    {
+                        resolvedAlias = alias;
+                    }
+                }
+            }
+        }
+
+        var addedHeaderLines = lines.Count - lineCountBefore;
+        var sources = FindSourceLoaderStatements(lines);
+        var adjustedCursorIdx = insertAtLineNumber is > 0
+            ? Math.Clamp(insertAtLineNumber.Value + Math.Max(0, addedHeaderLines) - 1, 0, Math.Max(0, lines.Count - 1))
+            : -1;
+
+        SourceLoaderStatement? replaceTarget = null;
+        if (adjustedCursorIdx >= 0)
+        {
+            replaceTarget = sources.FirstOrDefault(s => adjustedCursorIdx >= s.StartLine && adjustedCursorIdx <= s.EndLine)
+                ?? sources.FirstOrDefault(s => s.StartLine > 0 && adjustedCursorIdx == s.StartLine - 1 && lines[adjustedCursorIdx].TrimStart().StartsWith('#'));
+        }
+        if (replaceTarget is null && sources.Count == 1)
+        {
+            replaceTarget = sources[0];
+        }
+
+        if (replaceTarget is { } existing)
+        {
+            var rendered = RenderSourceTemplateLines(rawLines, existing.VarName, resolvedAlias, existing.FirstArg, existing.Indent);
+            lines.RemoveRange(existing.StartLine, existing.EndLine - existing.StartLine + 1);
+            lines.InsertRange(existing.StartLine, rendered);
+            return new SmartScriptEditResult(string.Join(newline, lines), existing.StartLine + 1, existing.VarName, UpdatedInPlace: true, addedImport);
+        }
+
+        var cleanDerived = IsValidIdentifier(derivedVar) ? derivedVar!.Trim() : "src";
+        var targetVar = ResolveUniqueVariableName(cleanDerived, CollectBoundIdentifiers(lines));
+        var newLines = RenderSourceTemplateLines(rawLines, targetVar, resolvedAlias, existingFirstArg: null, indent: string.Empty);
+
+        var explicitOut = ResolveExplicitSetOutput(string.Join(newline, lines), 0);
+        if (sources.Count == 0 && explicitOut is null)
+        {
+            // Blank or header-only script: place cleanly after header and append set_output() without dummy BlankClip.
+            while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[^1]))
+            {
+                lines.RemoveAt(lines.Count - 1);
+            }
+            var insertAt = lines.Count;
+            lines.AddRange(newLines);
+            lines.Add($"{targetVar}.set_output()");
+            return new SmartScriptEditResult(string.Join(newline, lines), insertAt + 1, targetVar, UpdatedInPlace: false, addedImport);
+        }
+
+        // Multi-source script (2+ existing sources) or script with existing set_output(): append without hijacking outputs.
+        var minAppendIdx = FindHeaderEndLineIndex(lines);
+        var appendIdx = explicitOut is not null ? Math.Max(minAppendIdx, explicitOut.SetOutputLineIndex) : lines.Count;
+        if (adjustedCursorIdx >= minAppendIdx && adjustedCursorIdx < lines.Count)
+        {
+            var stmtEnd = FindStatementEndLineIndex(lines, adjustedCursorIdx);
+            if (explicitOut is null || stmtEnd < explicitOut.SetOutputLineIndex)
+            {
+                appendIdx = Math.Max(minAppendIdx, stmtEnd + 1);
+            }
+        }
+        var insertedAt = InsertBeforeLine(lines, appendIdx, newLines);
+        return new SmartScriptEditResult(string.Join(newline, lines), insertedAt + 1, targetVar, UpdatedInPlace: false, addedImport);
+    }
+
+    private static int FindHeaderEndLineIndex(List<string> lines)
+    {
+        var end = 0;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (string.IsNullOrEmpty(trimmed) || trimmed.StartsWith('#')) continue;
+            if (trimmed.StartsWith("import ", StringComparison.Ordinal)
+                || trimmed.StartsWith("from ", StringComparison.Ordinal)
+                || Regex.IsMatch(trimmed, @"^core\s*=\s*vs\.core\b"))
+            {
+                end = i + 1;
+                continue;
+            }
+            break;
+        }
+        return end;
+    }
+
+    private static List<SourceLoaderStatement> FindSourceLoaderStatements(List<string> lines)
+    {
+        var list = new List<SourceLoaderStatement>();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var m = SourceLoaderAssignmentRegex().Match(lines[i]);
+            if (!m.Success) continue;
+            var end = FindStatementEndLineIndex(lines, i);
+            var joined = string.Join("\n", lines.GetRange(i, end - i + 1));
+            var openParen = joined.IndexOf('(', m.Index);
+            var firstArg = openParen >= 0 ? ExtractFirstCallArgument(joined, openParen) : null;
+            list.Add(new SourceLoaderStatement(i, end, m.Groups["indent"].Value, m.Groups["var"].Value, firstArg));
+            i = end;
+        }
+        return list;
+    }
+
+    private static string? ExtractFirstCallArgument(string stmt, int openParenIndex)
+    {
+        var i = openParenIndex + 1;
+        while (i < stmt.Length && char.IsWhiteSpace(stmt[i])) i++;
+        if (i >= stmt.Length || stmt[i] == ')') return null;
+
+        var start = i;
+        var depth = 0;
+        char? quote = null;
+        for (; i < stmt.Length; i++)
+        {
+            var ch = stmt[i];
+            if (quote.HasValue)
+            {
+                if (ch == '\\') { i++; continue; }
+                if (ch == quote.Value) quote = null;
+                continue;
+            }
+            if (ch is '"' or '\'') quote = ch;
+            else if (ch is '(' or '[' or '{') depth++;
+            else if (ch is ')' or ']' or '}')
+            {
+                if (depth == 0) break;
+                depth--;
+            }
+            else if (ch == ',' && depth == 0)
+            {
+                break;
+            }
+        }
+
+        var rawArg = stmt[start..i].Trim();
+        if (string.IsNullOrEmpty(rawArg)) return null;
+        // Strip leading source=/path= keyword prefix when present so it substitutes cleanly as positional arg 0.
+        var kwMatch = Regex.Match(rawArg, @"^(?:source|path)\s*=\s*(?<val>.+)$", RegexOptions.Singleline);
+        if (kwMatch.Success)
+        {
+            rawArg = kwMatch.Groups["val"].Value.Trim();
+        }
+        return string.IsNullOrEmpty(rawArg) ? null : rawArg;
+    }
+
+    private static List<string> RenderSourceTemplateLines(
+        List<string> rawLines,
+        string targetVar,
+        string resolvedAlias,
+        string? existingFirstArg,
+        string indent)
+    {
+        var result = new List<string>(rawLines.Count);
+        foreach (var raw in rawLines)
+        {
+            var line = raw
+                .Replace("{target}", targetVar, StringComparison.Ordinal)
+                .Replace("{alias}", resolvedAlias, StringComparison.Ordinal);
+
+            if (!string.IsNullOrWhiteSpace(existingFirstArg) && !line.TrimStart().StartsWith('#'))
+            {
+                line = ReplaceFirstCallArgumentPlaceholder(line, existingFirstArg);
+            }
+
+            result.Add(indent.Length > 0 && !string.IsNullOrWhiteSpace(line) ? indent + line : line);
+        }
+        return result;
+    }
+
+    private static string ReplaceFirstCallArgumentPlaceholder(string line, string replacementArg)
+    {
+        var openParen = line.IndexOf('(');
+        if (openParen < 0) return line;
+        var i = openParen + 1;
+        while (i < line.Length && char.IsWhiteSpace(line[i])) i++;
+        if (i >= line.Length || line[i] == ')') return line;
+
+        var start = i;
+        var depth = 0;
+        char? quote = null;
+        for (; i < line.Length; i++)
+        {
+            var ch = line[i];
+            if (quote.HasValue)
+            {
+                if (ch == '\\') { i++; continue; }
+                if (ch == quote.Value) quote = null;
+                continue;
+            }
+            if (ch is '"' or '\'') quote = ch;
+            else if (ch is '(' or '[' or '{') depth++;
+            else if (ch is ')' or ']' or '}')
+            {
+                if (depth == 0) break;
+                depth--;
+            }
+            else if (ch == ',' && depth == 0)
+            {
+                break;
+            }
+        }
+        return string.Concat(line.AsSpan(0, start), replacementArg, line.AsSpan(i));
     }
 
     private static void RewriteDownstreamReferences(

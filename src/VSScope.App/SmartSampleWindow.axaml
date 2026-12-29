@@ -3,10 +3,10 @@
         xmlns:ui="using:FluentAvalonia.UI.Controls"
         x:Class="VSScope.App.SmartSampleWindow"
         Icon="avares://VSScope/Assets/AppIcon.png"
-        Width="540"
-        Height="560"
-        MinWidth="470"
-        MinHeight="460"
+        Width="580"
+        Height="640"
+        MinWidth="510"
+        MinHeight="520"
         CanResize="True"
         WindowStartupLocation="CenterOwner"
         TransparencyLevelHint="Mica,None"
@@ -26,23 +26,42 @@
               <TextBlock x:Name="LblEnd" Grid.Column="3" VerticalAlignment="Center" Foreground="{DynamicResource SubtleTextBrush}" />
               <NumericUpDown x:Name="EndFrameBox" Grid.Column="4" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Increment="10" FormatString="0" ShowButtonSpinner="False" />
             </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button x:Name="RangeFilmPresetBtn" Classes="subtle" Padding="8,3" FontSize="11" Click="OnRangeFilmPresetClicked" />
+              <Button x:Name="RangeAnimePresetBtn" Classes="subtle" Padding="8,3" FontSize="11" Click="OnRangeAnimePresetClicked" />
+            </StackPanel>
 
             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
-            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="10">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button x:Name="QuotaQuickPresetBtn" Classes="subtle" Padding="8,3" FontSize="11" Click="OnQuotaQuickPresetClicked" />
+              <Button x:Name="QuotaStdPresetBtn" Classes="subtle" Padding="8,3" FontSize="11" Click="OnQuotaStdPresetClicked" />
+            </StackPanel>
+            <Grid ColumnDefinitions="Auto,92,Auto,*" ColumnSpacing="8">
+              <TextBlock x:Name="LblCustomTotal" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+              <NumericUpDown x:Name="CustomTotalBox" Grid.Column="1" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="1" Maximum="300" Value="20" Increment="5" FormatString="0" ShowButtonSpinner="False" KeyDown="OnCustomTotalKeyDown" />
+              <Button x:Name="ApplyCustomTotalBtn" Grid.Column="2" Classes="deckSurface" Height="26" Padding="10,0" FontSize="11" Click="OnApplyCustomTotalClicked" />
+            </Grid>
+
+            <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="8">
               <StackPanel Spacing="4">
                 <TextBlock x:Name="LblNormal" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-                <NumericUpDown x:Name="NormalCountBox" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Maximum="60" Value="6" Increment="1" FormatString="0" />
+                <NumericUpDown x:Name="NormalCountBox" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Maximum="100" Value="6" Increment="1" FormatString="0" ValueChanged="OnQuotaBoxChanged" />
               </StackPanel>
               <StackPanel Grid.Column="1" Spacing="4">
                 <TextBlock x:Name="LblDark" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-                <NumericUpDown x:Name="DarkCountBox" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Maximum="60" Value="2" Increment="1" FormatString="0" />
+                <NumericUpDown x:Name="DarkCountBox" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Maximum="100" Value="6" Increment="1" FormatString="0" ValueChanged="OnQuotaBoxChanged" />
               </StackPanel>
               <StackPanel Grid.Column="2" Spacing="4">
+                <TextBlock x:Name="LblMotion" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+                <NumericUpDown x:Name="MotionCountBox" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Maximum="100" Value="5" Increment="1" FormatString="0" ValueChanged="OnQuotaBoxChanged" />
+              </StackPanel>
+              <StackPanel Grid.Column="3" Spacing="4">
                 <TextBlock x:Name="LblLight" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
-                <NumericUpDown x:Name="LightCountBox" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Maximum="60" Value="2" Increment="1" FormatString="0" />
+                <NumericUpDown x:Name="LightCountBox" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="0" Maximum="100" Value="3" Increment="1" FormatString="0" ValueChanged="OnQuotaBoxChanged" />
               </StackPanel>
             </Grid>
+            <TextBlock x:Name="QuotaSummaryText" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Right" />
 
             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
@@ -70,6 +89,18 @@
               <CheckBox x:Name="PictPCheck" Classes="compact" Content="P-Frame" />
               <CheckBox x:Name="PictBCheck" Classes="compact" Content="B-Frame" />
             </StackPanel>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+              <TextBlock x:Name="LblPictScope" VerticalAlignment="Center" FontSize="11.5" Foreground="{DynamicResource SubtleTextBrush}" />
+              <ComboBox x:Name="PictScopeComboBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnPictScopeChanged">
+                <ComboBoxItem x:Name="PictScopePrimaryItem" Tag="primary" />
+                <ComboBoxItem x:Name="PictScopeAllItem" Tag="all_targets" />
+                <ComboBoxItem x:Name="PictScopeSecondaryItem" Tag="secondary_only" />
+              </ComboBox>
+            </Grid>
+            <Grid ColumnDefinitions="*,96" ColumnSpacing="8">
+              <CheckBox x:Name="LimitIFrameCheck" Classes="compact" IsChecked="True" VerticalAlignment="Center" IsCheckedChanged="OnLimitIFrameToggled" />
+              <NumericUpDown x:Name="MaxIFramePctBox" Grid.Column="1" Classes="compact" FontFamily="{StaticResource AppMonoFont}" Minimum="5" Maximum="50" Value="15" Increment="5" FormatString="0'%'" ShowButtonSpinner="False" />
+            </Grid>
 
             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
 

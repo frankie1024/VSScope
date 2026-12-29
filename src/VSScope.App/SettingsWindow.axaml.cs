@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
@@ -12,17 +13,29 @@ public sealed partial class SettingsWindow : Window
     private readonly Func<string?>? _generateStubCallback;
     private readonly string? _activeVsLibPath;
     private readonly bool _feConnected;
+    private readonly InstallChannel _installChannel;
+    private readonly string _currentVersion;
+    private CancellationTokenSource? _updateCts;
 
     public AppSettings? SavedSettings { get; private set; }
+    public UpdateCheckResult? LatestUpdateResult { get; private set; }
 
-    public SettingsWindow() : this(new AppSettings(), null, null, false) { }
+    public SettingsWindow() : this(new AppSettings(), null, null, false, null) { }
 
-    public SettingsWindow(AppSettings current, string? activeVsLibPath = null, Func<string?>? generateStubCallback = null, bool feConnected = false)
+    public SettingsWindow(
+        AppSettings current,
+        string? activeVsLibPath = null,
+        Func<string?>? generateStubCallback = null,
+        bool feConnected = false,
+        UpdateCheckResult? cachedUpdateResult = null)
     {
         _initial = AppSettingsStore.Normalize(current);
         _activeVsLibPath = activeVsLibPath;
         _generateStubCallback = generateStubCallback;
         _feConnected = feConnected;
+        _installChannel = UpdateChecker.DetectInstallChannel();
+        _currentVersion = UpdateChecker.GetCurrentVersion();
+        LatestUpdateResult = cachedUpdateResult;
         InitializeComponent();
         PlatformWindowHelper.ConfigureWindowSurface(this);
         FileAssocSectionBorder.IsVisible = FileAssociationHelper.IsSupported;
@@ -32,6 +45,13 @@ public sealed partial class SettingsWindow : Window
         LoadValues(_initial);
         UpdateFePipeRowVisibility();
         RefreshVpyAssociationStatus();
+        RenderUpdateResult(LatestUpdateResult);
+        Closed += (_, _) =>
+        {
+            try { _updateCts?.Cancel(); } catch { }
+            _updateCts?.Dispose();
+            _updateCts = null;
+        };
     }
 
     private void ApplyLocalization()
@@ -42,6 +62,11 @@ public sealed partial class SettingsWindow : Window
         NavPreviewLabel.Text = L.T("预览与渲染", "Preview & GPU");
         NavRuntimeLabel.Text = L.T("运行时环境", "Runtime");
         NavIntegrationsLabel.Text = L.T("关联与联动", "Integrations");
+        NavAboutLabel.Text = L.T("关于与更新", "About & Updates");
+        NavVersionText.Text = $"VSScope v{_currentVersion}";
+        NavChannelText.Text = _installChannel == InstallChannel.PyPiWheel
+            ? L.T("PyPI Wheel 版", "PyPI Wheel")
+            : L.T($"桌面便携版 · {UpdateChecker.GetPlatformRid()}", $"Desktop · {UpdateChecker.GetPlatformRid()}");
 
         SecAppearanceText.Text = L.T("外观与编辑器", "Appearance & Editor");
         LblLanguage.Text = L.T("界面语言", "Language");
@@ -50,8 +75,12 @@ public sealed partial class SettingsWindow : Window
         ThemeSystemItem.Content = L.T("跟随系统", "System");
         ThemeDarkItem.Content = L.T("深色", "Dark");
         ThemeLightItem.Content = L.T("浅色", "Light");
+        LblStartupBehavior.Text = L.T("启动时", "On Startup");
+        StartupNewTabItem.Content = L.T("打开新的空白标签页（默认）", "Open a new blank tab (Default)");
+        StartupRestoreItem.Content = L.T("继续上次未关闭的标签页", "Continue where you left off");
         LblFontSize.Text = L.T("编辑器字号", "Editor Font Size");
         LineNumbersLabel.Text = L.T("在编辑器中显示行号", "Show line numbers in script editor");
+        WordWrapLabel.Text = L.T("编辑器自动换行 (Alt+Z)", "Word wrap in script editor (Alt+Z)");
         SignatureHelpLabel.Text = L.T("在编辑器底部显示函数参数签名提示", "Show function parameter signature help bar");
         AutoDiagnosticsLabel.Text = L.T("实时语法与插件诊断", "Live syntax & plugin diagnostics");
         AutoReloadOnSaveLabel.Text = L.T("保存脚本 (Ctrl+S) 时自动刷新预览", "Auto-reload open preview window on Save (Ctrl+S)");
@@ -69,7 +98,13 @@ public sealed partial class SettingsWindow : Window
         LblSnapshotTemplate.Text = L.T("截图命名模板", "Snapshot Template");
         SnapshotTemplateBox.Watermark = SnapshotPathHelper.DefaultTemplate;
         ToolTip.SetTip(SnapshotTemplateBox, L.T("可用变量：{scriptName} {output} {frame} {time} {ext}", "Tokens: {scriptName} {output} {frame} {time} {ext}"));
-        LblChroma.Text = L.T("色度升采样算法", "Chroma Upsampling Kernel");
+        LblExportBitDepth.Text = L.T("PNG 导出位深", "PNG Export Bit Depth");
+        ExportBitDepthAutoItem.Content = L.T("自动（HDR 用 16-bit）", "Auto (16-bit for HDR)");
+        ExportBitDepth8Item.Content = L.T("8-bit RGB24", "8-bit RGB24");
+        ExportBitDepth16Item.Content = L.T("16-bit RGB48", "16-bit RGB48");
+        LblExportChroma.Text = L.T("PNG 导出色度上采样", "PNG Export Chroma Kernel");
+        ExportErrorDiffusionLabel.Text = L.T("8-bit PNG 导出启用误差扩散抖动", "Enable error-diffusion dithering for 8-bit PNG export");
+        LblChroma.Text = L.T("预览色度升采样算法 (GPU)", "Preview Chroma Upsampling (GPU)");
         ChromaPointItem.Content = "Point";
         ChromaBilinearItem.Content = "Bilinear";
         ChromaBicubicItem.Content = "Bicubic (Mitchell)";
@@ -100,6 +135,17 @@ public sealed partial class SettingsWindow : Window
         ShowSendToFeLabel.Text = L.T("启用 FlowEncode 联动（在工具栏显示 F9 压制按钮）", "Enable FlowEncode integration (show Encode F9 button)");
         LblFePipe.Text = L.T("通信通道名称", "Bridge Channel");
 
+        SecAboutPageTitle.Text = L.T("关于 VSScope 与软件更新", "About VSScope & Updates");
+        AboutAppTitleText.Text = $"VSScope v{_currentVersion}";
+        AboutChannelBadgeText.Text = _installChannel == InstallChannel.PyPiWheel ? "PyPI Wheel" : "Desktop Portable";
+        OpenRepoBtn.Content = "GitHub";
+        OpenReleasesBtn.Content = L.T("发布页 (Releases)", "Releases");
+        OpenIssuesBtn.Content = L.T("问题反馈 (Issues)", "Issues");
+        SecUpdatesText.Text = L.T("版本更新检查", "Software Updates");
+        AutoCheckUpdatesLabel.Text = L.T("启动时自动检查更新", "Automatically check for updates on startup");
+        CheckUpdateBtn.Content = L.T("检查更新", "Check for Updates");
+        UpdateOpenReleaseBtn.Content = L.T("打开发布页", "View Release Notes");
+
         ResetBtn.Content = L.T("恢复默认", "Reset Defaults");
         CancelBtn.Content = L.T("取消", "Cancel");
         SaveBtn.Content = L.T("保存", "Save");
@@ -112,19 +158,23 @@ public sealed partial class SettingsWindow : Window
         NavPreviewBtn.IsChecked = tag == "preview";
         NavRuntimeBtn.IsChecked = tag == "runtime";
         NavIntegrationsBtn.IsChecked = tag == "integrations";
+        NavAboutBtn.IsChecked = tag == "about";
 
         PageAppearance.IsVisible = tag == "appearance";
         PagePreview.IsVisible = tag == "preview";
         PageRuntime.IsVisible = tag == "runtime";
         PageIntegrations.IsVisible = tag == "integrations";
+        PageAbout.IsVisible = tag == "about";
     }
 
     private void LoadValues(AppSettings s)
     {
         SelectByTag(LanguageBox, s.Language, 0);
         SelectByTag(ThemeBox, s.Theme, 0);
+        SelectByTag(StartupBehaviorBox, s.StartupBehavior, 0);
         FontSizeBox.Value = (decimal)s.EditorFontSize;
         LineNumbersCheck.IsChecked = s.ShowLineNumbers;
+        WordWrapCheck.IsChecked = s.WordWrap;
         SignatureHelpCheck.IsChecked = s.ShowSignatureHelp;
         AutoDiagnosticsCheck.IsChecked = s.AutoDiagnostics;
         AutoReloadOnSaveCheck.IsChecked = s.AutoReloadPreviewOnSave;
@@ -133,6 +183,9 @@ public sealed partial class SettingsWindow : Window
         SilentSnapshotCheck.IsChecked = s.SilentSnapshot;
         SnapshotTemplateBox.Text = s.SnapshotTemplate;
         SnapshotTemplateBox.IsEnabled = s.SilentSnapshot;
+        SelectByTag(ExportBitDepthBox, s.ExportPngBitDepth, 0);
+        SelectByTag(ExportChromaKernelBox, s.ExportChromaKernel, 0);
+        ExportErrorDiffusionCheck.IsChecked = s.ExportErrorDiffusionDither;
         SelectByTag(ChromaKernelBox, s.ChromaKernel, 2);
         SelectByTag(DitherModeBox, s.DitherMode, 0);
         TargetNitsBox.Value = (decimal)Math.Round(s.DefaultTargetPeakNits);
@@ -141,6 +194,7 @@ public sealed partial class SettingsWindow : Window
         PythonExePathBox.Text = s.PythonExecutablePath;
         ShowSendToFeCheck.IsChecked = s.ShowSendToFe;
         FePipeBox.Text = s.FePipeName;
+        AutoCheckUpdatesCheck.IsChecked = s.AutoCheckUpdates;
     }
 
     private static void SelectByTag(ComboBox box, string tag, int fallback)
@@ -261,14 +315,145 @@ public sealed partial class SettingsWindow : Window
 
     private void OnCancelClicked(object? sender, RoutedEventArgs e) => Close();
 
+    private void RenderUpdateResult(UpdateCheckResult? result)
+    {
+        NavAboutLabel.Text = result?.HasUpdate == true
+            ? L.T("关于与更新 ●", "About & Updates ●")
+            : L.T("关于与更新", "About & Updates");
+
+        if (result is null)
+        {
+            UpdateStatusText.Text = L.T($"当前版本：v{_currentVersion}", $"Current version: v{_currentVersion}");
+            UpdateNotesBorder.IsVisible = false;
+            UpdateActionRow.IsVisible = false;
+            return;
+        }
+
+        if (result.HasUpdate)
+        {
+            var dateStr = result.PublishedAt is { } dt ? $" · {dt.LocalDateTime:yyyy-MM-dd}" : string.Empty;
+            UpdateStatusText.Text = L.T(
+                $"发现新版本 v{result.LatestVersion}（当前 v{result.CurrentVersion}，来源：{result.Source}{dateStr}）",
+                $"Update available: v{result.LatestVersion} (current v{result.CurrentVersion}, via {result.Source}{dateStr})");
+            if (!string.IsNullOrWhiteSpace(result.ReleaseNotes))
+            {
+                UpdateNotesText.Text = result.ReleaseNotes;
+                UpdateNotesBorder.IsVisible = true;
+            }
+            else
+            {
+                UpdateNotesBorder.IsVisible = false;
+            }
+
+            if (_installChannel == InstallChannel.PyPiWheel)
+            {
+                UpdatePrimaryActionBtn.Content = L.T("复制 pip 升级命令", "Copy pip Upgrade Command");
+            }
+            else if (!string.IsNullOrWhiteSpace(result.AssetName))
+            {
+                var sizeStr = result.AssetSizeBytes is > 0 ? $" ({result.AssetSizeBytes.Value / (1024.0 * 1024.0):F1} MB)" : string.Empty;
+                UpdatePrimaryActionBtn.Content = L.T($"下载更新包{sizeStr}", $"Download Update{sizeStr}");
+            }
+            else
+            {
+                UpdatePrimaryActionBtn.Content = L.T("前往下载新版", "Download Latest");
+            }
+            UpdateActionRow.IsVisible = true;
+        }
+        else
+        {
+            UpdateStatusText.Text = L.T(
+                $"已是最新版本 v{result.CurrentVersion}",
+                $"You're up to date (v{result.CurrentVersion})");
+            UpdateNotesBorder.IsVisible = false;
+            UpdateActionRow.IsVisible = false;
+        }
+    }
+
+    private async void OnCheckUpdatesClicked(object? sender, RoutedEventArgs e)
+    {
+        try { _updateCts?.Cancel(); } catch { }
+        _updateCts?.Dispose();
+        _updateCts = new CancellationTokenSource();
+        var ct = _updateCts.Token;
+
+        CheckUpdateBtn.IsEnabled = false;
+        CheckUpdateBtn.Content = L.T("检查中...", "Checking...");
+        UpdateStatusText.Text = L.T("正在向 GitHub Releases / PyPI 查询最新版本...", "Querying GitHub Releases / PyPI for latest version...");
+        try
+        {
+            var checker = new UpdateChecker();
+            var res = await checker.CheckForUpdatesAsync(_currentVersion, ct: ct);
+            LatestUpdateResult = res;
+            RenderUpdateResult(res);
+        }
+        catch (OperationCanceledException)
+        {
+            // Window closed or superseded
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusText.Text = L.T($"检查更新失败：{ex.Message}", $"Update check failed: {ex.Message}");
+            UpdateNotesBorder.IsVisible = false;
+            UpdateActionRow.IsVisible = false;
+        }
+        finally
+        {
+            CheckUpdateBtn.IsEnabled = true;
+            CheckUpdateBtn.Content = L.T("检查更新", "Check for Updates");
+        }
+    }
+
+    private async void OnUpdatePrimaryActionClicked(object? sender, RoutedEventArgs e)
+    {
+        if (LatestUpdateResult is not { } res) return;
+        if (_installChannel == InstallChannel.PyPiWheel)
+        {
+            if (Clipboard is not null)
+            {
+                await Clipboard.SetTextAsync("pip install -U vsscope");
+                UpdateStatusText.Text = L.T("已复制升级命令：pip install -U vsscope（uv 用户可运行 uv tool upgrade vsscope）", "Copied: pip install -U vsscope (or run: uv tool upgrade vsscope)");
+            }
+            return;
+        }
+        OpenExternalUrl(string.IsNullOrWhiteSpace(res.DownloadUrl) ? res.ReleaseUrl : res.DownloadUrl);
+    }
+
+    private void OnUpdateOpenReleaseClicked(object? sender, RoutedEventArgs e) =>
+        OpenExternalUrl(LatestUpdateResult?.ReleaseUrl ?? UpdateChecker.ReleasesUrl);
+
+    private void OnOpenRepoClicked(object? sender, RoutedEventArgs e) => OpenExternalUrl(UpdateChecker.RepoUrl);
+    private void OnOpenReleasesClicked(object? sender, RoutedEventArgs e) => OpenExternalUrl(UpdateChecker.ReleasesUrl);
+    private void OnOpenIssuesClicked(object? sender, RoutedEventArgs e) => OpenExternalUrl(UpdateChecker.IssuesUrl);
+
+    private void OpenExternalUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            UpdateStatusText.Text = L.T("已阻止非法的外部链接。", "Blocked invalid external URL.");
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            UpdateStatusText.Text = L.T($"无法打开链接：{ex.Message}", $"Could not open URL: {ex.Message}");
+        }
+    }
+
     private void OnSaveClicked(object? sender, RoutedEventArgs e)
     {
         var updated = AppSettingsStore.Normalize(_initial with
         {
             Language = (LanguageBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "system",
             Theme = (ThemeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "system",
+            StartupBehavior = (StartupBehaviorBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "new_tab",
             EditorFontSize = (double)(FontSizeBox.Value ?? 13m),
             ShowLineNumbers = LineNumbersCheck.IsChecked == true,
+            WordWrap = WordWrapCheck.IsChecked == true,
             ShowSignatureHelp = SignatureHelpCheck.IsChecked == true,
             AutoDiagnostics = AutoDiagnosticsCheck.IsChecked == true,
             AutoReloadPreviewOnSave = AutoReloadOnSaveCheck.IsChecked == true,
@@ -276,6 +461,9 @@ public sealed partial class SettingsWindow : Window
             OutputSyncMode = (OutputSyncModeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "frame",
             SilentSnapshot = SilentSnapshotCheck.IsChecked == true,
             SnapshotTemplate = SnapshotTemplateBox.Text?.Trim() ?? SnapshotPathHelper.DefaultTemplate,
+            ExportPngBitDepth = (ExportBitDepthBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto",
+            ExportChromaKernel = (ExportChromaKernelBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "bicubic",
+            ExportErrorDiffusionDither = ExportErrorDiffusionCheck.IsChecked == true,
             ChromaKernel = (ChromaKernelBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "bicubic",
             DitherMode = (DitherModeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "ordered",
             DefaultTargetPeakNits = (float)(TargetNitsBox.Value ?? 203m),
@@ -283,7 +471,8 @@ public sealed partial class SettingsWindow : Window
             VsScriptLibPath = VsLibPathBox.Text?.Trim() ?? string.Empty,
             PythonExecutablePath = PythonExePathBox.Text?.Trim() ?? string.Empty,
             ShowSendToFe = ShowSendToFeCheck.IsChecked == true,
-            FePipeName = FePipeBox.Text ?? FeBridgeClient.DefaultPipeName
+            FePipeName = FePipeBox.Text ?? FeBridgeClient.DefaultPipeName,
+            AutoCheckUpdates = AutoCheckUpdatesCheck.IsChecked == true
         });
         SavedSettings = updated;
         Close();

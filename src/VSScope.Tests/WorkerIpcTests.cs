@@ -397,6 +397,72 @@ public sealed partial class WorkerIpcTests
         }
     }
 
+    [Fact]
+    public async Task ExportPng_ReturnsPictTypeAndHdr16Bit_And_SampleSupportsSecondaryScope()
+    {
+        var workerPath = LocateWorker();
+
+        await using var client = new WorkerClient();
+        await client.StartAsync(workerPath);
+
+        const string script = """
+import vapoursynth as vs
+core = vs.core
+hdr = core.std.BlankClip(width=64, height=40, format=vs.YUV420P10, length=20, color=[512, 512, 512]).std.SetFrameProps(
+    _Matrix=9, _Transfer=16, _Primaries=9, _Range=0, _ChromaLocation=2, _PictType="I"
+)
+enc = (
+    core.std.BlankClip(width=64, height=40, format=vs.YUV420P8, length=10, color=[128, 128, 128]).std.SetFrameProps(
+        _Matrix=1, _Transfer=1, _Primaries=1, _Range=0, _ChromaLocation=0, _PictType="B"
+    )
+    + core.std.BlankClip(width=64, height=40, format=vs.YUV420P8, length=10, color=[128, 128, 128]).std.SetFrameProps(
+        _Matrix=1, _Transfer=1, _Primaries=1, _Range=0, _ChromaLocation=0, _PictType="P"
+    )
+)
+hdr.set_output(0)
+enc.set_output(1)
+""";
+        var eval = await client.EvalScriptAsync(script, "hdr_ipc_test.vpy");
+        Assert.Equal(2, eval.Outputs.Count);
+
+        var tmpHdr = Path.Combine(Path.GetTempPath(), $"vsscope_ipc_hdr_{Guid.NewGuid():N}.png");
+        var tmpSdr = Path.Combine(Path.GetTempPath(), $"vsscope_ipc_sdr_{Guid.NewGuid():N}.png");
+        try
+        {
+            var hdrRes = await client.ExportPngAsync(0, 0, tmpHdr, bitDepth: "auto", chromaKernel: "lanczos", errorDiffusionDither: true);
+            Assert.Equal("I", hdrRes.PictType);
+            Assert.Equal((byte)16, hdrRes.BitDepth);
+            Assert.Null(hdrRes.ColorWarning);
+
+            var sdrRes = await client.ExportPngAsync(1, 0, tmpSdr, bitDepth: "auto", chromaKernel: "bicubic", errorDiffusionDither: true);
+            Assert.Equal("B", sdrRes.PictType);
+            Assert.Equal((byte)8, sdrRes.BitDepth);
+            Assert.Null(sdrRes.ColorWarning);
+        }
+        finally
+        {
+            if (File.Exists(tmpHdr)) File.Delete(tmpHdr);
+            if (File.Exists(tmpSdr)) File.Delete(tmpSdr);
+        }
+
+        var targets = new[] { new SampleTarget(0, 0), new SampleTarget(1, 0) };
+        var sampled = await client.SampleComparisonFramesAsync(
+            primaryOutput: 0,
+            targets: targets,
+            startFrame: 0,
+            endFrame: 19,
+            normalCount: 4,
+            darkCount: 0,
+            lightCount: 0,
+            pictureTypes: ["B"],
+            requireSamePictType: false,
+            skipCombed: false,
+            seed: 42,
+            pictTypeScope: "secondary_only");
+        Assert.Equal(4, sampled.Frames.Count);
+        Assert.All(sampled.Frames, f => Assert.True(f.FrameNumber < 10));
+    }
+
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool CloseHandle(IntPtr handle);

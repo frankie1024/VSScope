@@ -25,10 +25,22 @@
     <Setter Property="TextBlock.TextTrimming" Value="CharacterEllipsis" />
   </Style>
 
+  <!-- Global CheckBox alignment fix (FluentAvalonia WinUI template defaults VerticalContentAlignment=Top + Padding=8,5,0,0) -->
+  <Style Selector="CheckBox">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="6,0,0,0" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="CheckBox /template/ ContentPresenter#ContentPresenter">
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
   <!-- Compact inline CheckBox (overrides FluentAvalonia's 120px WinUI default MinWidth) -->
   <Style Selector="CheckBox.compact">
     <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="24" />
     <Setter Property="Padding" Value="6,0,0,0" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
   </Style>
 
   <!-- Refined Flyout & Menu surfaces -->

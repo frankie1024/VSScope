@@ -28,7 +28,10 @@ public sealed record ComparisonExportRequest(
     int RemoveAfterDays = 0,
     string? TmdbId = null,
     IReadOnlyList<string>? Tags = null,
-    bool TimeSync = false);
+    bool TimeSync = false,
+    string PngBitDepth = "auto",
+    string ExportChromaKernel = "bicubic",
+    bool ErrorDiffusionDither = true);
 
 public sealed partial class ComparisonExportWindow : Window
 {
@@ -49,7 +52,10 @@ public sealed partial class ComparisonExportWindow : Window
         string? sourceName,
         string? encodeName,
         IReadOnlyList<OutputDescriptor>? outputs = null,
-        bool initialTimeSync = false)
+        bool initialTimeSync = false,
+        string initialPngBitDepth = "auto",
+        string initialChromaKernel = "bicubic",
+        bool initialErrorDiffusionDither = true)
     {
         _docName = documentName;
         _sourceName = sourceName;
@@ -63,7 +69,20 @@ public sealed partial class ComparisonExportWindow : Window
         ApplyCurrentViewCheck.Content = L.T("应用当前预览视图（HDR 色调映射 / 亚像素对齐 / 分场显示）", "Apply active view (HDR Tone Mapping / Subpixel Shift / Separate Fields)");
         BurnFrameInfoCheck.Content = L.T("左上角叠加帧号与 _PictType 标签", "Burn frame number & _PictType badge (top-left)");
         TimeSyncExportCheck.Content = L.T("跨帧率按时间戳同步对应帧 (TimeSync)", "Sync cross-FPS outputs by timestamp (TimeSync)");
+        ErrorDiffusionCheck.Content = L.T("8-bit 导出误差扩散抖动", "8-bit error-diffusion dither");
         TimeSyncExportCheck.IsChecked = initialTimeSync;
+        LblBitDepth.Text = L.T("PNG 位深", "PNG Bit Depth");
+        BitDepthAutoItem.Content = L.T("自动（HDR 用 16-bit）", "Auto (16-bit for HDR)");
+        BitDepth8Item.Content = L.T("8-bit RGB24", "8-bit RGB24");
+        BitDepth16Item.Content = L.T("16-bit RGB48", "16-bit RGB48");
+        LblChromaKernel.Text = L.T("色度上采样", "Chroma Kernel");
+        SlowPicsPresetBtn.Content = L.T("slow.pics Helper 命名", "slow.pics Helper Preset");
+        var cpuExportTip = L.T(
+            "适用于标准 CPU 参考 PNG 导出（自动写入 iCCP/cICP/sBIT）；若勾选「应用当前预览视图」且启用了 GPU 色调映射/位移/滤镜则按 8-bit GPU 视图直出。",
+            "Applies to deterministic CPU reference PNG export (writes iCCP/cICP/sBIT); bypassed when an active GPU tone-map/shift/filter view is applied.");
+        ToolTip.SetTip(BitDepthComboBox, cpuExportTip);
+        ToolTip.SetTip(ChromaKernelComboBox, cpuExportTip);
+        ToolTip.SetTip(ErrorDiffusionCheck, cpuExportTip);
 
         SecNamingText.Text = L.T("文件命名规则", "File Naming Rule");
         LblTemplate.Text = L.T("命名模板", "Template");
@@ -112,6 +131,7 @@ public sealed partial class ComparisonExportWindow : Window
                     IsChecked = true,
                     Margin = new Thickness(0, 0, 12, 4)
                 };
+                cb.Classes.Add("compact");
                 cb.IsCheckedChanged += (_, _) => UpdatePreview();
                 _outputChecks.Add((o, cb));
                 OutputsCheckPanel.Children.Add(cb);
@@ -133,9 +153,43 @@ public sealed partial class ComparisonExportWindow : Window
         TemplateBox.Text = string.IsNullOrWhiteSpace(initialNaming.Template) ? ComparisonNamingRule.DefaultTemplate : initialNaming.Template;
         PatternBox.Text = initialNaming.Pattern;
         ParamsBox.Text = initialNaming.Parameters;
-        CollectionNameBox.Text = Path.GetFileNameWithoutExtension(documentName);
+        SelectComboByTag(BitDepthComboBox, initialPngBitDepth, 0);
+        SelectComboByTag(ChromaKernelComboBox, initialChromaKernel, 0);
+        ErrorDiffusionCheck.IsChecked = initialErrorDiffusionDither;
+        CollectionNameBox.Text = BuildDefaultCollectionName(documentName, outputs);
         _suppressUiEvents = false;
         UpdatePreview();
+    }
+
+    private static void SelectComboByTag(ComboBox box, string tag, int fallback)
+    {
+        for (var i = 0; i < box.Items.Count; i++)
+        {
+            if (box.Items[i] is ComboBoxItem { Tag: string t } && t == tag)
+            {
+                box.SelectedIndex = i;
+                return;
+            }
+        }
+        box.SelectedIndex = fallback;
+    }
+
+    private static string BuildDefaultCollectionName(string documentName, IReadOnlyList<OutputDescriptor>? outputs)
+    {
+        if (outputs is { Count: >= 2 })
+        {
+            var names = outputs
+                .Select(static o => o.Name?.Trim())
+                .Where(static n => !string.IsNullOrWhiteSpace(n))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(4)
+                .ToArray();
+            if (names.Length >= 2)
+            {
+                return string.Join(" vs ", names);
+            }
+        }
+        return Path.GetFileNameWithoutExtension(documentName);
     }
 
     private ComparisonNamingOptions CurrentNaming() => new(
@@ -163,6 +217,39 @@ public sealed partial class ComparisonExportWindow : Window
         {
             NamingPreviewText.Text = $"⚠ {err}";
         }
+        UpdateColorPropsWarning(checkedOutputs);
+    }
+
+    private void UpdateColorPropsWarning(IReadOnlyList<OutputDescriptor> checkedOutputs)
+    {
+        var issues = new List<string>();
+        foreach (var o in checkedOutputs)
+        {
+            if (o.InitialColor is not { } c) continue;
+            var fmt = o.FormatName ?? string.Empty;
+            var isYuv = fmt.StartsWith("YUV", StringComparison.OrdinalIgnoreCase);
+            var isRgb = fmt.StartsWith("RGB", StringComparison.OrdinalIgnoreCase);
+            if (!isYuv && !isRgb) continue;
+            var missing = new List<string>(3);
+            if (isYuv && (c.Matrix is null or 2)) missing.Add("_Matrix");
+            if (c.Transfer is null or 2) missing.Add("_Transfer");
+            if (c.Primaries is null or 2) missing.Add("_Primaries");
+            if (missing.Count > 0)
+            {
+                issues.Add($"[{o.Index}] {o.Name}: {string.Join(", ", missing)}");
+            }
+        }
+        if (issues.Count > 0)
+        {
+            ColorPropsWarningText.Text = L.T(
+                $"⚠ 检测到未标明色彩属性（导出将按分辨率推断，建议先在脚本中用 SetFrameProps 补齐）：{string.Join("；", issues)}",
+                $"⚠ Unspecified color metadata detected (inferred defaults will be used; consider tagging via SetFrameProps): {string.Join("; ", issues)}");
+            ColorPropsWarningBorder.IsVisible = true;
+        }
+        else
+        {
+            ColorPropsWarningBorder.IsVisible = false;
+        }
     }
 
     private void OnResetNamingClicked(object? sender, RoutedEventArgs e)
@@ -170,6 +257,12 @@ public sealed partial class ComparisonExportWindow : Window
         TemplateBox.Text = ComparisonNamingRule.DefaultTemplate;
         PatternBox.Text = string.Empty;
         ParamsBox.Text = string.Empty;
+        UpdatePreview();
+    }
+
+    private void OnSlowPicsPresetClicked(object? sender, RoutedEventArgs e)
+    {
+        TemplateBox.Text = ComparisonNamingRule.SlowPicsHelperTemplate;
         UpdatePreview();
     }
 
@@ -239,6 +332,10 @@ public sealed partial class ComparisonExportWindow : Window
         var tags = (TagsBox.Text ?? string.Empty)
             .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
+        var pngBitDepth = (BitDepthComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto";
+        var chromaKernel = (ChromaKernelComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "bicubic";
+        var errorDiffusion = ErrorDiffusionCheck.IsChecked != false;
+
         Result = new ComparisonExportRequest(
             action,
             naming,
@@ -254,7 +351,10 @@ public sealed partial class ComparisonExportWindow : Window
             removeAfter,
             string.IsNullOrWhiteSpace(TmdbIdBox.Text) ? null : TmdbIdBox.Text.Trim(),
             tags.Length > 0 ? tags : null,
-            TimeSyncExportCheck.IsChecked == true);
+            TimeSyncExportCheck.IsChecked == true,
+            pngBitDepth,
+            chromaKernel,
+            errorDiffusion);
         Close();
     }
 }

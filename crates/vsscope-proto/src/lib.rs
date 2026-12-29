@@ -148,6 +148,36 @@ fn default_filter_gain() -> f32 {
     1.0
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PngBitDepth {
+    #[default]
+    Auto,
+    Bit8,
+    Bit16,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportChromaKernel {
+    #[default]
+    Bicubic,
+    Lanczos,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PictTypeFilterScope {
+    #[default]
+    Primary,
+    AllTargets,
+    SecondaryOnly,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RenderViewParams {
     pub chroma_kernel: ChromaKernel,
@@ -491,6 +521,12 @@ pub enum WorkerRequest {
         burn_frame_info: bool,
         #[serde(default)]
         frame_info_label: Option<String>,
+        #[serde(default)]
+        bit_depth: PngBitDepth,
+        #[serde(default)]
+        chroma_kernel: ExportChromaKernel,
+        #[serde(default = "default_true")]
+        error_diffusion_dither: bool,
     },
     ExportCompositePng {
         request_id: u64,
@@ -543,6 +579,12 @@ pub enum WorkerRequest {
         exclude_frames: Vec<u32>,
         #[serde(default)]
         time_sync: bool,
+        #[serde(default)]
+        pict_type_scope: PictTypeFilterScope,
+        #[serde(default)]
+        motion_count: u32,
+        #[serde(default)]
+        max_i_frame_pct: Option<u8>,
     },
     ScanDirtyEdges {
         request_id: u64,
@@ -644,6 +686,12 @@ pub enum WorkerResponse {
         width: u32,
         height: u32,
         elapsed_ms: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pict_type: Option<String>,
+        #[serde(default)]
+        bit_depth: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color_warning: Option<String>,
     },
     AutoCropDetected {
         request_id: u64,

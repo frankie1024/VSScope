@@ -30,12 +30,6 @@ public static partial class ScriptPipeline
     [GeneratedRegex(@"(?:[rRuUfFbB]{0,2})(?:""(?<dq>[^""\r\n]+)""|'(?<sq>[^'\r\n]+)')")]
     private static partial Regex PythonStringLiteralRegex();
 
-    private static readonly HashSet<string> AnySourceMediaExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".mkv", ".mp4", ".m4v", ".m2ts", ".ts", ".mov", ".avi", ".webm", ".y4m", ".flv", ".wmv", ".mpg", ".mpeg", ".vob",
-        ".hevc", ".h265", ".265", ".avc", ".h264", ".264", ".ivf", ".vc1", ".dgi", ".d2v"
-    };
-
     /// <summary>
     /// Extracts the first existing media path referenced in a VapourSynth script.
     /// Set <paramref name="containerOnly"/> to true when probing container metadata (e.g. ffprobe embedded chapters).
@@ -55,7 +49,7 @@ public static partial class ScriptPipeline
                 if (string.IsNullOrWhiteSpace(rawVal)) continue;
                 var matchesExt = containerOnly
                     ? ChapterHelper.IsChapterMediaContainer(rawVal)
-                    : AnySourceMediaExtensions.Contains(Path.GetExtension(rawVal));
+                    : MediaFormatCatalog.IsScriptSourceMedia(rawVal);
                 if (!matchesExt) continue;
 
                 var candidate = rawVal.Replace("\\\\", "\\");
@@ -265,6 +259,7 @@ public static partial class ScriptPipeline
     {
         var literal = FormatPythonPathLiteral(filePath);
         var ext = Path.GetExtension(filePath);
+        var category = MediaFormatCatalog.Classify(ext);
         string loaderCall;
         if (ext.Equals(".dgi", StringComparison.OrdinalIgnoreCase))
         {
@@ -274,16 +269,29 @@ public static partial class ScriptPipeline
         {
             loaderCall = "core.d2v.Source(file)";
         }
-        else if (IsImageExtension(ext))
+        else if (category == MediaSourceCategory.Image)
         {
             loaderCall = "core.imwri.Read(file)";
         }
         else if (loadedPlugins is { Count: > 0 })
         {
-            if (loadedPlugins.Contains("lsmas")) loaderCall = "core.lsmas.LWLibavSource(file)";
-            else if (loadedPlugins.Contains("bs")) loaderCall = "core.bs.VideoSource(file)";
-            else if (loadedPlugins.Contains("ffms2")) loaderCall = "core.ffms2.Source(file)";
-            else loaderCall = "core.lsmas.LWLibavSource(file)";
+            // Raw elementary / unindexed streams (.avc/.264/.hevc/.265/.ivf/.obu/.y4m/etc.) lack container
+            // seek tables, causing BestSource linear seeks and FFMS2 stalls; route them to L-SMASH first.
+            if (category == MediaSourceCategory.RawOrUnindexedStream)
+            {
+                if (loadedPlugins.Contains("lsmas")) loaderCall = "core.lsmas.LWLibavSource(file)";
+                else if (loadedPlugins.Contains("bs")) loaderCall = "core.bs.VideoSource(file, cachemode=3, showprogress=True)";
+                else if (loadedPlugins.Contains("ffms2")) loaderCall = "core.ffms2.Source(file)";
+                else loaderCall = "core.lsmas.LWLibavSource(file)";
+            }
+            else
+            {
+                // Containerized & transport media (.mkv/.mp4/.m2ts/etc.): prefer BestSource (frame-accurate) -> lsmas -> ffms2
+                if (loadedPlugins.Contains("bs")) loaderCall = "core.bs.VideoSource(file, cachemode=3, showprogress=True)";
+                else if (loadedPlugins.Contains("lsmas")) loaderCall = "core.lsmas.LWLibavSource(file)";
+                else if (loadedPlugins.Contains("ffms2")) loaderCall = "core.ffms2.Source(file)";
+                else loaderCall = "core.lsmas.LWLibavSource(file)";
+            }
         }
         else
         {
@@ -300,9 +308,6 @@ public static partial class ScriptPipeline
             """;
     }
 
-    private static bool IsImageExtension(string ext) =>
-        ext.ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".tif" or ".tiff";
-
     private static string FormatPythonPathLiteral(string path) =>
         path.IndexOfAny(['"', '\r', '\n']) >= 0 || path.EndsWith('\\')
             ? $"\"{EscapePythonString(path)}\""
@@ -316,8 +321,6 @@ public static partial class ScriptPipeline
 
     public static string BuildMultiSourceDraft(IReadOnlyList<string> paths)
     {
-        static bool IsImage(string p) => Path.GetExtension(p).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".tif" or ".tiff";
-
         var sb = new StringBuilder();
         sb.AppendLine("import vapoursynth as vs");
         sb.AppendLine("try:");
@@ -336,11 +339,19 @@ public static partial class ScriptPipeline
         sb.AppendLine("    if pl.endswith(\".d2v\") and hasattr(core, \"d2v\"):");
         sb.AppendLine("        return core.d2v.Source(p)");
         sb.AppendLine("    errs = []");
-        sb.AppendLine("    for name, fn in ((");
+        sb.AppendLine("    # Comparison draft: prefer FFMS2 for standard indexed containers,");
+        sb.AppendLine("    # and L-SMASH / BestSource for transport & raw/unindexed streams.");
+        sb.AppendLine($"    is_ts_or_raw = pl.endswith({MediaFormatCatalog.PythonNonStandardContainerTuple})");
+        sb.AppendLine("    loaders = (");
         sb.AppendLine("        (\"lsmas\", lambda: core.lsmas.LWLibavSource(p)),");
-        sb.AppendLine("        (\"bs\", lambda: core.bs.VideoSource(p)),");
+        sb.AppendLine("        (\"bs\", lambda: core.bs.VideoSource(p, cachemode=3, showprogress=True)),");
         sb.AppendLine("        (\"ffms2\", lambda: core.ffms2.Source(p)),");
-        sb.AppendLine("    )):");
+        sb.AppendLine("    ) if is_ts_or_raw else (");
+        sb.AppendLine("        (\"ffms2\", lambda: core.ffms2.Source(p)),");
+        sb.AppendLine("        (\"lsmas\", lambda: core.lsmas.LWLibavSource(p)),");
+        sb.AppendLine("        (\"bs\", lambda: core.bs.VideoSource(p, cachemode=3, showprogress=True)),");
+        sb.AppendLine("    )");
+        sb.AppendLine("    for name, fn in loaders:");
         sb.AppendLine("        if hasattr(core, name):");
         sb.AppendLine("            try:");
         sb.AppendLine("                return fn()");
@@ -355,7 +366,7 @@ public static partial class ScriptPipeline
             var name = EscapePythonString(Path.GetFileName(paths[i]));
             var varName = paths.Count == 1 ? "src" : $"src_{(char)('a' + Math.Min(i, 25))}{(i >= 26 ? i.ToString() : string.Empty)}";
             var label = paths.Count == 1 ? name : $"{(char)('A' + Math.Min(i, 25))}: {name}";
-            var isImg = IsImage(paths[i]) ? "True" : "False";
+            var isImg = MediaFormatCatalog.IsImage(paths[i]) ? "True" : "False";
             sb.AppendLine($"{varName} = _open_src(\"{esc}\", is_img={isImg})");
             sb.AppendLine($"set_output({varName}, \"{label}\", index={i})");
         }
@@ -370,7 +381,7 @@ public static partial class ScriptPipeline
     {
         var esc = EscapePythonString(mediaPath);
         var fileName = EscapePythonString(Path.GetFileName(mediaPath));
-        var isImg = Path.GetExtension(mediaPath).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".tif" or ".tiff";
+        var isImg = MediaFormatCatalog.IsImage(mediaPath);
         var sb = new StringBuilder(currentScript.Length + 512);
         var trimmedScript = currentScript.TrimEnd();
         sb.AppendLine(trimmedScript);
@@ -398,11 +409,17 @@ public static partial class ScriptPipeline
         sb.AppendLine("    if pl.endswith(\".d2v\") and hasattr(__vsscope_qc_core, \"d2v\"):");
         sb.AppendLine("        return __vsscope_qc_core.d2v.Source(p)");
         sb.AppendLine("    errs = []");
-        sb.AppendLine("    for name, fn in ((");
+        sb.AppendLine($"    is_ts_or_raw = pl.endswith({MediaFormatCatalog.PythonNonStandardContainerTuple})");
+        sb.AppendLine("    loaders = (");
         sb.AppendLine("        (\"lsmas\", lambda: __vsscope_qc_core.lsmas.LWLibavSource(p)),");
-        sb.AppendLine("        (\"bs\", lambda: __vsscope_qc_core.bs.VideoSource(p)),");
+        sb.AppendLine("        (\"bs\", lambda: __vsscope_qc_core.bs.VideoSource(p, cachemode=3, showprogress=True)),");
         sb.AppendLine("        (\"ffms2\", lambda: __vsscope_qc_core.ffms2.Source(p)),");
-        sb.AppendLine("    )):");
+        sb.AppendLine("    ) if is_ts_or_raw else (");
+        sb.AppendLine("        (\"ffms2\", lambda: __vsscope_qc_core.ffms2.Source(p)),");
+        sb.AppendLine("        (\"lsmas\", lambda: __vsscope_qc_core.lsmas.LWLibavSource(p)),");
+        sb.AppendLine("        (\"bs\", lambda: __vsscope_qc_core.bs.VideoSource(p, cachemode=3, showprogress=True)),");
+        sb.AppendLine("    )");
+        sb.AppendLine("    for name, fn in loaders:");
         sb.AppendLine("        if hasattr(__vsscope_qc_core, name):");
         sb.AppendLine("            try:");
         sb.AppendLine("                return fn()");

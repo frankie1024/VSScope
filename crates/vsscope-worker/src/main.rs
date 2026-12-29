@@ -4,6 +4,7 @@ mod autocrop;
 mod bench_gpu;
 mod diagnostics;
 mod export;
+mod icc_profiles;
 mod repair;
 mod shm;
 
@@ -1064,6 +1065,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 view,
                 burn_frame_info,
                 frame_info_label,
+                bit_depth,
+                chroma_kernel,
+                error_diffusion_dither,
             } => {
                 let t0 = Instant::now();
                 let need_gpu_view = view.as_ref().is_some_and(|v| {
@@ -1076,7 +1080,12 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                         || v.alpha_mode != AlphaMode::None
                 });
 
-                let build_burn_label = |frame_opt: Option<&VsFrameRef>| -> Option<String> {
+                let normalize_pict_type = |raw: Option<String>| -> Option<String> {
+                    raw.map(|s| s.trim().to_ascii_uppercase())
+                        .filter(|s| matches!(s.as_str(), "I" | "P" | "B"))
+                };
+
+                let build_burn_label = |pict_opt: Option<&str>| -> Option<String> {
                     if !burn_frame_info {
                         return None;
                     }
@@ -1085,9 +1094,6 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     {
                         return Some(custom.trim().to_string());
                     }
-                    let pict = frame_opt
-                        .and_then(|f| f.color_props().pict_type)
-                        .unwrap_or_default();
                     let raw_name = session
                         .outputs()
                         .into_iter()
@@ -1103,10 +1109,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         ascii_name.trim().to_string()
                     };
-                    if pict.is_empty() {
-                        Some(format!("{out_name} | #{frame_number}"))
-                    } else {
-                        Some(format!("{out_name} | #{frame_number} | {pict}"))
+                    match pict_opt {
+                        Some(p) if !p.is_empty() => Some(format!("{out_name} | #{frame_number} | {p}")),
+                        _ => Some(format!("{out_name} | #{frame_number}")),
                     }
                 };
 
@@ -1132,7 +1137,8 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         None
                     };
-                    let burn = build_burn_label(Some(&frame));
+                    let pict_type = normalize_pict_type(frame.color_props().pict_type);
+                    let burn = build_burn_label(pict_type.as_deref());
                     let (target_frame, overlay_alpha, eff_color, eff_view) =
                         if export_view.plane_mode == PlaneViewMode::Alpha {
                             if let Some(af) = alpha.as_ref() {
@@ -1147,13 +1153,22 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                         };
                     match pipe.render_frame_export_rgba(target_frame, overlay_alpha, &eff_color, &eff_view) {
                         Ok((w, h, rgba)) => {
-                            match export::write_rgba8_png_cropped(
+                            let gpu_tag = if eff_view.tone_map_mode == vsscope_proto::ToneMapMode::Passthrough
+                                && eff_view.plane_mode == PlaneViewMode::Color
+                                && eff_view.display_filter == vsscope_proto::DisplayFilter::None
+                            {
+                                export::PngColorTag::from_frame_color(&eff_color, w, h, false, 8)
+                            } else {
+                                export::PngColorTag::srgb_8bit()
+                            };
+                            match export::write_rgba8_png_with_tag(
                                 &rgba,
                                 w,
                                 h,
                                 std::path::Path::new(&path),
                                 crop,
                                 burn.as_deref(),
+                                Some(gpu_tag),
                             ) {
                                 Ok((width, height)) => emit(&WorkerResponse::PngExported {
                                     request_id,
@@ -1161,6 +1176,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                                     width,
                                     height,
                                     elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                                    pict_type,
+                                    bit_depth: 8,
+                                    color_warning: None,
                                 })?,
                                 Err(e) => emit(&WorkerResponse::Error {
                                     request_id,
@@ -1176,15 +1194,13 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     continue;
                 }
 
-                let burn = if burn_frame_info {
-                    let meta_frame = fetch_cached_frame(&session, &mut cache, generation, output_index, frame_number)
-                        .ok()
-                        .map(|(f, _)| f);
-                    build_burn_label(meta_frame.as_ref())
-                } else {
-                    None
-                };
-                let rgb24 = match session.get_reference_rgb24_frame(output_index, frame_number) {
+                let rgb = match session.get_reference_rgb_frame(
+                    output_index,
+                    frame_number,
+                    bit_depth,
+                    chroma_kernel,
+                    error_diffusion_dither,
+                ) {
                     Ok(f) => f,
                     Err(e) => {
                         emit(&WorkerResponse::Error {
@@ -1194,18 +1210,42 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                         continue;
                     }
                 };
-                match export::write_rgb24_png_with_label(
-                    &rgb24,
-                    std::path::Path::new(&path),
-                    crop,
-                    burn.as_deref(),
-                ) {
+                let pict_type = normalize_pict_type(rgb.source_color.pict_type.clone());
+                let burn = build_burn_label(pict_type.as_deref());
+                let color_tag = export::PngColorTag::from_frame_color(
+                    &rgb.source_color,
+                    rgb.frame.width(0),
+                    rgb.frame.height(0),
+                    rgb.is_16bit,
+                    rgb.source_bits,
+                );
+                let write_res = if rgb.is_16bit {
+                    export::write_rgb48_png_with_label(
+                        &rgb.frame,
+                        std::path::Path::new(&path),
+                        crop,
+                        burn.as_deref(),
+                        Some(color_tag),
+                    )
+                } else {
+                    export::write_rgb24_png_with_label(
+                        &rgb.frame,
+                        std::path::Path::new(&path),
+                        crop,
+                        burn.as_deref(),
+                        Some(color_tag),
+                    )
+                };
+                match write_res {
                     Ok((width, height)) => emit(&WorkerResponse::PngExported {
                         request_id,
                         path,
                         width,
                         height,
                         elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                        pict_type,
+                        bit_depth: if rgb.is_16bit { 16 } else { 8 },
+                        color_warning: rgb.color_warning,
                     })?,
                     Err(e) => emit(&WorkerResponse::Error {
                         request_id,
@@ -1231,6 +1271,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                                 width,
                                 height,
                                 elapsed_ms: t0.elapsed().as_secs_f64() * 1000.0,
+                                pict_type: None,
+                                bit_depth: 8,
+                                color_warning: None,
                             })?,
                             Err(e) => emit(&WorkerResponse::Error {
                                 request_id,
@@ -1360,6 +1403,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                 min_spacing,
                 exclude_frames,
                 time_sync,
+                pict_type_scope,
+                motion_count,
+                max_i_frame_pct,
             } => {
                 let t0 = Instant::now();
                 begin_cancellable(req_seq, request_id);
@@ -1379,6 +1425,9 @@ fn run_ipc_loop() -> Result<(), Box<dyn std::error::Error>> {
                     min_spacing,
                     &exclude_frames,
                     time_sync,
+                    pict_type_scope,
+                    motion_count,
+                    max_i_frame_pct,
                     Some(&cancel_flag),
                 );
                 end_cancellable();
@@ -2494,5 +2543,306 @@ clip.set_output(0)
         assert_eq!(sample_clone.planes[2].raw, 211.0);
         drop(frame);
         drop(cloned);
+    }
+
+    #[test]
+    fn png_color_chunks_and_hdr_16bit_export() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let runtime = VsRuntime::load(None).expect("load VS");
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+hdr = core.std.BlankClip(width=64, height=40, format=vs.YUV420P10, length=2, color=[512, 512, 512]).std.SetFrameProps(
+    _Matrix=9, _Transfer=16, _Primaries=9, _Range=0, _ChromaLocation=2, _PictType="B"
+)
+sdr = core.std.BlankClip(width=64, height=40, format=vs.YUV420P8, length=2, color=[128, 128, 128]).std.SetFrameProps(
+    _Matrix=1, _Transfer=1, _Primaries=1, _Range=0, _ChromaLocation=0, _PictType="P"
+)
+untagged = core.std.BlankClip(width=64, height=40, format=vs.YUV420P8, length=2, color=[100, 128, 128])
+hdr.set_output(0)
+sdr.set_output(1)
+untagged.set_output(2)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "png_color.vpy", None, false)
+            .expect("eval");
+
+        fn parse_png_chunks(bytes: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
+            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+            let mut pos = 8usize;
+            let mut out = Vec::new();
+            while pos + 12 <= bytes.len() {
+                let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+                let tag: [u8; 4] = bytes[pos + 4..pos + 8].try_into().unwrap();
+                let data = bytes[pos + 8..pos + 8 + len].to_vec();
+                out.push((tag, data));
+                pos += 12 + len;
+            }
+            out
+        }
+
+        // 1. HDR10 PQ auto -> 16-bit RGB48 PNG with iCCP + cICP(9,16,0,1) + sBIT(10,10,10) before IDAT
+        let hdr_rgb = sess
+            .get_reference_rgb_frame(
+                0,
+                0,
+                vsscope_proto::PngBitDepth::Auto,
+                vsscope_proto::ExportChromaKernel::Lanczos,
+                true,
+            )
+            .expect("hdr rgb48");
+        assert!(hdr_rgb.is_16bit, "HDR10 PQ Auto must select 16-bit");
+        assert!(hdr_rgb.color_warning.is_none());
+        assert_eq!(hdr_rgb.source_bits, 10);
+        assert_eq!(hdr_rgb.source_color.pict_type.as_deref(), Some("B"));
+
+        let hdr_tag = export::PngColorTag::from_frame_color(
+            &hdr_rgb.source_color,
+            hdr_rgb.frame.width(0),
+            hdr_rgb.frame.height(0),
+            true,
+            hdr_rgb.source_bits,
+        );
+        let hdr_path = std::env::temp_dir().join("vsscope_test_hdr16.png");
+        let (hw, hh) = export::write_rgb48_png_with_label(
+            &hdr_rgb.frame,
+            &hdr_path,
+            None,
+            Some("HDR | #0 | B"),
+            Some(hdr_tag),
+        )
+        .expect("write hdr16");
+        assert_eq!((hw, hh), (64, 40));
+
+        let hdr_bytes = std::fs::read(&hdr_path).expect("read hdr16");
+        let chunks = parse_png_chunks(&hdr_bytes);
+        let idx_iccp = chunks.iter().position(|(t, _)| t == b"iCCP").expect("iCCP");
+        let idx_cicp = chunks.iter().position(|(t, _)| t == b"cICP").expect("cICP");
+        let idx_sbit = chunks.iter().position(|(t, _)| t == b"sBIT").expect("sBIT");
+        let idx_idat = chunks.iter().position(|(t, _)| t == b"IDAT").expect("IDAT");
+        assert!(idx_iccp < idx_idat && idx_cicp < idx_idat && idx_sbit < idx_idat);
+        assert_eq!(chunks[idx_cicp].1, vec![9, 16, 0, 1]);
+        assert_eq!(chunks[idx_sbit].1, vec![10, 10, 10]);
+
+        // Decode back with png crate to verify PNG spec validity & 16-bit depth
+        let decoder = png::Decoder::new(std::io::Cursor::new(&hdr_bytes));
+        let reader = decoder.read_info().expect("decode hdr16");
+        assert_eq!(reader.info().bit_depth, png::BitDepth::Sixteen);
+        assert_eq!(reader.info().color_type, png::ColorType::Rgb);
+        let _ = std::fs::remove_file(&hdr_path);
+
+        // 2. SDR BT.709 auto -> 8-bit RGB24 PNG with Bicubic (Catmull-Rom) chroma + error diffusion + cICP(1,1,0,1)
+        let sdr_rgb = sess
+            .get_reference_rgb_frame(
+                1,
+                0,
+                vsscope_proto::PngBitDepth::Auto,
+                vsscope_proto::ExportChromaKernel::Bicubic,
+                true,
+            )
+            .expect("sdr rgb24");
+        assert!(!sdr_rgb.is_16bit);
+        assert!(sdr_rgb.color_warning.is_none());
+        let sdr_tag = export::PngColorTag::from_frame_color(
+            &sdr_rgb.source_color,
+            sdr_rgb.frame.width(0),
+            sdr_rgb.frame.height(0),
+            false,
+            sdr_rgb.source_bits,
+        );
+        assert_eq!(sdr_tag.cicp, [1, 1, 0, 1]);
+        assert_eq!(sdr_tag.significant_bits, 8);
+
+        // 3. Untagged clip produces non-blocking color_warning
+        let untagged_rgb = sess
+            .get_reference_rgb_frame(
+                2,
+                0,
+                vsscope_proto::PngBitDepth::Auto,
+                vsscope_proto::ExportChromaKernel::Bicubic,
+                true,
+            )
+            .expect("untagged rgb24");
+        let warn = untagged_rgb.color_warning.expect("expected color warning");
+        assert!(warn.contains("_Matrix") && warn.contains("_Transfer") && warn.contains("_Primaries"));
+    }
+
+    #[test]
+    fn smart_sample_asymmetric_gaussian_and_secondary_pict_scope() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let runtime = VsRuntime::load(None).expect("load VS");
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+# Output 0: pitch-black (luma=0), detailed dark (luma=18), mid (luma=128), bright (luma=220), all _PictType="I"
+black = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=12, color=[0]).std.SetFrameProps(_PictType="I")
+dark = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=12, color=[18]).std.SetFrameProps(_PictType="I")
+mid = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=12, color=[128]).std.SetFrameProps(_PictType="I")
+bright = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=12, color=[220]).std.SetFrameProps(_PictType="I")
+src = black + dark + mid + bright
+# Output 1: first half (0..23) is B, second half (24..47) is I
+enc = (
+    core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=24, color=[100]).std.SetFrameProps(_PictType="B")
+    + core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=24, color=[100]).std.SetFrameProps(_PictType="I")
+)
+src.set_output(0)
+enc.set_output(1)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "gauss_scope.vpy", None, false)
+            .expect("eval");
+
+        // 1. Asymmetric Gaussian strongly prefers detailed dark (luma=18 -> 0.071) over pitch-black (luma=0)
+        assert!(
+            analysis::asymmetric_gaussian(18.0 / 255.0, 0.065, 0.015, 0.15)
+                > analysis::asymmetric_gaussian(0.0, 0.065, 0.015, 0.15) * 100.0
+        );
+        let dark_res = analysis::sample_comparison_frames_cancellable(
+            &sess,
+            0,
+            &[],
+            0,
+            47,
+            0,
+            4,
+            0,
+            &[],
+            false,
+            false,
+            Some(42),
+            0,
+            &[],
+            false,
+            vsscope_proto::PictTypeFilterScope::Primary,
+            0,
+            None,
+            None,
+        )
+        .expect("dark sample");
+        assert_eq!(dark_res.frames.len(), 4);
+        assert!(
+            dark_res.frames.iter().all(|f| (12..24).contains(&f.frame_number)),
+            "expected detailed dark frames (12..24), got {:?}",
+            dark_res.frames
+        );
+
+        // 2. SecondaryOnly filters only Output 1 (enc) for B frames (0..23), even though Output 0 is all I frames
+        let targets = vec![
+            vsscope_proto::SampleTarget { output_index: 0, frame_offset: 0 },
+            vsscope_proto::SampleTarget { output_index: 1, frame_offset: 0 },
+        ];
+        let sec_res = analysis::sample_comparison_frames_cancellable(
+            &sess,
+            0,
+            &targets,
+            0,
+            47,
+            4,
+            0,
+            0,
+            &["B".to_string()],
+            false,
+            false,
+            Some(7),
+            0,
+            &[],
+            false,
+            vsscope_proto::PictTypeFilterScope::SecondaryOnly,
+            0,
+            None,
+            None,
+        )
+        .expect("secondary scope sample");
+        assert_eq!(sec_res.frames.len(), 4);
+        assert!(
+            sec_res.frames.iter().all(|f| f.frame_number < 24),
+            "SecondaryOnly B filter must only select frames where Output 1 is B (<24), got {:?}",
+            sec_res.frames
+        );
+    }
+
+    #[test]
+    fn smart_sample_high_motion_ignores_scene_cuts_and_caps_i_frames() {
+        let _guard = TEST_VS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let runtime = VsRuntime::load(None).expect("load VS");
+        let script = r#"
+import vapoursynth as vs
+core = vs.core
+# Output 0: static shot A (0..15) -> hard scene cut -> static shot B (16..31) -> true high motion (32..47)
+shot_a = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=16, color=[40])
+shot_b = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=16, color=[220])
+hi_lo = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=1, color=[40])
+hi_hi = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=1, color=[210])
+motion = (hi_lo + hi_hi) * 8
+clip0 = (shot_a + shot_b + motion).std.SetFrameProps(_PictType="B")
+clip0.set_output(0)
+
+# Output 1: alternating 20 I-frames and 20 B-frames to verify max_i_frame_pct cap
+i_blk = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=1, color=[128]).std.SetFrameProps(_PictType="I")
+b_blk = core.std.BlankClip(width=64, height=64, format=vs.GRAY8, length=1, color=[128]).std.SetFrameProps(_PictType="B")
+clip1 = (i_blk + b_blk) * 20
+clip1.set_output(1)
+"#;
+        let sess = VsScriptSession::evaluate(Arc::clone(&runtime), script, "motion_icap.vpy", None, false)
+            .expect("eval");
+
+        // 1. High-motion bucket must select genuine motion frames (32..47), ignoring static shot & hard scene cut at 15/16
+        let m_res = analysis::sample_comparison_frames_cancellable(
+            &sess,
+            0,
+            &[],
+            0,
+            47,
+            0,
+            0,
+            0,
+            &[],
+            false,
+            false,
+            Some(42),
+            0,
+            &[],
+            false,
+            vsscope_proto::PictTypeFilterScope::Primary,
+            4,
+            None,
+            None,
+        )
+        .expect("motion sample");
+        assert_eq!(m_res.frames.len(), 4);
+        assert!(
+            m_res.frames.iter().all(|f| f.category == "motion" && (32..48).contains(&f.frame_number)),
+            "expected genuine high-motion frames (32..47), got {:?}",
+            m_res.frames
+        );
+
+        // 2. max_i_frame_pct=20 on 10 frames must cap I-frames to <= 2 while filling all 10 frames
+        let cap_res = analysis::sample_comparison_frames_cancellable(
+            &sess,
+            1,
+            &[],
+            0,
+            39,
+            10,
+            0,
+            0,
+            &["I".to_string(), "P".to_string(), "B".to_string()],
+            false,
+            false,
+            Some(123),
+            0,
+            &[],
+            false,
+            vsscope_proto::PictTypeFilterScope::Primary,
+            0,
+            Some(20),
+            None,
+        )
+        .expect("i-frame cap sample");
+        assert_eq!(cap_res.frames.len(), 10);
+        let i_count = cap_res
+            .frames
+            .iter()
+            .filter(|f| f.pict_type.as_deref() == Some("I"))
+            .count();
+        assert!(i_count <= 2, "I-frame cap 20% of 10 must be <= 2, got {i_count}");
     }
 }

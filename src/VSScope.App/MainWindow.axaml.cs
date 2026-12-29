@@ -31,16 +31,9 @@ public sealed partial class MainWindow : AppWindow
         int CompareWithLineNumber = 0,
         int CompareWithOccurrenceIndex = -1);
 
-    private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".mkv", ".mp4", ".m4v", ".m2ts", ".ts", ".mov", ".avi", ".webm", ".y4m", ".flv", ".wmv", ".mpg", ".mpeg", ".vob",
-        ".hevc", ".h265", ".265", ".avc", ".h264", ".264", ".ivf", ".vc1", ".dgi", ".d2v", ".mpls"
-    };
+    private static readonly IReadOnlySet<string> MediaExtensions = MediaFormatCatalog.AllVideoAndIndexExtensions;
 
-    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"
-    };
+    private static readonly IReadOnlySet<string> ImageExtensions = MediaFormatCatalog.ImageExtensions;
 
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
@@ -57,6 +50,7 @@ public sealed partial class MainWindow : AppWindow
     private readonly List<IDisposable> _tabStripSubscriptions = [];
     private readonly List<IDisposable> _pipelineSubscriptions = [];
     private readonly List<ScriptDocument> _documents = [];
+    private readonly List<ScriptDocument> _closedTabs = [];
     private readonly Dictionary<ScriptDocument, AvaloniaEdit.Document.TextDocument> _tabDocuments = [];
     private readonly CliRequest? _initialRequest;
     private readonly object _workspaceSaveLock = new();
@@ -69,7 +63,7 @@ public sealed partial class MainWindow : AppWindow
     private bool _isSplitMode;
     private bool _wasSplitMode;
     private bool _isRightPaneActive;
-    private bool _wordWrap;
+    private bool _wordWrap = true;
     private bool? _wordWrapBeforeSplit;
     private bool _isEvaluating;
     private ScriptDocument? _evaluatingDoc;
@@ -91,6 +85,8 @@ public sealed partial class MainWindow : AppWindow
     private AppSettings _settings;
     private string? _cliThemeOverride;
     private string? _activeVsLibraryPath;
+    private UpdateCheckResult? _latestUpdateResult;
+    private CancellationTokenSource? _startupUpdateCts;
     private bool _workerExternalMemorySupported;
     private bool _suppressUiEvents = true;
     private bool _lastCompactInactiveTabs;
@@ -102,6 +98,7 @@ public sealed partial class MainWindow : AppWindow
     private (double Width, double Height, int X, int Y)? _lastNormalGeometry;
     private bool _allowForceClose;
     private bool _checkingUnsavedClose;
+    private bool _closingTabPrompt;
     private string? _fePipeName;
     private bool _feInstalledDetected;
     private bool _isSendingToFe;
@@ -268,7 +265,27 @@ public sealed partial class MainWindow : AppWindow
         WireEditorHover(ScriptEditor);
         WireEditorHover(SecondaryEditor);
 
-        _worker.StderrReceived += line => Dispatcher.UIThread.Post(() => AppendLog($"{L.T("[引擎]", "[engine]")} {line}"));
+        _worker.StderrReceived += line =>
+        {
+            if (IndexProgressParser.TryParse(line, out var pct, out _))
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!_isEvaluating || _evalCancelledByUser || _isClosing) return;
+                    _evalSlowHintTimer.Stop();
+                    EvalProgressBar.IsIndeterminate = false;
+                    EvalProgressBar.Minimum = 0;
+                    EvalProgressBar.Maximum = 100;
+                    EvalProgressBar.Value = pct;
+                    var title = (_evaluatingDoc ?? _activeDoc)?.DisplayTitle ?? "script.vpy";
+                    StatusText.Text = L.T(
+                        $"正在索引片源 ({pct}%) — {title}",
+                        $"Indexing source ({pct}%) — {title}");
+                });
+                return;
+            }
+            Dispatcher.UIThread.Post(() => AppendLog($"{L.T("[引擎]", "[engine]")} {line}"));
+        };
 
         // TextBox consumes PointerPressed(ClickCount==2) internally for word selection (often suppressing DoubleTapped),
         // so listen to PointerPressed with handledEventsToo: true after TextBox updates SelectionStart.
@@ -339,10 +356,17 @@ public sealed partial class MainWindow : AppWindow
             {
                 await ApplyCliRequestAsync(_initialRequest);
             }
+            if (_settings.AutoCheckUpdates)
+            {
+                _ = CheckForUpdatesInBackgroundAsync();
+            }
         }, L.T("启动初始化失败", "Startup failed"));
         Closed += (_, _) =>
         {
             _isClosing = true;
+            try { _startupUpdateCts?.Cancel(); } catch { }
+            _startupUpdateCts?.Dispose();
+            _startupUpdateCts = null;
             _evalSlowHintTimer.Stop();
             _sessionSaveTimer.Stop();
             _pipelineDebounceTimer.Stop();
@@ -391,7 +415,9 @@ public sealed partial class MainWindow : AppWindow
 
     private ScriptDocument RestoreWorkspaceSessionOrCreateDefault()
     {
-        var saved = WorkspaceSessionStore.Load();
+        var saved = string.Equals(_settings.StartupBehavior, "restore_session", StringComparison.OrdinalIgnoreCase)
+            ? WorkspaceSessionStore.Load()
+            : null;
         if (saved is { Tabs.Count: > 0 })
         {
             foreach (var t in saved.Tabs)
@@ -506,9 +532,10 @@ public sealed partial class MainWindow : AppWindow
                 d.CurrentFrame,
                 d.CaretLine,
                 d.CaretColumn)).ToArray();
+            var activeId = _documents.Count > 0 && _activeDoc is not null ? _activeDoc.Id : Guid.Empty;
             var state = new WorkspaceSessionState(
                 tabs,
-                _activeDoc.Id,
+                activeId,
                 _isSplitMode,
                 _leftDoc?.Id,
                 _rightDoc?.Id,
@@ -795,7 +822,6 @@ public sealed partial class MainWindow : AppWindow
             var path = LocateWorkerExecutable();
             if (path is null)
             {
-                RuntimeBadge.Text = L.T("预览引擎缺失", "Engine missing");
                 StatusText.Text = L.T("未找到预览引擎组件，请检查安装是否完整。", "Preview engine executable was not found. Please check your installation.");
                 return;
             }
@@ -814,14 +840,11 @@ public sealed partial class MainWindow : AppWindow
                     ? _settings.PythonExecutablePath
                     : info.VsLibraryPath);
             _workerExternalMemorySupported = info.ExternalMemorySupported;
-            RuntimeBadge.Text = info.VsVersion;
-            ToolTip.SetTip(RuntimeBadge, $"{info.VsVersion} · {info.GpuName ?? "CPU"}");
             StatusText.Text = L.T("就绪 — 按 F5 打开预览", "Ready — Press F5 to preview");
             await LoadPluginCatalogAsync();
         }
         catch (Exception ex)
         {
-            RuntimeBadge.Text = L.T("引擎启动失败", "Engine error");
             ReportError(L.T("预览引擎启动失败", "Engine startup failed"), ex.Message);
         }
     }
@@ -928,6 +951,21 @@ public sealed partial class MainWindow : AppWindow
                 ApplySmartEditResult(targetDoc, res, L.T($"已向输出 [{outputIdx}] 应用对齐 -> '{res.ResolvedVariableName}'。", $"Applied alignment to output [{outputIdx}] -> '{res.ResolvedVariableName}'."));
                 if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
             }, L.T("应用对齐失败", "Apply alignment failed"));
+            win.SmartUpscaleAlignRequested += (outputIdx, targetW, targetH) => RunSafe(async () =>
+            {
+                if (_quickCompareState is not null || _stickyPreviewTarget is not null)
+                {
+                    StatusText.Text = L.T(
+                        "快速对比或节点对比模式下无法将向上对齐写回脚本。",
+                        "Cannot write upscale alignment to script during Quick Compare or Node Compare.");
+                    return;
+                }
+                var targetDoc = RequireBoundPreviewDocForMutation();
+                if (targetDoc is null) return;
+                var res = SmartScriptEditor.ApplyUpscaleAlign(targetDoc.Content, outputIdx, targetW, targetH);
+                ApplySmartEditResult(targetDoc, res, L.T($"已向输出 [{outputIdx}] 插入 EwaLanczosSharp 向上对齐 ({targetW}×{targetH}) -> '{res.ResolvedVariableName}'。", $"Inserted EwaLanczosSharp upscale alignment ({targetW}×{targetH}) on output [{outputIdx}] -> '{res.ResolvedVariableName}'."));
+                if (_previewWindow is not null) await EvaluateAndRenderAsync(targetDoc: targetDoc);
+            }, L.T("插入向上对齐失败", "Apply upscale alignment failed"));
             win.NamingOptionsChanged += opts =>
             {
                 ApplySettings(_settings with
@@ -935,6 +973,15 @@ public sealed partial class MainWindow : AppWindow
                     ComparisonNameTemplate = opts.Template,
                     ComparisonNamePattern = opts.Pattern,
                     ComparisonNameParams = opts.Parameters
+                }, persist: true);
+            };
+            win.ExportOptionsChanged += (bitDepth, chromaKernel, errorDiffusion) =>
+            {
+                ApplySettings(_settings with
+                {
+                    ExportPngBitDepth = bitDepth,
+                    ExportChromaKernel = chromaKernel,
+                    ExportErrorDiffusionDither = errorDiffusion
                 }, persist: true);
             };
             win.FilesDropRequested += paths => RunSafe(() => HandlePreviewFilesDroppedAsync(paths), L.T("打开拖放文件失败", "Failed to open dropped files"));
@@ -1464,7 +1511,7 @@ public sealed partial class MainWindow : AppWindow
             }
 
             var tabWidth = doc.IsPinned ? pinnedWidth : regularWidth;
-            var showClose = _documents.Count > 1 && !doc.IsPinned && (isSelected || tabWidth >= 104.0);
+            var showClose = !doc.IsPinned && (isSelected || tabWidth >= 104.0);
 
             var prefixPanel = new StackPanel
             {
@@ -1606,14 +1653,14 @@ public sealed partial class MainWindow : AppWindow
             tabBtn.DoubleTapped += (_, ev) =>
             {
                 ev.Handled = true;
-                if (!capturedDoc.IsPinned && _documents.Count > 1)
+                if (!capturedDoc.IsPinned)
                 {
                     RunSafe(() => CloseDocumentAsync(capturedDoc), L.T("关闭标签页失败", "Failed to close tab"));
                 }
             };
             tabBtn.PointerPressed += (_, ev) =>
             {
-                if (ev.GetCurrentPoint(tabBtn).Properties.IsMiddleButtonPressed && !capturedDoc.IsPinned && _documents.Count > 1)
+                if (ev.GetCurrentPoint(tabBtn).Properties.IsMiddleButtonPressed && !capturedDoc.IsPinned)
                 {
                     ev.Handled = true;
                     RunSafe(() => CloseDocumentAsync(capturedDoc), L.T("关闭标签页失败", "Failed to close tab"));
@@ -1641,7 +1688,7 @@ public sealed partial class MainWindow : AppWindow
                 RebuildTabStrip();
                 ScheduleWorkspaceSessionSave();
             };
-            var closeItem = new MenuItem { Header = L.T("关闭标签页 (Ctrl+W)", "Close Tab (Ctrl+W)"), IsEnabled = _documents.Count > 1 && !capturedDoc.IsPinned };
+            var closeItem = new MenuItem { Header = L.T("关闭标签页 (Ctrl+W)", "Close Tab (Ctrl+W)"), IsEnabled = !capturedDoc.IsPinned };
             closeItem.Click += (_, _) => RunSafe(() => CloseDocumentAsync(capturedDoc), L.T("关闭标签页失败", "Failed to close tab"));
             var closeOthersItem = new MenuItem { Header = L.T("关闭其他未置顶标签", "Close Other Tabs"), IsEnabled = _documents.Count > 1 };
             closeOthersItem.Click += (_, _) => RunSafe(() => CloseOtherDocumentsAsync(capturedDoc), L.T("关闭标签页失败", "Failed to close tabs"));
@@ -1649,6 +1696,12 @@ public sealed partial class MainWindow : AppWindow
             tabFlyout.Items.Add(pinItem);
             tabFlyout.Items.Add(closeItem);
             tabFlyout.Items.Add(closeOthersItem);
+            if (_closedTabs.Count > 0)
+            {
+                var reopenItem = new MenuItem { Header = L.T("重新打开关闭的标签页 (Ctrl+Shift+T)", "Reopen Closed Tab (Ctrl+Shift+T)") };
+                reopenItem.Click += (_, _) => ReopenLastClosedTab();
+                tabFlyout.Items.Add(reopenItem);
+            }
             if (!string.IsNullOrWhiteSpace(capturedDoc.FilePath))
             {
                 tabFlyout.Items.Add(new Separator());
@@ -2013,14 +2066,24 @@ public sealed partial class MainWindow : AppWindow
 
     private async Task<bool> CloseDocumentAsync(ScriptDocument doc)
     {
-        if (_documents.Count <= 1 || doc.IsPinned) return false;
+        if (_isClosing || _allowForceClose || _closingTabPrompt || doc.IsPinned) return false;
+        var discarded = false;
         if (doc.IsDirty)
         {
-            SwitchDocument(doc);
-            var dlg = new ConfirmSaveDialog(doc.DisplayTitle);
-            await dlg.ShowDialog(this);
-            if (dlg.Choice == SavePromptChoice.Cancel) return false;
-            if (dlg.Choice == SavePromptChoice.Save && !await SaveDocumentAsync(doc, forceSaveAs: false)) return false;
+            _closingTabPrompt = true;
+            try
+            {
+                SwitchDocument(doc);
+                var dlg = new ConfirmSaveDialog(doc.DisplayTitle);
+                await dlg.ShowDialog(this);
+                if (dlg.Choice == SavePromptChoice.Cancel) return false;
+                if (dlg.Choice == SavePromptChoice.Save && !await SaveDocumentAsync(doc, forceSaveAs: false)) return false;
+                if (dlg.Choice == SavePromptChoice.Discard) discarded = true;
+            }
+            finally
+            {
+                _closingTabPrompt = false;
+            }
         }
 
         var idx = _documents.IndexOf(doc);
@@ -2037,6 +2100,35 @@ public sealed partial class MainWindow : AppWindow
         if (doc.FilePath is null) ScriptSessionStore.RemoveKey($"tab:{doc.Id}");
         _tabDocuments.Remove(doc);
         _documents.RemoveAt(idx);
+
+        // Chrome-like tab behavior: closing the last remaining tab closes the application cleanly.
+        if (_documents.Count == 0)
+        {
+            _leftDoc = null;
+            _rightDoc = null;
+            _isSplitMode = false;
+            _isRightPaneActive = false;
+            _allowForceClose = true;
+            Close();
+            return true;
+        }
+
+        var restoredContent = discarded ? doc.SavedContent : doc.Content;
+        if (!string.IsNullOrWhiteSpace(doc.FilePath) || !string.IsNullOrWhiteSpace(restoredContent))
+        {
+            var closedCopy = new ScriptDocument(doc.Title, restoredContent, doc.FilePath, doc.Id, doc.SavedContent)
+            {
+                ActiveOutputIndex = doc.ActiveOutputIndex,
+                CurrentFrame = doc.CurrentFrame,
+                CaretLine = doc.CaretLine,
+                CaretColumn = doc.CaretColumn
+            };
+            _closedTabs.Add(closedCopy);
+            if (_closedTabs.Count > 20)
+            {
+                _closedTabs.RemoveAt(0);
+            }
+        }
 
         if (_isSplitMode)
         {
@@ -2068,6 +2160,44 @@ public sealed partial class MainWindow : AppWindow
             ScheduleWorkspaceSessionSave();
         }
         return true;
+    }
+
+    private void ReopenLastClosedTab()
+    {
+        if (_isClosing || _closedTabs.Count == 0) return;
+        var last = _closedTabs[^1];
+        _closedTabs.RemoveAt(_closedTabs.Count - 1);
+
+        if (!string.IsNullOrWhiteSpace(last.FilePath))
+        {
+            var existing = _documents.FirstOrDefault(d => string.Equals(d.FilePath, last.FilePath, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                SwitchDocument(existing);
+                return;
+            }
+            if (File.Exists(last.FilePath))
+            {
+                try
+                {
+                    var disk = File.ReadAllText(last.FilePath);
+                    last = new ScriptDocument(Path.GetFileName(last.FilePath), disk, last.FilePath)
+                    {
+                        LastDiskWriteUtc = File.GetLastWriteTimeUtc(last.FilePath),
+                        ActiveOutputIndex = last.ActiveOutputIndex,
+                        CurrentFrame = last.CurrentFrame,
+                        CaretLine = last.CaretLine,
+                        CaretColumn = last.CaretColumn
+                    };
+                }
+                catch { }
+            }
+        }
+
+        _documents.Add(last);
+        SortPinnedTabsFirst();
+        SwitchDocument(last);
+        StatusText.Text = L.T($"已重新打开标签页：{last.DisplayTitle}", $"Reopened tab: {last.DisplayTitle}");
     }
 
     private async Task CloseOtherDocumentsAsync(ScriptDocument keep)
@@ -2126,7 +2256,7 @@ public sealed partial class MainWindow : AppWindow
         }
     }
 
-    private bool OpenOrCreateTab(string title, string content, string? filePath)
+    private bool OpenOrCreateTab(string title, string content, string? filePath, bool replaceActiveBlank = true)
     {
         if (filePath is not null)
         {
@@ -2138,19 +2268,21 @@ public sealed partial class MainWindow : AppWindow
             }
         }
         var doc = new ScriptDocument(title, content, filePath);
-        if (!_isSplitMode
-            && _documents.Count == 1
-            && _documents[0].FilePath is null
-            && !_documents[0].IsDirty
-            && string.IsNullOrWhiteSpace(_documents[0].Content))
+        if (replaceActiveBlank
+            && _activeDoc is { IsPinned: false, FilePath: null, IsDirty: false } blank
+            && string.IsNullOrWhiteSpace(blank.Content))
         {
-            var placeholder = _documents[0];
-            _tabDocuments.Remove(placeholder);
-            _documents[0] = doc;
-            _activeDoc = doc;
-            _leftDoc = doc;
-            SyncEditorPanesFromState();
-            return true;
+            var blankIdx = _documents.IndexOf(blank);
+            if (blankIdx >= 0)
+            {
+                _tabDocuments.Remove(blank);
+                _documents[blankIdx] = doc;
+                if (ReferenceEquals(_leftDoc, blank)) _leftDoc = doc;
+                if (ReferenceEquals(_rightDoc, blank)) _rightDoc = doc;
+                _activeDoc = doc;
+                SyncEditorPanesFromState();
+                return true;
+            }
         }
         _documents.Add(doc);
         SwitchDocument(doc);
@@ -2160,7 +2292,7 @@ public sealed partial class MainWindow : AppWindow
     private void OnNewTabClicked(object? sender, RoutedEventArgs e)
     {
         _untitledCounter++;
-        OpenOrCreateTab($"Untitled {_untitledCounter}.vpy", string.Empty, null);
+        OpenOrCreateTab($"Untitled {_untitledCounter}.vpy", string.Empty, null, replaceActiveBlank: false);
     }
 
     private void OnOpenClicked(object? sender, RoutedEventArgs e) => RunSafe(async () =>
@@ -2172,8 +2304,8 @@ public sealed partial class MainWindow : AppWindow
             FileTypeFilter =
             [
                 new FilePickerFileType(L.T("VapourSynth 脚本", "VapourSynth Scripts")) { Patterns = ["*.vpy", "*.py"] },
-                new FilePickerFileType(L.T("视频 / 蓝光播放列表", "Video / Blu-ray Playlist")) { Patterns = ["*.mkv", "*.mp4", "*.m4v", "*.m2ts", "*.ts", "*.mov", "*.avi", "*.webm", "*.y4m", "*.hevc", "*.h265", "*.265", "*.avc", "*.h264", "*.264", "*.ivf", "*.vob", "*.dgi", "*.d2v", "*.mpls"] },
-                new FilePickerFileType(L.T("图像文件", "Image Files")) { Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.tif", "*.tiff"] },
+                new FilePickerFileType(L.T("视频 / 蓝光播放列表", "Video / Blu-ray Playlist")) { Patterns = MediaFormatCatalog.VideoPickerPatterns },
+                new FilePickerFileType(L.T("图像文件", "Image Files")) { Patterns = MediaFormatCatalog.ImagePickerPatterns },
                 FilePickerFileTypes.All
             ]
         });
@@ -2409,7 +2541,6 @@ public sealed partial class MainWindow : AppWindow
         FindQuickBtnLabel.IsVisible = w >= (rightHeavy ? 860 : 780);
         OpenBtnLabel.IsVisible = !ultraTight;
         SaveBtnLabel.IsVisible = !ultraTight;
-        RuntimeBadge.IsVisible = w >= 860;
         DocumentPathText.MaxWidth = w < 900 ? 150.0 : 360.0;
 
         var (pinnedW, regularW) = ComputeChromeTabWidths();
@@ -2442,14 +2573,47 @@ public sealed partial class MainWindow : AppWindow
 
     private void OnSettingsClicked(object? sender, RoutedEventArgs e) => RunSafe(() => OpenSettingsDialogAsync(this), L.T("打开设置失败", "Failed to open settings"));
 
+    private async Task CheckForUpdatesInBackgroundAsync()
+    {
+        try
+        {
+            _startupUpdateCts?.Dispose();
+            _startupUpdateCts = new CancellationTokenSource();
+            var ct = _startupUpdateCts.Token;
+            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            var checker = new UpdateChecker();
+            var res = await checker.CheckForUpdatesAsync(ct: ct);
+            _latestUpdateResult = res;
+            if (res.HasUpdate && !_isClosing)
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_isClosing) return;
+                    StatusText.Text = L.T(
+                        $"发现新版本 VSScope v{res.LatestVersion}（可在「设置 → 关于与更新」查看并下载）",
+                        $"VSScope v{res.LatestVersion} is available (open Settings → About & Updates)");
+                });
+            }
+        }
+        catch
+        {
+            // Silent on startup network/rate-limit/cancel failures
+        }
+    }
+
     private async Task OpenSettingsDialogAsync(Window owner)
     {
         var dlg = new SettingsWindow(
             _settings,
             _activeVsLibraryPath,
             generateStubCallback: () => _pluginCatalog.Count > 0 ? VapourSynthStubGenerator.WriteStubFile(_pluginCatalog) : null,
-            feConnected: !string.IsNullOrWhiteSpace(_fePipeName));
+            feConnected: !string.IsNullOrWhiteSpace(_fePipeName),
+            cachedUpdateResult: _latestUpdateResult);
         await dlg.ShowDialog(owner);
+        if (dlg.LatestUpdateResult is not null)
+        {
+            _latestUpdateResult = dlg.LatestUpdateResult;
+        }
         if (dlg.SavedSettings is { } updated)
         {
             var needRestart = updated.CacheBudgetMb != _settings.CacheBudgetMb
@@ -2483,6 +2647,14 @@ public sealed partial class MainWindow : AppWindow
         SecondaryEditor.FontSize = _settings.EditorFontSize;
         ScriptEditor.ShowLineNumbers = _settings.ShowLineNumbers;
         SecondaryEditor.ShowLineNumbers = _settings.ShowLineNumbers;
+        if (_isSplitMode && _wordWrapBeforeSplit is not null)
+        {
+            _wordWrapBeforeSplit = _settings.WordWrap;
+        }
+        else
+        {
+            ApplyWordWrapState(_settings.WordWrap);
+        }
         DiagnosticsBadgeButton.IsVisible = _settings.AutoDiagnostics;
         if (!_settings.ShowSignatureHelp)
         {
@@ -2583,6 +2755,12 @@ public sealed partial class MainWindow : AppWindow
         {
             e.Handled = true;
             RunSafe(() => CloseDocumentAsync(_activeDoc), L.T("关闭标签页失败", "Failed to close tab"));
+            return;
+        }
+        if (ctrl && shift && e.Key == Key.T)
+        {
+            e.Handled = true;
+            ReopenLastClosedTab();
             return;
         }
         if (ctrl && e.Key == Key.Tab && _documents.Count > 1)
@@ -2706,11 +2884,12 @@ public sealed partial class MainWindow : AppWindow
 
     private void ToggleWordWrap()
     {
+        var next = !_wordWrap;
         if (_isSplitMode)
         {
             _wordWrapBeforeSplit = null;
         }
-        ApplyWordWrapState(!_wordWrap);
+        ApplySettings(_settings with { WordWrap = next }, persist: true);
         StatusText.Text = _wordWrap ? L.T("已开启自动换行。", "Word wrap enabled.") : L.T("已关闭自动换行。", "Word wrap disabled.");
     }
 
@@ -3013,6 +3192,7 @@ public sealed partial class MainWindow : AppWindow
             {
                 var captured = snippet;
                 var item = new MenuItem { Header = captured.IsPinned ? $"★ {captured.Name}" : captured.Name };
+                ToolTip.SetTip(item, captured.Code);
                 item.Click += (_, _) => ApplySnippetToActiveScript(captured);
                 flyout.Items.Add(item);
             }
@@ -3043,7 +3223,10 @@ public sealed partial class MainWindow : AppWindow
         var caretLine = ActiveEditor.TextArea.Caret.Line;
         var res = UserLibraryStore.ApplySnippet(_activeDoc.Content, snippet, insertAtLineNumber: caretLine, isChinese: L.IsZh, includeGuideComment: true);
         var displayName = L.IsZh && !string.IsNullOrWhiteSpace(snippet.NameZh) ? snippet.NameZh : snippet.Name;
-        ApplySmartEditResult(res, L.T($"已插入片段 '{displayName}' → '{res.ResolvedVariableName}'。", $"Inserted snippet '{displayName}' → '{res.ResolvedVariableName}'."));
+        var msg = res.UpdatedInPlace && string.Equals(snippet.Category, "Source", StringComparison.OrdinalIgnoreCase)
+            ? L.T($"已将源滤镜切换为 '{displayName}' → '{res.ResolvedVariableName}'。", $"Switched source loader to '{displayName}' → '{res.ResolvedVariableName}'.")
+            : L.T($"已插入片段 '{displayName}' → '{res.ResolvedVariableName}'。", $"Inserted snippet '{displayName}' → '{res.ResolvedVariableName}'.");
+        ApplySmartEditResult(res, msg);
     }
 
     private async Task OpenUserLibraryDialogAsync()
@@ -3564,6 +3747,8 @@ public sealed partial class MainWindow : AppWindow
         _evaluatingDoc = doc;
         _evalCancelledByUser = false;
         _pendingReloadAfterEval = false;
+        EvalProgressBar.IsIndeterminate = true;
+        EvalProgressBar.Value = 0;
         EvalProgressBar.IsVisible = true;
         CancelEvalButton.IsVisible = true;
         UpdateResponsiveTitleBarLayout();
@@ -3626,6 +3811,8 @@ public sealed partial class MainWindow : AppWindow
             _evaluatingDoc = null;
             _evalCancelledByUser = false;
             EvalProgressBar.IsVisible = false;
+            EvalProgressBar.IsIndeterminate = true;
+            EvalProgressBar.Value = 0;
             CancelEvalButton.IsVisible = false;
             UpdateResponsiveTitleBarLayout();
             EvalPreviewButton.IsEnabled = true;

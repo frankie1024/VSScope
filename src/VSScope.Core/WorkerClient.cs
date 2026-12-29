@@ -356,20 +356,47 @@ public sealed class WorkerClient : IAsyncDisposable
         RenderViewParams? view = null,
         bool burnFrameInfo = false,
         string? frameInfoLabel = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string bitDepth = "auto",
+        string chromaKernel = "bicubic",
+        bool errorDiffusionDither = true)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);
         var json = JsonSerializer.Serialize(
-            new WorkerExportPngRequest("export_png", reqId, outputIndex, frameNumber, path, crop, view, burnFrameInfo, frameInfoLabel),
+            new WorkerExportPngRequest(
+                "export_png",
+                reqId,
+                outputIndex,
+                frameNumber,
+                path,
+                crop,
+                view,
+                burnFrameInfo,
+                frameInfoLabel,
+                bitDepth,
+                chromaKernel,
+                errorDiffusionDither),
             WorkerJsonContext.Default.WorkerExportPngRequest);
 
         using var doc = await SendJsonLineAsync(json, ct).ConfigureAwait(false);
         var root = EnsureOkEvent(doc.RootElement, "png_exported", reqId);
+        var pictType = root.TryGetProperty("pict_type", out var ptEl) && ptEl.ValueKind == JsonValueKind.String
+            ? ptEl.GetString()
+            : null;
+        var outBits = root.TryGetProperty("bit_depth", out var bdEl) && bdEl.TryGetByte(out var b) && b > 0
+            ? b
+            : (byte)8;
+        var colorWarning = root.TryGetProperty("color_warning", out var cwEl) && cwEl.ValueKind == JsonValueKind.String
+            ? cwEl.GetString()
+            : null;
         return new PngExportResult(
             root.GetProperty("path").GetString() ?? path,
             root.GetProperty("width").GetUInt32(),
             root.GetProperty("height").GetUInt32(),
-            root.GetProperty("elapsed_ms").GetDouble());
+            root.GetProperty("elapsed_ms").GetDouble(),
+            pictType,
+            outBits,
+            colorWarning);
     }
 
     public async Task<PngExportResult> ExportCompositePngAsync(
@@ -482,7 +509,10 @@ public sealed class WorkerClient : IAsyncDisposable
         uint minSpacing = 0,
         IReadOnlyList<uint>? excludeFrames = null,
         bool timeSync = false,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string pictTypeScope = "primary",
+        uint motionCount = 0,
+        byte? maxIFramePct = null)
     {
         var reqId = Interlocked.Increment(ref _nextRequestId);
         var json = JsonSerializer.Serialize(
@@ -502,7 +532,10 @@ public sealed class WorkerClient : IAsyncDisposable
                 seed,
                 minSpacing,
                 excludeFrames is { Count: > 0 } ? [.. excludeFrames] : null,
-                timeSync),
+                timeSync,
+                pictTypeScope,
+                motionCount,
+                maxIFramePct),
             WorkerJsonContext.Default.WorkerSampleComparisonFramesRequest);
 
         using var doc = await SendJsonLineAsync(json, ct, reqId).ConfigureAwait(false);

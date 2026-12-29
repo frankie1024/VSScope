@@ -21,42 +21,62 @@
               BorderBrush="{DynamicResource BorderSubtleBrush}"
               BorderThickness="0,0,1,0"
               Padding="10,14">
-        <StackPanel Spacing="4">
-          <TextBlock x:Name="NavTitleText"
-                     Text="Settings"
-                     FontSize="11"
-                     FontWeight="SemiBold"
-                     Foreground="{DynamicResource MutedTextBrush}"
-                     Margin="10,0,0,6" />
+        <Grid RowDefinitions="*,Auto">
+          <StackPanel Spacing="4">
+            <TextBlock x:Name="NavTitleText"
+                       Text="Settings"
+                       FontSize="11"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource MutedTextBrush}"
+                       Margin="10,0,0,6" />
 
-          <ToggleButton x:Name="NavAppearanceBtn" Classes="navItem" IsChecked="True" Tag="appearance" Click="OnNavTabClicked">
-            <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-              <PathIcon Data="{StaticResource IconSparkles}" Width="14" Height="14" />
-              <TextBlock x:Name="NavAppearanceLabel" Text="Appearance" VerticalAlignment="Center" />
-            </StackPanel>
-          </ToggleButton>
+            <ToggleButton x:Name="NavAppearanceBtn" Classes="navItem" IsChecked="True" Tag="appearance" Click="OnNavTabClicked">
+              <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <PathIcon Data="{StaticResource IconSparkles}" Width="14" Height="14" />
+                <TextBlock x:Name="NavAppearanceLabel" Text="Appearance" VerticalAlignment="Center" />
+              </StackPanel>
+            </ToggleButton>
 
-          <ToggleButton x:Name="NavPreviewBtn" Classes="navItem" Tag="preview" Click="OnNavTabClicked">
-            <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-              <PathIcon Data="{StaticResource IconMonitor}" Width="14" Height="14" />
-              <TextBlock x:Name="NavPreviewLabel" Text="Preview &amp; GPU" VerticalAlignment="Center" />
-            </StackPanel>
-          </ToggleButton>
+            <ToggleButton x:Name="NavPreviewBtn" Classes="navItem" Tag="preview" Click="OnNavTabClicked">
+              <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <PathIcon Data="{StaticResource IconMonitor}" Width="14" Height="14" />
+                <TextBlock x:Name="NavPreviewLabel" Text="Preview &amp; GPU" VerticalAlignment="Center" />
+              </StackPanel>
+            </ToggleButton>
 
-          <ToggleButton x:Name="NavRuntimeBtn" Classes="navItem" Tag="runtime" Click="OnNavTabClicked">
-            <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-              <PathIcon Data="{StaticResource IconTerminal}" Width="14" Height="14" />
-              <TextBlock x:Name="NavRuntimeLabel" Text="Runtime" VerticalAlignment="Center" />
-            </StackPanel>
-          </ToggleButton>
+            <ToggleButton x:Name="NavRuntimeBtn" Classes="navItem" Tag="runtime" Click="OnNavTabClicked">
+              <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <PathIcon Data="{StaticResource IconTerminal}" Width="14" Height="14" />
+                <TextBlock x:Name="NavRuntimeLabel" Text="Runtime" VerticalAlignment="Center" />
+              </StackPanel>
+            </ToggleButton>
 
-          <ToggleButton x:Name="NavIntegrationsBtn" Classes="navItem" Tag="integrations" Click="OnNavTabClicked">
-            <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-              <PathIcon Data="{StaticResource IconPlug}" Width="14" Height="14" />
-              <TextBlock x:Name="NavIntegrationsLabel" Text="Integrations" VerticalAlignment="Center" />
+            <ToggleButton x:Name="NavIntegrationsBtn" Classes="navItem" Tag="integrations" Click="OnNavTabClicked">
+              <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <PathIcon Data="{StaticResource IconPlug}" Width="14" Height="14" />
+                <TextBlock x:Name="NavIntegrationsLabel" Text="Integrations" VerticalAlignment="Center" />
+              </StackPanel>
+            </ToggleButton>
+
+            <ToggleButton x:Name="NavAboutBtn" Classes="navItem" Tag="about" Click="OnNavTabClicked">
+              <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <PathIcon Data="{StaticResource IconInfoCircle}" Width="14" Height="14" />
+                <TextBlock x:Name="NavAboutLabel" Text="About &amp; Updates" VerticalAlignment="Center" />
+              </StackPanel>
+            </ToggleButton>
+          </StackPanel>
+
+          <Border Grid.Row="1"
+                  Background="{DynamicResource SurfaceSubtleBrush}"
+                  CornerRadius="6"
+                  Padding="10,6"
+                  Margin="2,8,2,0">
+            <StackPanel Spacing="1">
+              <TextBlock x:Name="NavVersionText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" FontWeight="SemiBold" />
+              <TextBlock x:Name="NavChannelText" FontSize="10.5" Foreground="{DynamicResource MutedTextBrush}" />
             </StackPanel>
-          </ToggleButton>
-        </StackPanel>
+          </Border>
+        </Grid>
       </Border>
 
       <!-- Right Content Area -->
@@ -91,6 +111,16 @@
                 <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
                 <Grid ColumnDefinitions="*,210" ColumnSpacing="12">
+                  <TextBlock x:Name="LblStartupBehavior" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <ComboBox x:Name="StartupBehaviorBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
+                    <ComboBoxItem x:Name="StartupNewTabItem" Tag="new_tab" />
+                    <ComboBoxItem x:Name="StartupRestoreItem" Tag="restore_session" />
+                  </ComboBox>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <Grid ColumnDefinitions="*,210" ColumnSpacing="12">
                   <TextBlock x:Name="LblFontSize" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
                   <NumericUpDown x:Name="FontSizeBox" Grid.Column="1" Classes="compact" Minimum="10" Maximum="24" Increment="1" FormatString="0" />
                 </Grid>
@@ -102,6 +132,11 @@
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                   <TextBlock x:Name="LineNumbersLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
                   <ToggleSwitch x:Name="LineNumbersCheck" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Padding="0" HorizontalAlignment="Right" />
+                </Grid>
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock x:Name="WordWrapLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <ToggleSwitch x:Name="WordWrapCheck" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Padding="0" HorizontalAlignment="Right" />
                 </Grid>
                 <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
@@ -196,6 +231,34 @@
                   <TextBlock x:Name="LblSnapshotTemplate" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
                   <TextBox x:Name="SnapshotTemplateBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
                 </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <Grid ColumnDefinitions="*,240" ColumnSpacing="12">
+                  <TextBlock x:Name="LblExportBitDepth" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <ComboBox x:Name="ExportBitDepthBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
+                    <ComboBoxItem x:Name="ExportBitDepthAutoItem" Tag="auto" />
+                    <ComboBoxItem x:Name="ExportBitDepth8Item" Tag="bit8" />
+                    <ComboBoxItem x:Name="ExportBitDepth16Item" Tag="bit16" />
+                  </ComboBox>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <Grid ColumnDefinitions="*,240" ColumnSpacing="12">
+                  <TextBlock x:Name="LblExportChroma" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <ComboBox x:Name="ExportChromaKernelBox" Grid.Column="1" Classes="compact" HorizontalAlignment="Stretch">
+                    <ComboBoxItem x:Name="ExportChromaBicubicItem" Content="Bicubic (Catmull-Rom)" Tag="bicubic" />
+                    <ComboBoxItem x:Name="ExportChromaLanczosItem" Content="Lanczos (4:4:4)" Tag="lanczos" />
+                  </ComboBox>
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock x:Name="ExportErrorDiffusionLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <ToggleSwitch x:Name="ExportErrorDiffusionCheck" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Padding="0" HorizontalAlignment="Right" />
+                </Grid>
               </StackPanel>
             </Border>
           </StackPanel>
@@ -259,6 +322,56 @@
                   <TextBlock x:Name="LblFePipe" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
                   <TextBox x:Name="FePipeBox" Grid.Column="1" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" />
                 </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <!-- Page 4: About & Software Updates -->
+          <StackPanel x:Name="PageAbout" Spacing="12" IsVisible="False">
+            <TextBlock x:Name="SecAboutPageTitle" FontWeight="SemiBold" FontSize="15" />
+
+            <Border Classes="studioCard">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock x:Name="AboutAppTitleText" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  <Border Grid.Column="1" Background="{DynamicResource SurfaceSubtleBrush}" CornerRadius="6" Padding="10,4" VerticalAlignment="Center">
+                    <TextBlock x:Name="AboutChannelBadgeText" FontFamily="{StaticResource AppMonoFont}" FontSize="11.5" Foreground="{DynamicResource AppAccentBrush}" />
+                  </Border>
+                </Grid>
+
+                <WrapPanel Orientation="Horizontal" Margin="0,2,0,0">
+                  <Button x:Name="OpenRepoBtn" Classes="subtle" Padding="8,4" Margin="0,0,6,4" Click="OnOpenRepoClicked" />
+                  <Button x:Name="OpenReleasesBtn" Classes="subtle" Padding="8,4" Margin="0,0,6,4" Click="OnOpenReleasesClicked" />
+                  <Button x:Name="OpenIssuesBtn" Classes="subtle" Padding="8,4" Margin="0,0,0,4" Click="OnOpenIssuesClicked" />
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="studioCard">
+              <StackPanel Spacing="10">
+                <TextBlock x:Name="SecUpdatesText" FontWeight="SemiBold" FontSize="13" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock x:Name="AutoCheckUpdatesLabel" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <ToggleSwitch x:Name="AutoCheckUpdatesCheck" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Padding="0" HorizontalAlignment="Right" />
+                </Grid>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                  <TextBlock x:Name="UpdateStatusText" VerticalAlignment="Center" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  <Button x:Name="CheckUpdateBtn" Grid.Column="1" Classes="accentPill" Click="OnCheckUpdatesClicked" />
+                </Grid>
+
+                <Border x:Name="UpdateNotesBorder" Background="{DynamicResource SurfaceSubtleBrush}" CornerRadius="6" Padding="10,8" IsVisible="False">
+                  <ScrollViewer MaxHeight="120" Classes="dialogScroll">
+                    <TextBlock x:Name="UpdateNotesText" FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource SubtleTextBrush}" />
+                  </ScrollViewer>
+                </Border>
+
+                <WrapPanel x:Name="UpdateActionRow" Orientation="Horizontal" IsVisible="False">
+                  <Button x:Name="UpdatePrimaryActionBtn" Classes="accentPrimary" Height="30" Padding="12,0" Margin="0,0,8,4" Click="OnUpdatePrimaryActionClicked" />
+                  <Button x:Name="UpdateOpenReleaseBtn" Classes="deckSurface" Height="30" Padding="10,0" Margin="0,0,0,4" Click="OnUpdateOpenReleaseClicked" />
+                </WrapPanel>
               </StackPanel>
             </Border>
           </StackPanel>

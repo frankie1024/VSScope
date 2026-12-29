@@ -1,7 +1,10 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use vsscope_proto::{FrameColorProps, FrameHistogram, SampleTarget, SampledComparisonFrame, WorstFrameEntry};
+use vsscope_proto::{
+    FrameColorProps, FrameHistogram, PictTypeFilterScope, SampleTarget, SampledComparisonFrame,
+    WorstFrameEntry,
+};
 use vsscope_vs_sys::ffi::{CF_GRAY, CF_RGB, ST_FLOAT, ST_INTEGER};
 use vsscope_vs_sys::{VsError, VsFrameRef, VsScriptSession};
 
@@ -625,6 +628,9 @@ pub fn sample_comparison_frames(
         min_spacing,
         exclude_frames,
         time_sync,
+        PictTypeFilterScope::Primary,
+        0,
+        None,
         None,
     )
 }
@@ -646,6 +652,9 @@ pub fn sample_comparison_frames_cancellable(
     min_spacing: u32,
     exclude_frames: &[u32],
     time_sync: bool,
+    pict_type_scope: PictTypeFilterScope,
+    motion_count: u32,
+    max_i_frame_pct: Option<u8>,
     cancel: Option<&AtomicBool>,
 ) -> Result<SampleComparisonOutput, VsError> {
     let outputs = session.outputs();
@@ -660,10 +669,11 @@ pub fn sample_comparison_frames_cancellable(
         });
     }
 
-    let want_normal = normal_count.min(60) as usize;
-    let want_dark = dark_count.min(60) as usize;
-    let want_light = light_count.min(60) as usize;
-    let total_want = want_normal + want_dark + want_light;
+    let want_normal = normal_count.min(100) as usize;
+    let want_dark = dark_count.min(100) as usize;
+    let want_light = light_count.min(100) as usize;
+    let want_motion = motion_count.min(100) as usize;
+    let total_want = want_normal + want_dark + want_light + want_motion;
     if total_want == 0 {
         return Ok(SampleComparisonOutput {
             probed_count: 0,
@@ -679,6 +689,10 @@ pub fn sample_comparison_frames_cancellable(
         .map(|s| s.trim().to_ascii_uppercase())
         .filter(|s| !s.is_empty())
         .collect();
+    let only_i_allowed = allowed_types.len() == 1 && allowed_types[0] == "I";
+    let max_i_frames: Option<usize> = max_i_frame_pct
+        .filter(|&pct| pct > 0 && pct < 100 && !only_i_allowed)
+        .map(|pct| ((total_want * pct as usize) / 100).max(usize::from(total_want >= 4)));
     let excluded: HashSet<u32> = exclude_frames.iter().copied().collect();
     let primary_fps = if primary.fps_num > 0 && primary.fps_den > 0 {
         primary.fps_num as f64 / primary.fps_den as f64
@@ -694,12 +708,25 @@ pub fn sample_comparison_frames_cancellable(
     } else {
         targets.to_vec()
     };
+    let has_secondary = effective_targets
+        .iter()
+        .any(|t| t.output_index != primary_output);
+    let filter_primary_pict = !allowed_types.is_empty()
+        && match pict_type_scope {
+            PictTypeFilterScope::Primary | PictTypeFilterScope::AllTargets => true,
+            PictTypeFilterScope::SecondaryOnly => !has_secondary,
+        };
+    let filter_secondary_pict = !allowed_types.is_empty()
+        && matches!(
+            pict_type_scope,
+            PictTypeFilterScope::AllTargets | PictTypeFilterScope::SecondaryOnly
+        );
 
-    let max_probes = ((total_want * 12).clamp(24, 300) as u32).min(span);
+    let max_probes = ((total_want * 12).clamp(32, (total_want * 3).max(600)) as u32).min(span);
     let mut candidates = Vec::with_capacity(max_probes as usize);
-    if let Some(s) = seed {
+    let mut rng = SplitMix64::new(seed.unwrap_or(0x5653_5343_4F50_4501) ^ 0x9E37_79B9_7F4A_7C15);
+    if seed.is_some() {
         // Deterministic stratified sampling using SplitMix64 PRNG
-        let mut rng = SplitMix64::new(s ^ 0x9E37_79B9_7F4A_7C15);
         let bucket_w = (span as f64) / (max_probes as f64);
         for i in 0..max_probes {
             let b_lo = lo + (i as f64 * bucket_w).floor() as u32;
@@ -735,12 +762,18 @@ pub fn sample_comparison_frames_cancellable(
         }
     }
 
+    let need_weighted_pool = want_dark > 0 || want_light > 0 || want_motion > 0 || max_i_frames.is_some();
+    let target_pool_size = if need_weighted_pool {
+        (total_want * 6).clamp(36, (total_want * 2).max(360))
+    } else {
+        want_normal
+    };
+    let need_secondary_check = effective_targets.len() > 1
+        && (require_same_pict_type || skip_combed || filter_secondary_pict);
+
     let mut probed = 0u32;
-    let mut normal_picked: Vec<SampledComparisonFrame> = Vec::with_capacity(want_normal);
-    let mut dark_picked: Vec<SampledComparisonFrame> = Vec::with_capacity(want_dark);
-    let mut light_picked: Vec<SampledComparisonFrame> = Vec::with_capacity(want_light);
-    let mut overflow: Vec<SampledComparisonFrame> = Vec::new();
-    let mut accepted_frames: Vec<u32> = Vec::new();
+    let mut valid_pool: Vec<(SampledComparisonFrame, f64)> = Vec::with_capacity(target_pool_size.min(candidates.len()));
+    let mut fast_accepted: Vec<u32> = Vec::new();
 
     let respects_spacing = |f: u32, chosen: &[u32]| -> bool {
         if min_spacing == 0 {
@@ -754,7 +787,7 @@ pub fn sample_comparison_frames_cancellable(
         if excluded.contains(&frame_num) {
             continue;
         }
-        if !respects_spacing(frame_num, &accepted_frames) {
+        if !need_weighted_pool && !respects_spacing(frame_num, &fast_accepted) {
             continue;
         }
 
@@ -769,7 +802,7 @@ pub fn sample_comparison_frames_cancellable(
             .prop_string("_PictType")
             .map(|s| s.trim().to_ascii_uppercase());
 
-        if !allowed_types.is_empty()
+        if filter_primary_pict
             && let Some(ref pt) = primary_pict
             && !allowed_types.contains(pt)
         {
@@ -777,7 +810,7 @@ pub fn sample_comparison_frames_cancellable(
         }
 
         let mut target_ok = true;
-        if effective_targets.len() > 1 && (require_same_pict_type || skip_combed) {
+        if need_secondary_check {
             for t in &effective_targets {
                 if t.output_index == primary_output && t.frame_offset == 0 {
                     continue;
@@ -802,12 +835,20 @@ pub fn sample_comparison_frames_cancellable(
                     target_ok = false;
                     break;
                 }
+                let other_pict = other
+                    .prop_string("_PictType")
+                    .map(|s| s.trim().to_ascii_uppercase());
+                if filter_secondary_pict
+                    && t.output_index != primary_output
+                    && let Some(ref opt) = other_pict
+                    && !allowed_types.contains(opt)
+                {
+                    target_ok = false;
+                    break;
+                }
                 if require_same_pict_type
-                    && let (Some(p0), Some(p1)) = (
-                        primary_pict.as_deref(),
-                        other.prop_string("_PictType"),
-                    )
-                    && !p0.eq_ignore_ascii_case(p1.trim())
+                    && let (Some(p0), Some(p1)) = (primary_pict.as_deref(), other_pict.as_deref())
+                    && !p0.eq_ignore_ascii_case(p1)
                 {
                     target_ok = false;
                     break;
@@ -819,82 +860,161 @@ pub fn sample_comparison_frames_cancellable(
         }
 
         let luma = mean_plane0_norm(&primary_frame);
-        let category = if luma < 0.28 {
-            "dark"
-        } else if luma > 0.72 {
-            "light"
+        let motion_score = if want_motion > 0 {
+            let prev_mae = if frame_num > 0 {
+                session
+                    .get_frame(primary_output, frame_num - 1)
+                    .ok()
+                    .map(|pf| quick_plane0_mae(&primary_frame, &pf))
+            } else {
+                None
+            };
+            let next_mae = if frame_num + 1 < primary.num_frames {
+                session
+                    .get_frame(primary_output, frame_num + 1)
+                    .ok()
+                    .map(|nf| quick_plane0_mae(&primary_frame, &nf))
+            } else {
+                None
+            };
+            // min(prev, next) suppresses hard scene cuts between static shots while peaking on true motion.
+            match (prev_mae, next_mae) {
+                (Some(a), Some(b)) => a.min(b),
+                (Some(a), None) | (None, Some(a)) => a,
+                (None, None) => 0.0,
+            }
         } else {
-            "normal"
+            0.0
         };
+
         let entry = SampledComparisonFrame {
             frame_number: frame_num,
-            category: category.to_string(),
+            category: "normal".to_string(),
             pict_type: primary_pict,
             avg_luma: (luma * 1000.0).round() / 1000.0,
         };
-
-        match category {
-            "dark" if dark_picked.len() < want_dark => {
-                accepted_frames.push(frame_num);
-                dark_picked.push(entry);
-            }
-            "light" if light_picked.len() < want_light => {
-                accepted_frames.push(frame_num);
-                light_picked.push(entry);
-            }
-            "normal" if normal_picked.len() < want_normal => {
-                accepted_frames.push(frame_num);
-                normal_picked.push(entry);
-            }
-            _ => overflow.push(entry),
+        if !need_weighted_pool {
+            fast_accepted.push(frame_num);
         }
+        valid_pool.push((entry, motion_score));
 
-        if normal_picked.len() >= want_normal
-            && dark_picked.len() >= want_dark
-            && light_picked.len() >= want_light
-        {
+        if valid_pool.len() >= target_pool_size {
             break;
         }
     }
 
-    // Fill any unmet dark/light/normal quotas with closest-luma candidates from overflow (respecting min_spacing first)
-    let mut fill_bucket = |bucket: &mut Vec<SampledComparisonFrame>,
-                           want: usize,
-                           label: &str,
-                           pool: &mut Vec<SampledComparisonFrame>| {
-        if bucket.len() >= want || pool.is_empty() {
-            return;
-        }
-        let mut idx = 0;
-        while idx < pool.len() && bucket.len() < want {
-            if respects_spacing(pool[idx].frame_number, &accepted_frames) {
-                let mut e = pool.remove(idx);
-                accepted_frames.push(e.frame_number);
-                e.category = label.to_string();
-                bucket.push(e);
+    if !need_weighted_pool {
+        let mut frames: Vec<SampledComparisonFrame> = valid_pool.into_iter().map(|(e, _)| e).collect();
+        frames.sort_by_key(|f| f.frame_number);
+        frames.dedup_by_key(|f| f.frame_number);
+        return Ok(SampleComparisonOutput {
+            probed_count: probed,
+            frames,
+        });
+    }
+
+    // Sort valid candidate pool temporally so ITSS strata span the full clip evenly.
+    valid_pool.sort_by_key(|(f, _)| f.frame_number);
+    valid_pool.dedup_by_key(|(f, _)| f.frame_number);
+
+    let pool_frames: Vec<SampledComparisonFrame> = valid_pool.iter().map(|(f, _)| f.clone()).collect();
+    let pool_motion: Vec<f64> = valid_pool.iter().map(|(_, m)| *m).collect();
+
+    let mut chosen_flags = vec![false; pool_frames.len()];
+    let mut accepted_frames: Vec<u32> = Vec::with_capacity(total_want);
+    let mut frames: Vec<SampledComparisonFrame> = Vec::with_capacity(total_want);
+    let mut i_frames_picked = 0usize;
+
+    // 1. Dark scenes: asymmetric Gaussian peaking around 6.5% luma (suppresses pitch-black fades < 2%)
+    let dark_weights: Vec<f64> = pool_frames
+        .iter()
+        .map(|f| asymmetric_gaussian(f.avg_luma, 0.065, 0.015, 0.15))
+        .collect();
+    itss_pick_weighted(
+        want_dark,
+        "dark",
+        &pool_frames,
+        &dark_weights,
+        &mut chosen_flags,
+        &mut accepted_frames,
+        &mut frames,
+        min_spacing,
+        max_i_frames,
+        &mut i_frames_picked,
+        &mut rng,
+    );
+
+    // 2. High-motion scenes: squared normalized min(prev_mae, next_mae) with pitch-black suppression
+    if want_motion > 0 {
+        let max_motion = pool_motion.iter().copied().fold(0.0f64, f64::max);
+        let motion_weights: Vec<f64> = pool_frames
+            .iter()
+            .zip(pool_motion.iter())
+            .map(|(f, &m)| {
+                let norm = if max_motion > 1e-6 { m / max_motion } else { 1.0 };
+                let base = norm * norm;
+                if f.avg_luma < 0.02 { base * 0.05 } else { base }
+            })
+            .collect();
+        itss_pick_weighted(
+            want_motion,
+            "motion",
+            &pool_frames,
+            &motion_weights,
+            &mut chosen_flags,
+            &mut accepted_frames,
+            &mut frames,
+            min_spacing,
+            max_i_frames,
+            &mut i_frames_picked,
+            &mut rng,
+        );
+    }
+
+    // 3. Light scenes: asymmetric Gaussian peaking around 75% luma
+    let light_weights: Vec<f64> = pool_frames
+        .iter()
+        .map(|f| asymmetric_gaussian(f.avg_luma, 0.75, 0.25, 0.55))
+        .collect();
+    itss_pick_weighted(
+        want_light,
+        "light",
+        &pool_frames,
+        &light_weights,
+        &mut chosen_flags,
+        &mut accepted_frames,
+        &mut frames,
+        min_spacing,
+        max_i_frames,
+        &mut i_frames_picked,
+        &mut rng,
+    );
+
+    // 4. Normal scenes: prefer mid-tone frames (suppressing pitch-black < 4% and clipped white > 96%)
+    let normal_weights: Vec<f64> = pool_frames
+        .iter()
+        .map(|f| {
+            if f.avg_luma < 0.04 || f.avg_luma > 0.96 {
+                0.05
             } else {
-                idx += 1;
+                asymmetric_gaussian(f.avg_luma, 0.45, 0.35, 0.40)
             }
-        }
-    };
+        })
+        .collect();
+    itss_pick_weighted(
+        want_normal,
+        "normal",
+        &pool_frames,
+        &normal_weights,
+        &mut chosen_flags,
+        &mut accepted_frames,
+        &mut frames,
+        min_spacing,
+        max_i_frames,
+        &mut i_frames_picked,
+        &mut rng,
+    );
 
-    if dark_picked.len() < want_dark && !overflow.is_empty() {
-        overflow.sort_by(|a, b| a.avg_luma.total_cmp(&b.avg_luma));
-        fill_bucket(&mut dark_picked, want_dark, "dark", &mut overflow);
-    }
-    if light_picked.len() < want_light && !overflow.is_empty() {
-        overflow.sort_by(|a, b| b.avg_luma.total_cmp(&a.avg_luma));
-        fill_bucket(&mut light_picked, want_light, "light", &mut overflow);
-    }
-    if normal_picked.len() < want_normal && !overflow.is_empty() {
-        overflow.sort_by(|a, b| (a.avg_luma - 0.5).abs().total_cmp(&(b.avg_luma - 0.5).abs()));
-        fill_bucket(&mut normal_picked, want_normal, "normal", &mut overflow);
-    }
-
-    let mut frames = Vec::with_capacity(total_want);
-    frames.extend(normal_picked);
-    frames.extend(dark_picked);
-    frames.extend(light_picked);
     frames.sort_by_key(|f| f.frame_number);
     frames.dedup_by_key(|f| f.frame_number);
 
@@ -902,6 +1022,153 @@ pub fn sample_comparison_frames_cancellable(
         probed_count: probed,
         frames,
     })
+}
+
+pub(crate) fn asymmetric_gaussian(x: f64, mu: f64, sigma_left: f64, sigma_right: f64) -> f64 {
+    let sigma = if x < mu { sigma_left } else { sigma_right };
+    if sigma <= 0.0 {
+        return if (x - mu).abs() <= f64::EPSILON { 1.0 } else { 0.0 };
+    }
+    let d = x - mu;
+    (-(d * d) / (2.0 * sigma * sigma)).exp()
+}
+
+fn quick_plane0_mae(fa: &VsFrameRef, fb: &VsFrameRef) -> f64 {
+    let (Some(a), Some(b)) = (Plane0View::from_frame(fa), Plane0View::from_frame(fb)) else {
+        return 0.0;
+    };
+    if a.w == 0 || a.h == 0 || b.w == 0 || b.h == 0 {
+        return 0.0;
+    }
+    let w = a.w.min(b.w);
+    let h = a.h.min(b.h);
+    let step_x = (w / 96).max(1);
+    let step_y = (h / 54).max(1);
+    let mut sum = 0.0f64;
+    let mut n = 0u64;
+    let mut y = 0;
+    while y < h {
+        let mut x = 0;
+        while x < w {
+            sum += (a.read_255(x, y) - b.read_255(x, y)).abs();
+            n += 1;
+            x += step_x;
+        }
+        y += step_y;
+    }
+    if n == 0 { 0.0 } else { sum / n as f64 }
+}
+
+#[inline]
+fn is_i_frame(f: &SampledComparisonFrame) -> bool {
+    f.pict_type
+        .as_deref()
+        .is_some_and(|p| p.eq_ignore_ascii_case("I"))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn itss_pick_weighted(
+    want: usize,
+    label: &str,
+    pool: &[SampledComparisonFrame],
+    weights: &[f64],
+    chosen: &mut [bool],
+    accepted_frames: &mut Vec<u32>,
+    out: &mut Vec<SampledComparisonFrame>,
+    min_spacing: u32,
+    max_i_frames: Option<usize>,
+    i_frames_picked: &mut usize,
+    rng: &mut SplitMix64,
+) {
+    if want == 0 || pool.is_empty() {
+        return;
+    }
+
+    let mut cdf = Vec::with_capacity(weights.len());
+    let mut total = 0.0f64;
+    for &w in weights {
+        total += w.max(0.0);
+        cdf.push(total);
+    }
+    if total <= 1e-9 {
+        cdf.clear();
+        total = 0.0;
+        for _ in weights {
+            total += 1.0;
+            cdf.push(total);
+        }
+    }
+
+    let can_pick = |idx: usize, chosen_arr: &[bool], acc: &[u32], enforce_i_cap: bool, cur_i: usize| -> bool {
+        if chosen_arr[idx] {
+            return false;
+        }
+        if enforce_i_cap
+            && let Some(cap) = max_i_frames
+            && cur_i >= cap
+            && is_i_frame(&pool[idx])
+        {
+            return false;
+        }
+        if min_spacing == 0 {
+            return true;
+        }
+        let f = pool[idx].frame_number;
+        acc.iter().all(|&other| f.abs_diff(other) >= min_spacing)
+    };
+
+    let mut picked_here = 0usize;
+    let max_attempts = 48usize;
+    for j in 0..want {
+        let lo_val = (j as f64) * (total / want as f64);
+        let hi_val = ((j + 1) as f64) * (total / want as f64);
+        let mut found = None;
+        for _ in 0..max_attempts {
+            let u = lo_val + rng.next_f64() * (hi_val - lo_val);
+            let idx = cdf
+                .partition_point(|&v| v < u)
+                .min(pool.len() - 1);
+            if can_pick(idx, chosen, accepted_frames, true, *i_frames_picked) {
+                found = Some(idx);
+                break;
+            }
+        }
+        if let Some(idx) = found {
+            chosen[idx] = true;
+            accepted_frames.push(pool[idx].frame_number);
+            if is_i_frame(&pool[idx]) {
+                *i_frames_picked += 1;
+            }
+            let mut item = pool[idx].clone();
+            item.category = label.to_string();
+            out.push(item);
+            picked_here += 1;
+        }
+    }
+
+    // Fallback: fill remaining quota with highest-weight valid candidates (respecting I-frame cap first, then relaxing only if non-I exhausted).
+    for enforce_i_cap in [true, false] {
+        while picked_here < want {
+            let best = (0..pool.len())
+                .filter(|&i| can_pick(i, chosen, accepted_frames, enforce_i_cap, *i_frames_picked))
+                .max_by(|&a, &b| weights[a].total_cmp(&weights[b]));
+            let Some(idx) = best else {
+                break;
+            };
+            chosen[idx] = true;
+            accepted_frames.push(pool[idx].frame_number);
+            if is_i_frame(&pool[idx]) {
+                *i_frames_picked += 1;
+            }
+            let mut item = pool[idx].clone();
+            item.category = label.to_string();
+            out.push(item);
+            picked_here += 1;
+        }
+        if picked_here >= want {
+            break;
+        }
+    }
 }
 
 struct SplitMix64(u64);
@@ -917,6 +1184,10 @@ impl SplitMix64 {
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
+    }
+
+    fn next_f64(&mut self) -> f64 {
+        ((self.next_u64() >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
     }
 }
 

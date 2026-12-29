@@ -12,9 +12,12 @@ public sealed record ComparisonNamingOptions(
 public sealed partial class ComparisonNamingRule
 {
     public const string DefaultTemplate = "f{frame:000000}_{output:00}_{role}_{document}.png";
+    public const string SlowPicsHelperTemplate = "{timecode}__n{output:00}_{file}_{pictType}_f{frame:000000}.png";
 
     private const int MaximumNameLength = 255;
     private const string Extension = ".png";
+
+    public bool UsesPictType { get; }
 
     [GeneratedRegex(@"\{\{|\}\}|\{([\p{L}_]\w*)(?::(0{1,12}|[dD](?:[1-9]|1[0-2])))?\}|[{}]", RegexOptions.CultureInvariant)]
     private static partial Regex TemplateFieldsRegex();
@@ -71,15 +74,21 @@ public sealed partial class ComparisonNamingRule
             ? options.Parameters.Trim()
             : capturedParams;
 
+        var usesPictType = false;
         foreach (Match field in TemplateFieldsRegex().Matches(_template))
         {
             if (field.Value is "{{" or "}}" || IsNumberField(field.Groups[1].Value)) continue;
             var name = field.Groups[1].Value;
-            if (field.Groups[2].Success || (name is not ("role" or "file") && !_textFields.ContainsKey(name)))
+            if (name == "pictType")
+            {
+                usesPictType = true;
+            }
+            if (field.Groups[2].Success || (name is not ("role" or "file" or "timecode" or "pictType") && !_textFields.ContainsKey(name)))
             {
                 throw new FormatException($"Invalid or unknown template placeholder: {field.Value}");
             }
         }
+        UsesPictType = usesPictType;
     }
 
     public static bool TryValidate(
@@ -93,7 +102,7 @@ public sealed partial class ComparisonNamingRule
         try
         {
             var rule = new ComparisonNamingRule(options, documentName, sourceName, encodeName);
-            samplePreview = rule.BuildFileName(1200, 0, 1200, "Source", sourceName ?? "Clip 0");
+            samplePreview = rule.BuildFileName(1200, 0, 1200, "Source", sourceName ?? "Clip 0", "00:00:50.050", "B");
             error = null;
             return true;
         }
@@ -148,8 +157,17 @@ public sealed partial class ComparisonNamingRule
         return null;
     }
 
-    public string BuildFileName(uint frame, int outputIndex, uint targetFrame, string role, string displayName)
+    public string BuildFileName(
+        uint frame,
+        int outputIndex,
+        uint targetFrame,
+        string role,
+        string displayName,
+        string? timecode = null,
+        string? pictType = null)
     {
+        var safeTimecode = FormatSafeTimecode(timecode);
+        var safePictType = NormalizePictType(pictType);
         var expanded = TemplateFieldsRegex().Replace(_template, field =>
         {
             var format = field.Groups[2].Success ? field.Groups[2].Value : null;
@@ -160,6 +178,8 @@ public sealed partial class ComparisonNamingRule
                 "targetFrame" => targetFrame.ToString(format, CultureInfo.InvariantCulture),
                 "role" => role,
                 "file" => StripRolePrefix(displayName),
+                "timecode" => safeTimecode,
+                "pictType" => safePictType,
                 "" => field.Value[..1],
                 var key => _textFields[key]
             };
@@ -221,6 +241,19 @@ public sealed partial class ComparisonNamingRule
             return trimmed[3..].Trim();
         }
         return trimmed;
+    }
+
+    private static string FormatSafeTimecode(string? timecode)
+    {
+        if (string.IsNullOrWhiteSpace(timecode)) return "00-00-00.000";
+        return timecode.Trim().Replace(':', '-');
+    }
+
+    private static string NormalizePictType(string? pictType)
+    {
+        if (string.IsNullOrWhiteSpace(pictType)) return "U";
+        var upper = pictType.Trim().ToUpperInvariant();
+        return upper is "I" or "P" or "B" ? upper : "U";
     }
 
     private static bool IsNumberField(string field) => field is "frame" or "targetFrame" or "output";

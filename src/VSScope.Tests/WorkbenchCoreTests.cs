@@ -463,7 +463,7 @@ public sealed class WorkbenchCoreTests
 
         var aligned = SmartScriptEditor.ApplyAlignment(baseScript, 0, frameOffset: 2, shiftX: -0.5, shiftY: 0.25);
         Assert.Contains("aligned = flt[2:]", aligned.UpdatedScript);
-        Assert.Contains("aligned = aligned.resize.Spline36(src_left=-0.5, src_top=0.25)", aligned.UpdatedScript);
+        Assert.Contains("aligned = aligned.resize.Bicubic(src_left=-0.5, src_top=0.25)", aligned.UpdatedScript);
         Assert.Contains("set_output(aligned, \"Filtered\")", aligned.UpdatedScript);
 
         var sampledOn = SmartScriptEditor.ToggleSmartSampling(baseScript, cycle: 300, length: 15);
@@ -1971,5 +1971,313 @@ public sealed class WorkbenchCoreTests
         // FramePropsHelper._AbsoluteTime extreme value must not throw OverflowException
         var formatted = FramePropsHelper.FormatValue("_AbsoluteTime", "1e20", isChinese: false);
         Assert.Equal("1e20", formatted);
+    }
+
+    [Fact]
+    public void ComparisonNamingRule_Supports_Timecode_PictType_And_SlowPicsHelperPreset()
+    {
+        var opts = new ComparisonNamingOptions(ComparisonNamingRule.SlowPicsHelperTemplate);
+        Assert.True(ComparisonNamingRule.TryValidate(opts, "test.vpy", "Source", "Encode", out var preview, out var error));
+        Assert.Null(error);
+        Assert.Equal("00-00-50.050__n00_Source_B_f001200.png", preview);
+
+        var rule = new ComparisonNamingRule(opts, "test.vpy", "Source", "Encode");
+        Assert.True(rule.UsesPictType);
+        Assert.Equal(
+            "01-02-03.456__n01_Encode_P_f004200.png",
+            rule.BuildFileName(4200, 1, 4200, "Encode", "B: Encode", "01:02:03.456", "p"));
+        Assert.Equal(
+            "00-00-00.000__n00_Source_U_f000010.png",
+            rule.BuildFileName(10, 0, 10, "Source", "Source", null, null));
+
+        var defaultRule = new ComparisonNamingRule(new ComparisonNamingOptions());
+        Assert.False(defaultRule.UsesPictType);
+    }
+
+    [Fact]
+    public void UserLibraryStore_Includes_OrderedSources_EwaLanczos_And_MpvDebandSnippets()
+    {
+        var ids = UserLibraryStore.BuiltInSnippets.Select(static s => s.Id).ToHashSet();
+        Assert.DoesNotContain("builtin-src-vssource", ids);
+        Assert.Contains("builtin-src-bs", ids);
+        Assert.Contains("builtin-src-ffms2", ids);
+        Assert.Contains("builtin-src-lsmas", ids);
+        Assert.Contains("builtin-upscale-ewalanczos", ids);
+        Assert.Contains("builtin-chroma-444", ids);
+        Assert.Contains("builtin-props-typed", ids);
+        Assert.Contains("builtin-deband-mpv", ids);
+
+        // Source loaders must put BestSource first and every source must have zh/en hover guidance
+        var sources = UserLibraryStore.BuiltInSnippets.Where(static s => s.Category == "Source").ToList();
+        Assert.Equal("builtin-src-bs", sources[0].Id);
+        Assert.Equal("builtin-src-ffms2", sources[1].Id);
+        Assert.Equal("builtin-src-lsmas", sources[2].Id);
+        Assert.All(sources, static s =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(s.GuideZh));
+            Assert.False(string.IsNullOrWhiteSpace(s.GuideEn));
+        });
+
+        var upscale = UserLibraryStore.BuiltInSnippets.Single(static s => s.Id == "builtin-upscale-ewalanczos");
+        Assert.Contains("EwaLanczosSharp().scale", upscale.Code);
+        Assert.Contains("sigmoid=True", upscale.Code);
+
+        // No built-in snippet should recommend spline36 anymore
+        Assert.DoesNotContain(UserLibraryStore.BuiltInSnippets, static s =>
+            (s.GuideZh?.Contains("spline36", StringComparison.OrdinalIgnoreCase) ?? false)
+            || (s.GuideEn?.Contains("spline36", StringComparison.OrdinalIgnoreCase) ?? false));
+
+        // AppSettings normalizes persisted PNG export, word wrap, and Chrome-like startup behavior
+        var defaults = AppSettingsStore.Normalize(new AppSettings());
+        Assert.True(defaults.WordWrap);
+        Assert.Equal("new_tab", defaults.StartupBehavior);
+
+        var norm = AppSettingsStore.Normalize(new AppSettings
+        {
+            WordWrap = false,
+            StartupBehavior = "restore_session",
+            ExportPngBitDepth = "bit16",
+            ExportChromaKernel = "lanczos",
+            ExportErrorDiffusionDither = false
+        });
+        Assert.False(norm.WordWrap);
+        Assert.Equal("restore_session", norm.StartupBehavior);
+        Assert.Equal("bit16", norm.ExportPngBitDepth);
+        Assert.Equal("lanczos", norm.ExportChromaKernel);
+        Assert.False(norm.ExportErrorDiffusionDither);
+
+        var fallback = AppSettingsStore.Normalize(new AppSettings
+        {
+            StartupBehavior = "invalid_mode",
+            ExportPngBitDepth = "invalid",
+            ExportChromaKernel = "spline36"
+        });
+        Assert.Equal("new_tab", fallback.StartupBehavior);
+        Assert.Equal("auto", fallback.ExportPngBitDepth);
+        Assert.Equal("bicubic", fallback.ExportChromaKernel);
+
+        // Deserializing a legacy settings.json lacking newer bool fields must preserve `= true` defaults
+        var legacyFile = Path.Combine(Path.GetTempPath(), $"vsscope_legacy_cfg_{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(legacyFile, """{"theme":"dark","editor_font_size":15}""");
+            var loadedLegacy = AppSettingsStore.Load(legacyFile);
+            Assert.True(loadedLegacy.WordWrap);
+            Assert.True(loadedLegacy.ShowLineNumbers);
+            Assert.True(loadedLegacy.AutoDiagnostics);
+            Assert.True(loadedLegacy.AutoReloadPreviewOnSave);
+            Assert.True(loadedLegacy.ExportErrorDiffusionDither);
+            Assert.True(loadedLegacy.AutoCheckUpdates);
+            Assert.Equal("new_tab", loadedLegacy.StartupBehavior);
+            Assert.Equal(15.0, loadedLegacy.EditorFontSize);
+
+            File.WriteAllText(legacyFile, """{"word_wrap":false,"auto_check_updates":false}""");
+            var loadedExplicitFalse = AppSettingsStore.Load(legacyFile);
+            Assert.False(loadedExplicitFalse.WordWrap);
+            Assert.False(loadedExplicitFalse.AutoCheckUpdates);
+        }
+        finally
+        {
+            if (File.Exists(legacyFile)) File.Delete(legacyFile);
+        }
+    }
+
+    [Fact]
+    public void SmartScriptEditor_ApplyUpscaleAlign_And_ScriptPipeline_SmartSourceRouting()
+    {
+        const string script = "import vapoursynth as vs\ncore = vs.core\nsrc = core.std.BlankClip(width=1920, height=1080)\nsrc.set_output(0)\n";
+        var upscaled = SmartScriptEditor.ApplyUpscaleAlign(script, 0, 3840, 2160);
+        Assert.Contains("from vskernels import EwaLanczosSharp", upscaled.UpdatedScript);
+        Assert.Contains("upscaled = EwaLanczosSharp().scale(src, 3840, 2160, antiring=0.6, sigmoid=True)", upscaled.UpdatedScript);
+        Assert.Contains("upscaled.set_output(0)", upscaled.UpdatedScript);
+
+        // Single-file encode draft prefers BestSource for containers/TS (.mkv/.m2ts) and L-SMASH for raw/unindexed streams (.avc/.264/.hevc/.265/.ivf/.obu/.y4m)
+        var loaded = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "lsmas", "bs", "ffms2" };
+        var encodeDraft = ScriptPipeline.BuildDraftForMediaFile(@"D:\video\movie.mkv", loaded);
+        Assert.Contains("core.bs.VideoSource(file, cachemode=3, showprogress=True)", encodeDraft);
+        var m2tsDraft = ScriptPipeline.BuildDraftForMediaFile(@"D:\video\00800.m2ts", loaded);
+        Assert.Contains("core.bs.VideoSource(file, cachemode=3, showprogress=True)", m2tsDraft);
+        foreach (var rawPath in new[]
+        {
+            @"F:\yp\00800 PID 4113.avc",
+            @"F:\yp\movie.264",
+            @"F:\yp\movie.h264",
+            @"F:\yp\movie.hevc",
+            @"F:\yp\movie.265",
+            @"F:\yp\movie.ivf",
+            @"F:\yp\movie.obu",
+            @"F:\yp\movie.y4m"
+        })
+        {
+            Assert.Equal(MediaSourceCategory.RawOrUnindexedStream, MediaFormatCatalog.Classify(rawPath));
+            Assert.Contains("core.lsmas.LWLibavSource(file)", ScriptPipeline.BuildDraftForMediaFile(rawPath, loaded));
+        }
+        Assert.Equal(MediaSourceCategory.TransportOrProgramStream, MediaFormatCatalog.Classify("00800.m2ts"));
+        Assert.Equal(MediaSourceCategory.TransportOrProgramStream, MediaFormatCatalog.Classify("VTS_01_1.vob"));
+        Assert.Equal(MediaSourceCategory.StandardContainer, MediaFormatCatalog.Classify("movie.mkv"));
+        Assert.Equal(MediaSourceCategory.DedicatedIndex, MediaFormatCatalog.Classify("video.dgi"));
+        Assert.Equal(MediaSourceCategory.Image, MediaFormatCatalog.Classify("frame.jxl"));
+        Assert.Contains("\".ivf\"", MediaFormatCatalog.PythonNonStandardContainerTuple);
+        Assert.Contains("\".264\"", MediaFormatCatalog.PythonNonStandardContainerTuple);
+        Assert.Contains("\".265\"", MediaFormatCatalog.PythonNonStandardContainerTuple);
+
+        // Context-aware Source snippet replacement:
+        // 1. Single-source script replaces existing BS with L-SMASH in-place, preserving var name, path arg, downstream chain & set_output
+        var lsmasSnippet = UserLibraryStore.BuiltInSnippets.Single(static s => s.Id == "builtin-src-lsmas");
+        var bsSnippet = UserLibraryStore.BuiltInSnippets.Single(static s => s.Id == "builtin-src-bs");
+        const string singleSrcScript = """
+            import vapoursynth as vs
+
+            core = vs.core
+            file = r"F:\yp\00800 PID 4113.avc"
+            src = core.bs.VideoSource(file, cachemode=3, showprogress=True)
+            cropped = core.std.Crop(src, top=2, bottom=2)
+            cropped.set_output()
+            """;
+        var switched = UserLibraryStore.ApplySnippet(singleSrcScript, lsmasSnippet, insertAtLineNumber: 7);
+        Assert.True(switched.UpdatedInPlace);
+        Assert.Equal("src", switched.ResolvedVariableName);
+        Assert.Contains("src = core.lsmas.LWLibavSource(file)", switched.UpdatedScript);
+        Assert.DoesNotContain("bs.VideoSource", switched.UpdatedScript);
+        Assert.Contains("cropped = core.std.Crop(src, top=2, bottom=2)", switched.UpdatedScript);
+        Assert.Contains("cropped.set_output()", switched.UpdatedScript);
+
+        // 2. Multi-source script: cursor ON second source replaces it in-place; cursor elsewhere appends without hijacking set_output
+        const string multiSrcScript = """
+            import vapoursynth as vs
+            core = vs.core
+            a = core.bs.VideoSource(r"a.mkv", cachemode=3)
+            b = core.ffms2.Source(r"b, 2.mkv")
+            a.set_output(0)
+            b.set_output(1)
+            """;
+        var switchedB = UserLibraryStore.ApplySnippet(multiSrcScript, lsmasSnippet, insertAtLineNumber: 4);
+        Assert.True(switchedB.UpdatedInPlace);
+        Assert.Equal("b", switchedB.ResolvedVariableName);
+        Assert.Contains(@"b = core.lsmas.LWLibavSource(r""b, 2.mkv"")", switchedB.UpdatedScript);
+        Assert.Contains(@"a = core.bs.VideoSource(r""a.mkv"", cachemode=3)", switchedB.UpdatedScript);
+        Assert.Contains("a.set_output(0)", switchedB.UpdatedScript);
+        Assert.Contains("b.set_output(1)", switchedB.UpdatedScript);
+
+        var appended = UserLibraryStore.ApplySnippet(multiSrcScript, bsSnippet, insertAtLineNumber: 6);
+        Assert.False(appended.UpdatedInPlace);
+        Assert.Contains("src = core.bs.VideoSource(r\"video.mkv\", cachemode=3, showprogress=True)", appended.UpdatedScript);
+        Assert.Contains("a.set_output(0)", appended.UpdatedScript);
+        Assert.Contains("b.set_output(1)", appended.UpdatedScript);
+
+        // 3. Blank script: inserts source cleanly without dummy BlankClip
+        var onBlank = UserLibraryStore.ApplySnippet(string.Empty, bsSnippet, insertAtLineNumber: 1);
+        Assert.False(onBlank.UpdatedInPlace);
+        Assert.DoesNotContain("BlankClip", onBlank.UpdatedScript);
+        Assert.Contains("src = core.bs.VideoSource(r\"video.mkv\", cachemode=3, showprogress=True)", onBlank.UpdatedScript);
+        Assert.Contains("src.set_output()", onBlank.UpdatedScript);
+
+        // IndexProgressParser handles BestSource, L-SMASH, and FFMS2 progress lines without capturing normal logs
+        Assert.True(IndexProgressParser.TryParse("__VSSCOPE_PROGRESS__|42|VideoSource track #0 index progress 42%", out var bsPct, out var bsDetail));
+        Assert.Equal(42, bsPct);
+        Assert.Contains("index progress 42%", bsDetail);
+
+        Assert.True(IndexProgressParser.TryParse("Creating lwi index file 67%", out var lsmasPct, out _));
+        Assert.Equal(67, lsmasPct);
+
+        Assert.True(IndexProgressParser.TryParse("VideoSource track #0 index progress 100%", out var rawBsPct, out _));
+        Assert.Equal(100, rawBsPct);
+
+        Assert.True(IndexProgressParser.TryParse("Indexing, please wait... 53%", out var ffPct, out _));
+        Assert.Equal(53, ffPct);
+
+        Assert.False(IndexProgressParser.TryParse("[VS] Warning: matrix unspecified", out _, out _));
+        Assert.False(IndexProgressParser.TryParse("Normal worker message 50%", out _, out _));
+
+        // Comparison draft routes standard containers to FFMS2 first and TS/raw/unindexed streams to LSMAS/BS first
+        var cmpDraft = ScriptPipeline.BuildCompareDraft(@"D:\video\src.mkv", @"D:\video\enc.mkv");
+        Assert.Contains($"is_ts_or_raw = pl.endswith({MediaFormatCatalog.PythonNonStandardContainerTuple})", cmpDraft);
+        Assert.Contains("\".m2ts\"", cmpDraft);
+        Assert.Contains("\".ivf\"", cmpDraft);
+        Assert.Equal(MediaSourceCategory.Image, MediaFormatCatalog.Classify("shot.exr"));
+        Assert.Equal(MediaSourceCategory.Image, MediaFormatCatalog.Classify("shot.dpx"));
+        Assert.Equal(MediaSourceCategory.Image, MediaFormatCatalog.Classify("shot.avif"));
+        Assert.Contains("core.imwri.Read(file)", ScriptPipeline.BuildDraftForMediaFile(@"D:\img\shot.jxl", loaded));
+        var tsIdx = cmpDraft.IndexOf("(\"lsmas\", lambda: core.lsmas.LWLibavSource(p))", StringComparison.Ordinal);
+        var ffIdx = cmpDraft.IndexOf("(\"ffms2\", lambda: core.ffms2.Source(p))", tsIdx + 1, StringComparison.Ordinal);
+        Assert.True(tsIdx > 0 && ffIdx > tsIdx);
+    }
+
+    private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
+    }
+
+    [Fact]
+    public async Task UpdateChecker_SemVer_GitHubAssetMatch_PyPiFallback_And_ChannelDetection()
+    {
+        // 1. SemVer comparison including prerelease & v-prefix
+        Assert.True(UpdateChecker.CompareVersions("v0.1.6", "0.1.5") > 0);
+        Assert.True(UpdateChecker.CompareVersions("0.2.0", "0.2.0-beta.1") > 0);
+        Assert.True(UpdateChecker.CompareVersions("0.2.0-rc.2", "0.2.0-rc.1") > 0);
+        Assert.Equal(0, UpdateChecker.CompareVersions("v0.1.5+abc123", "0.1.5"));
+        Assert.True(UpdateChecker.CompareVersions("0.1.5", "0.1.6") < 0);
+
+        // 2. GitHub Releases API parsing + platform asset match
+        const string ghJson = """
+            {
+              "tag_name": "v0.1.6",
+              "html_url": "https://github.com/frankie1024/VSScope/releases/tag/v0.1.6",
+              "body": "## Highlights\n- 16-bit HDR PNG export",
+              "published_at": "2026-12-30T10:00:00Z",
+              "assets": [
+                { "name": "vsscope-0.1.6-py3-none-win_amd64.whl", "browser_download_url": "https://example/wheel.whl", "size": 1000 },
+                { "name": "VSScope-v0.1.6-win-x64.zip", "browser_download_url": "https://example/win.zip", "size": 52428800 },
+                { "name": "VSScope-v0.1.6-linux-x64.tar.gz", "browser_download_url": "https://example/linux.tar.gz", "size": 48000000 }
+              ]
+            }
+            """;
+        var ghChecker = new UpdateChecker(() => new StubHttpHandler(_ => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new StringContent(ghJson)
+        }));
+        var winRes = await ghChecker.CheckForUpdatesAsync(currentVersion: "0.1.5", platformRid: "win-x64");
+        Assert.True(winRes.HasUpdate);
+        Assert.Equal("0.1.6", winRes.LatestVersion);
+        Assert.Equal("VSScope-v0.1.6-win-x64.zip", winRes.AssetName);
+        Assert.Equal("https://example/win.zip", winRes.DownloadUrl);
+        Assert.Equal("GitHub Releases", winRes.Source);
+
+        var linuxRes = await ghChecker.CheckForUpdatesAsync(currentVersion: "0.1.6", platformRid: "linux-x64");
+        Assert.False(linuxRes.HasUpdate);
+        Assert.Equal("VSScope-v0.1.6-linux-x64.tar.gz", linuxRes.AssetName);
+
+        // 3. PyPI fallback when GitHub returns 403 rate-limit
+        var fallbackChecker = new UpdateChecker(() => new StubHttpHandler(req =>
+        {
+            if (req.RequestUri!.Host.Contains("github.com", StringComparison.OrdinalIgnoreCase))
+            {
+                return new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden);
+            }
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"info":{"version":"0.1.7"}}""")
+            };
+        }));
+        var fbRes = await fallbackChecker.CheckForUpdatesAsync(currentVersion: "0.1.5", platformRid: "win-x64");
+        Assert.True(fbRes.HasUpdate);
+        Assert.Equal("0.1.7", fbRes.LatestVersion);
+        Assert.Equal("PyPI", fbRes.Source);
+
+        // 4. Install channel detection (PyPI wheel layout vs desktop portable)
+        var tmpRoot = Path.Combine(Path.GetTempPath(), $"vsscope_ch_{Guid.NewGuid():N}");
+        var wheelBin = Path.Combine(tmpRoot, "vsscope", "bin");
+        Directory.CreateDirectory(wheelBin);
+        try
+        {
+            File.WriteAllText(Path.Combine(tmpRoot, "vsscope", "__init__.py"), "__version__ = '0.1.5'\n");
+            Assert.Equal(InstallChannel.PyPiWheel, UpdateChecker.DetectInstallChannel(wheelBin));
+            Assert.Equal(InstallChannel.DesktopPortable, UpdateChecker.DetectInstallChannel(tmpRoot));
+        }
+        finally
+        {
+            Directory.Delete(tmpRoot, recursive: true);
+        }
     }
 }
