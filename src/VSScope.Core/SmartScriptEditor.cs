@@ -116,6 +116,15 @@ public static partial class SmartScriptEditor
     [GeneratedRegex(@"^(?<indent>[ \t]*)(?<var>[A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(?:(?:core\.)?(?:bs\.VideoSource|lsmas\.LWLibavSource|lsmas\.LibavSMASHSource|ffms2\.Source|d2v\.Source|dgdecodenv\.DGSource|imwri\.Read)|(?:BestSource|FFMS2|LSMAS|DGIndex|D2V|DGIndexNV)\.source)\s*\(")]
     private static partial Regex SourceLoaderAssignmentRegex();
 
+    [GeneratedRegex(@"(?:(?:core\.)?(?:bs\.VideoSource|lsmas\.LWLibavSource|lsmas\.LibavSMASHSource|ffms2\.Source|d2v\.Source|dgdecodenv\.DGSource|imwri\.Read)|(?:BestSource|FFMS2|LSMAS|DGIndex|D2V|DGIndexNV)\.source)\s*\(")]
+    private static partial Regex SourceLoaderCallRegex();
+
+    public static bool IsSourceLoaderTemplate(string? templateCode) =>
+        !string.IsNullOrWhiteSpace(templateCode)
+        && !templateCode.Contains("{var}", StringComparison.Ordinal)
+        && !templateCode.Contains("{clip}", StringComparison.Ordinal)
+        && SourceLoaderCallRegex().IsMatch(templateCode);
+
     public static bool IsValidIdentifier(string? value) =>
         !string.IsNullOrWhiteSpace(value) && ValidIdentifierRegex().IsMatch(value.Trim()) && !PythonKeywords.Contains(value.Trim());
 
@@ -870,7 +879,21 @@ public static partial class SmartScriptEditor
 
         var currentScript = string.Join(newline, lines);
         var target = ResolveOutputTarget(currentScript, outputIndex);
-        addedImport |= EnsureBaseClipIfMissing(lines, ref target, out var appendOutput);
+        var usesInputVar = rawLines.Any(static l => l.Contains("{var}", StringComparison.Ordinal));
+        var appendOutput = false;
+        if (usesInputVar)
+        {
+            addedImport |= EnsureBaseClipIfMissing(lines, ref target, out appendOutput);
+        }
+        else if (!target.FoundSetOutput)
+        {
+            while (lines.Count > 0 && string.IsNullOrWhiteSpace(lines[^1]))
+            {
+                lines.RemoveAt(lines.Count - 1);
+            }
+            target = target with { SetOutputLineIndex = lines.Count };
+            appendOutput = true;
+        }
         var addedHeaderLines = lines.Count - lineCountBefore;
 
         // Resolve cursor-aware mid-pipeline anchor when cursor sits inside the filter chain before set_output.

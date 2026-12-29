@@ -171,9 +171,9 @@ public static class UserLibraryStore
         new("builtin-mask-detail", "Detail Mask Merge (vsmasktools.detail_mask_neo)", "_dmask = detail_mask_neo({var}, sigma=5.0, detail_brz=0.005, lines_brz=0.08)\n{target} = core.std.MaskedMerge(flt, {var}, _dmask)", "merged", "from vsmasktools import detail_mask_neo", false, "AA / IVTC / Mask", "细节保护遮罩融合 (detail_mask_neo)", ["std"],
             "纹理与线条保护遮罩：flt 为滤波后节点；detail_brz/lines_brz 越低保留越多高频细节，sigma 控制预平滑",
             "Detail/lineart protection mask: flt=filtered clip; lower detail_brz/lines_brz preserves more detail, sigma=presmooth"),
-        new("builtin-deint-qtgmc", "Deinterlace HQ (vsdeinterlace.QTempGaussMC)", "{target} = QTempGaussMC().deinterlace({var}, tff=True)", "deint", "from vsdeinterlace import QTempGaussMC", false, "AA / IVTC / Mask", "高精度反交错 (QTempGaussMC)", null,
-            "QTGMC 运动补偿反交错：tff=True 顶场优先（BFF 置 False）；默认 Bob 双倍帧率，单倍帧率后接 [::2]",
-            "QTempGaussMC motion-compensated deinterlace: tff=True (TFF) / False (BFF); double-rate Bob by default (append [::2] for single-rate)"),
+        new("builtin-deint-qtgmc", "Deinterlace HQ (vsdeinterlace.QTempGaussMC)", "{target} = QTempGaussMC().deinterlace({var}.std.SetFieldBased(2), tff=True)", "deint", "from vsdeinterlace import QTempGaussMC", false, "AA / IVTC / Mask", "高精度反交错 (QTempGaussMC)", null,
+            "QTGMC 运动补偿反交错：SetFieldBased(2)+tff=True 顶场优先（BFF 改 1/False）；默认 Bob 双倍帧率，单倍帧率后接 [::2]",
+            "QTempGaussMC deinterlace: SetFieldBased(2)+tff=True for TFF (1/False for BFF); Bob double-rate by default (append [::2] for single-rate)"),
         new("builtin-deint-bwdif", "Deinterlace Fast (vsaa.BWDIF)", "{target} = BWDIF(tff=True, double_rate=False).deinterlace({var})", "deint", "from vsaa import BWDIF", false, "AA / IVTC / Mask", "快速反交错 (vsaa.BWDIF)", ["bwdif"],
             "运动自适应反交错：tff=True 顶场优先，double_rate=False 维持原帧率 / True 输出 Bob 双倍帧率",
             "Motion-adaptive BWDIF deinterlace: tff=True (TFF), double_rate=False (single-rate) / True (Bob)"),
@@ -198,8 +198,8 @@ public static class UserLibraryStore
             "H.273 HDR10 元数据：9=BT.2020，_Transfer=16 (PQ) / 18 (HLG)，_Range=0 Limited，_ChromaLocation=2 (Top-Left)",
             "H.273 HDR10 metadata: 9=BT.2020, _Transfer=16 (PQ) / 18 (HLG), _Range=0 Limited, _ChromaLocation=2 (Top-Left)"),
         new("builtin-scxvid", "Scene Change Detect (scxvid.Scxvid)", "{target} = core.scxvid.Scxvid({var})", "sc", null, false, "Color & Utility", "场景切点检测 (scxvid.Scxvid)", ["scxvid"],
-            "写入 _SceneChangePrev=1 帧属性，用于预览切点跳转或分段编码",
-            "Attaches _SceneChangePrev=1 frame property for scene navigation or segmented encoding"),
+            "需 YUV420P8 输入；写入 _SceneChangePrev=1 帧属性，用于预览切点跳转或分段编码",
+            "Requires YUV420P8 input; attaches _SceneChangePrev=1 frame property for scene navigation or segmented encoding"),
         new("builtin-masked-merge", "MaskedMerge (Clip + Mask)", "{target} = core.std.MaskedMerge({var}, flt, mask)", "merged", null, false, "Color & Utility", "遮罩混合 (std.MaskedMerge)", ["std"],
             "按 mask 权重混合原片与 flt（亮处取 flt、暗处保留原片）；first_plane=True 以单通道遮罩作用于全平面",
             "Blends base clip with flt via mask (white=flt, black=base); first_plane=True applies luma mask to all planes")
@@ -540,7 +540,8 @@ public static class UserLibraryStore
         bool isChinese = true,
         bool includeGuideComment = true)
     {
-        if (string.Equals(snippet.Category, "Source", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(snippet.Category, "Source", StringComparison.OrdinalIgnoreCase)
+            || SmartScriptEditor.IsSourceLoaderTemplate(snippet.Code))
         {
             return SmartScriptEditor.ApplySourceTemplate(
                 script,

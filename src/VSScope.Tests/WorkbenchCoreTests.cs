@@ -2165,12 +2165,24 @@ public sealed class WorkbenchCoreTests
         Assert.Contains("a.set_output(0)", appended.UpdatedScript);
         Assert.Contains("b.set_output(1)", appended.UpdatedScript);
 
-        // 3. Blank script: inserts source cleanly without dummy BlankClip
+        // 3. Blank script: inserts source cleanly without dummy BlankClip (both built-in and custom user snippets without {var})
         var onBlank = UserLibraryStore.ApplySnippet(string.Empty, bsSnippet, insertAtLineNumber: 1);
         Assert.False(onBlank.UpdatedInPlace);
         Assert.DoesNotContain("BlankClip", onBlank.UpdatedScript);
         Assert.Contains("src = core.bs.VideoSource(r\"video.mkv\", cachemode=3, showprogress=True)", onBlank.UpdatedScript);
         Assert.Contains("src.set_output()", onBlank.UpdatedScript);
+
+        var customSourceSnippet = new UserSnippet("custom-src", "My BS", "{target} = BestSource.source(r\"video.mkv\", bits=16)", "src", "from vssource import BestSource");
+        var customOnBlank = UserLibraryStore.ApplySnippet(string.Empty, customSourceSnippet, insertAtLineNumber: 1);
+        Assert.DoesNotContain("BlankClip", customOnBlank.UpdatedScript);
+        Assert.Contains("from vssource import BestSource", customOnBlank.UpdatedScript);
+        Assert.Contains("src = BestSource.source(r\"video.mkv\", bits=16)", customOnBlank.UpdatedScript);
+
+        var customStandalone = new UserSnippet("custom-gen", "ColorBars", "{target} = core.std.BlankClip(width=320, height=180)", "bars");
+        var standaloneOnBlank = UserLibraryStore.ApplySnippet(string.Empty, customStandalone, insertAtLineNumber: 1);
+        Assert.DoesNotContain("width=1920", standaloneOnBlank.UpdatedScript);
+        Assert.Contains("bars = core.std.BlankClip(width=320, height=180)", standaloneOnBlank.UpdatedScript);
+        Assert.Contains("bars.set_output()", standaloneOnBlank.UpdatedScript);
 
         // IndexProgressParser handles BestSource, L-SMASH, and FFMS2 progress lines without capturing normal logs
         Assert.True(IndexProgressParser.TryParse("__VSSCOPE_PROGRESS__|42|VideoSource track #0 index progress 42%", out var bsPct, out var bsDetail));
