@@ -2018,14 +2018,16 @@ public static partial class SmartScriptEditor
         if (lines.Count == 1 && string.IsNullOrWhiteSpace(lines[0])) lines.Clear();
 
         var hasCore = lines.Any(static l =>
-            Regex.IsMatch(l, @"^[ \t]*core\s*=")
+            Regex.IsMatch(l, @"^core\s*=")
             || (FromImportRegex().Match(l) is { Success: true } fm
                 && fm.Groups["names"].Value
+                    .Trim('(', ')', ' ', '\t')
                     .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Any(static item =>
                     {
-                        var asIdx = item.IndexOf(" as ", StringComparison.Ordinal);
-                        var bound = asIdx >= 0 ? item[(asIdx + 4)..].Trim() : item;
+                        var cleaned = item.Trim('(', ')', ' ', '\t');
+                        var asIdx = cleaned.IndexOf(" as ", StringComparison.Ordinal);
+                        var bound = asIdx >= 0 ? cleaned[(asIdx + 4)..].Trim() : cleaned;
                         return string.Equals(bound, "core", StringComparison.Ordinal);
                     })));
         var hasVs = false;
