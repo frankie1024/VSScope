@@ -1,6 +1,6 @@
 [project]
 name = "vsscope"
-version = "0.1.5"
+version = "0.1.6"
 description = "Modern VapourSynth script editor, zero-copy Vulkan HDR previewer, and A/B video comparison workbench (PSNR/SSIM/CAMBI, scening, slow.pics) for Windows & Linux"
 readme = "../README.md"
 license = { text = "GPL-3.0-only" }

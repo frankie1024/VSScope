@@ -106,7 +106,7 @@ public sealed class UpdateChecker
             var plus = info.IndexOf('+');
             return (plus > 0 ? info[..plus] : info).Trim();
         }
-        return asm.GetName().Version?.ToString(3) ?? "0.1.5";
+        return asm.GetName().Version?.ToString(3) ?? "0.1.6";
     }
 
     public static InstallChannel DetectInstallChannel(string? baseDirectory = null)
